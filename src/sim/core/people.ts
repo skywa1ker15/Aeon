@@ -1,0 +1,226 @@
+import {
+  GENOME_BYTES, N_IMMUNITIES, N_MEMORIES, N_NEEDS, N_PERSONALITY, N_RELATIONS, N_SKILLS, N_TRAITS, TECH_WORDS, MEMORY_KINDS, RELATION_KINDS,
+} from '../constants.ts'
+import type { MemoryKind, RelationKind } from '../constants.ts'
+
+/**
+ * Living people, one row each, stored column by column. A person's id is permanent;
+ * the row is not. Rules:
+ *  - Rows only move inside `sweep()`, which the engine calls at the end of a tick.
+ *    Row numbers are therefore stable within a tick.
+ *  - `add()` may reallocate columns. Never keep a column in a local variable across a birth.
+ *  - A person who died this tick has `dead[row] === 1` until the sweep. Skip them.
+ *  - Strided columns hold N values per row: people.skills[row * N_SKILLS + k].
+ */
+const SPEC = {
+  id: [Uint32Array, 1],
+  dead: [Uint8Array, 1],
+  /** 0 female, 1 male */
+  sex: [Uint8Array, 1],
+  bornTick: [Int32Array, 1],
+  mother: [Uint32Array, 1],
+  father: [Uint32Array, 1],
+  /** Current spouse id or 0. */
+  spouse: [Uint32Array, 1],
+  settlement: [Uint32Array, 1],
+  birthSettlement: [Uint32Array, 1],
+  culture: [Uint32Array, 1],
+  language: [Uint32Array, 1],
+  religion: [Uint32Array, 1],
+  ideology: [Uint32Array, 1],
+  /** Maternal and paternal lineage tags. New ones appear by mutation. */
+  mtLine: [Uint32Array, 1],
+  yLine: [Uint32Array, 1],
+  genome: [Uint8Array, GENOME_BYTES],
+  traits: [Uint8Array, N_TRAITS],
+  personality: [Uint8Array, N_PERSONALITY],
+  needs: [Uint8Array, N_NEEDS],
+  skills: [Uint8Array, N_SKILLS],
+  occupation: [Uint8Array, 1],
+  action: [Uint8Array, 1],
+  goal: [Uint8Array, 1],
+  /** 0..255 progress toward the goal. */
+  goalProgress: [Uint8Array, 1],
+  /** 0..1; reaching 0 kills. */
+  health: [Float32Array, 1],
+  /** 0 calm .. 1 breaking point */
+  stress: [Float32Array, 1],
+  wealth: [Float32Array, 1],
+  /** Social standing 0..1 */
+  status: [Float32Array, 1],
+  /** Historical significance; about 1 for a locally known person, 10+ for a world figure. */
+  fame: [Float32Array, 1],
+  /** Technologies this person can practise and teach. */
+  knowledge: [Uint32Array, TECH_WORDS],
+  flags: [Uint32Array, 1],
+  army: [Uint32Array, 1],
+  /** Tick when a pregnancy ends, or -1. */
+  dueTick: [Int32Array, 1],
+  unbornFather: [Uint32Array, 1],
+  children: [Uint8Array, 1],
+  infection: [Uint32Array, 1],
+  infectedTick: [Int32Array, 1],
+  /** Disease ids this person is immune to (ring buffer, 0 = empty). */
+  immune: [Uint32Array, N_IMMUNITIES],
+  relId: [Uint32Array, N_RELATIONS],
+  relKind: [Uint8Array, N_RELATIONS],
+  /** -100..100 */
+  relAffinity: [Int8Array, N_RELATIONS],
+  memKind: [Uint8Array, N_MEMORIES],
+  /** Emotional weight -100..100 */
+  memValence: [Int8Array, N_MEMORIES],
+  memTick: [Int32Array, N_MEMORIES],
+  /** Person id, event id, or tech index depending on the kind. */
+  memRef: [Uint32Array, N_MEMORIES],
+} as const
+
+type Spec = typeof SPEC
+export type PeopleColumns = { [K in keyof Spec]: InstanceType<Spec[K][0]> }
+export const PEOPLE_COLUMNS = Object.keys(SPEC) as (keyof Spec)[]
+export const columnStride = (name: keyof Spec): number => SPEC[name][1]
+
+export interface PeopleStore extends PeopleColumns {}
+export class PeopleStore {
+  /** Rows in use, including people who died this tick. */
+  count = 0
+  capacity = 0
+  nextId = 1
+  given: string[] = []
+  family: string[] = []
+  private rows = new Map<number, number>()
+
+  constructor(capacity = 1024) { this.grow(capacity) }
+
+  private grow(capacity: number): void {
+    const self = this as unknown as Record<string, unknown>
+    for (const name of PEOPLE_COLUMNS) {
+      const [Ctor, stride] = SPEC[name]
+      const next = new Ctor(capacity * stride)
+      const old = self[name] as Uint8Array | undefined
+      if (old) (next as Uint8Array).set(old.subarray(0, this.count * stride))
+      self[name] = next
+    }
+    this.capacity = capacity
+  }
+
+  /** Adds a zeroed person and returns the row. Prefer lifecycle.spawnPerson, which fills everything in. */
+  add(): number {
+    if (this.count === this.capacity) this.grow(Math.ceil(this.capacity * 1.5))
+    const row = this.count++
+    const id = this.nextId++
+    const self = this as unknown as Record<string, Uint8Array>
+    for (const name of PEOPLE_COLUMNS) {
+      const stride = SPEC[name][1]
+      self[name]!.fill(0, row * stride, (row + 1) * stride)
+    }
+    this.id[row] = id
+    this.dueTick[row] = -1
+    this.health[row] = 1
+    this.given[row] = ''
+    this.family[row] = ''
+    this.rows.set(id, row)
+    return row
+  }
+  /** Row of a living person, or -1 (never lived, already archived, or id 0). */
+  row(id: number): number { return this.rows.get(id) ?? -1 }
+  /** True when the person is alive right now. */
+  isAlive(id: number): boolean {
+    const r = this.row(id)
+    return r >= 0 && this.dead[r] === 0
+  }
+  fullName(row: number): string {
+    const f = this.family[row]
+    return f ? `${this.given[row]} ${f}` : this.given[row]!
+  }
+  ageYears(row: number, tick: number): number { return (tick - this.bornTick[row]!) / 4 }
+  trait(row: number, index: number): number { return this.traits[row * N_TRAITS + index]! }
+  person(row: number, index: number): number { return this.personality[row * N_PERSONALITY + index]! }
+
+  /** Stores a memory, replacing the weakest or oldest one. */
+  remember(row: number, kind: MemoryKind, valence: number, tick: number, ref = 0): void {
+    let slot = 0
+    let weakest = Infinity
+    for (let i = 0; i < N_MEMORIES; i++) {
+      const at = row * N_MEMORIES + i
+      if (this.memKind[at] === 0) { slot = i; weakest = -1; break }
+      const w = Math.abs(this.memValence[at]!) - (tick - this.memTick[at]!) * 0.25
+      if (w < weakest) { weakest = w; slot = i }
+    }
+    if (weakest > Math.abs(valence)) return
+    const at = row * N_MEMORIES + slot
+    this.memKind[at] = MEMORY_KINDS.indexOf(kind)
+    this.memValence[at] = Math.max(-100, Math.min(100, Math.round(valence)))
+    this.memTick[at] = tick
+    this.memRef[at] = ref
+  }
+  /** Creates or updates a relationship from `row` toward another person. */
+  relate(row: number, otherId: number, kind: RelationKind, delta: number): void {
+    let slot = -1
+    let weakest = Infinity
+    for (let i = 0; i < N_RELATIONS; i++) {
+      const at = row * N_RELATIONS + i
+      if (this.relId[at] === otherId) { slot = i; break }
+      const w = this.relId[at] === 0 ? -1 : Math.abs(this.relAffinity[at]!)
+      if (w < weakest) { weakest = w; slot = i }
+    }
+    const at = row * N_RELATIONS + slot
+    if (this.relId[at] !== otherId) {
+      if (weakest > Math.abs(delta) + 20) return
+      this.relId[at] = otherId
+      this.relAffinity[at] = 0
+    }
+    this.relKind[at] = RELATION_KINDS.indexOf(kind)
+    this.relAffinity[at] = Math.max(-100, Math.min(100, Math.round(this.relAffinity[at]! + delta)))
+  }
+  /** Affinity toward another person, 0 when unknown. */
+  affinity(row: number, otherId: number): number {
+    for (let i = 0; i < N_RELATIONS; i++) if (this.relId[row * N_RELATIONS + i] === otherId) return this.relAffinity[row * N_RELATIONS + i]!
+    return 0
+  }
+
+  /** Removes the dead, keeping row order. Engine only. */
+  sweep(): number {
+    let w = 0
+    const self = this as unknown as Record<string, Uint8Array>
+    for (let r = 0; r < this.count; r++) {
+      if (this.dead[r]) { this.rows.delete(this.id[r]!); continue }
+      if (w !== r) {
+        for (const name of PEOPLE_COLUMNS) {
+          const stride = SPEC[name][1]
+          self[name]!.copyWithin(w * stride, r * stride, (r + 1) * stride)
+        }
+        this.given[w] = this.given[r]!
+        this.family[w] = this.family[r]!
+        this.rows.set(this.id[w]!, w)
+      }
+      w++
+    }
+    const removed = this.count - w
+    this.count = w
+    this.given.length = w
+    this.family.length = w
+    return removed
+  }
+
+  /** Used by the persistence codec: columns trimmed to `count`. */
+  dump(): { nextId: number; count: number; given: string[]; family: string[]; columns: Record<string, ArrayBufferView> } {
+    const self = this as unknown as Record<string, Uint8Array>
+    const columns: Record<string, ArrayBufferView> = {}
+    for (const name of PEOPLE_COLUMNS) columns[name] = self[name]!.slice(0, this.count * SPEC[name][1])
+    return { nextId: this.nextId, count: this.count, given: this.given.slice(0, this.count), family: this.family.slice(0, this.count), columns }
+  }
+  static load(data: ReturnType<PeopleStore['dump']>): PeopleStore {
+    const p = new PeopleStore(Math.max(64, Math.ceil(data.count * 1.25)))
+    const self = p as unknown as Record<string, Uint8Array>
+    for (const name of PEOPLE_COLUMNS) {
+      const src = data.columns[name]
+      if (src) self[name]!.set(src as Uint8Array)
+    }
+    p.count = data.count
+    p.nextId = data.nextId
+    p.given = data.given
+    p.family = data.family
+    for (let r = 0; r < p.count; r++) p.rows.set(p.id[r]!, r)
+    return p
+  }
+}

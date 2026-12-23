@@ -1,0 +1,625 @@
+import type { EntityTable } from './core/table.ts'
+import type { EventQueue } from './core/queue.ts'
+import type { PeopleStore } from './core/people.ts'
+import type { Grid } from './core/grid.ts'
+import type { Rng } from './core/rng.ts'
+import type {
+  Biome, CivKind, DeathCause, DepositKind, EventType, GovernmentKind, HazardKind, Law, SettlementKind, WarGoal,
+} from './constants.ts'
+
+/** Everything here is plain data (numbers, strings, arrays, objects, typed arrays) plus the
+ * containers EntityTable, EventQueue and PeopleStore. The persistence codec saves any such
+ * structure, so adding a field needs no codec work. Never store functions, Dates, Maps or Sets. */
+export interface World {
+  meta: WorldMeta
+  config: SimConfig
+  rules: PhysicalRules
+  scenario: Scenario
+  tick: number
+  planet: Planet
+  climate: ClimateState
+  hazards: EntityTable<Hazard>
+  species: EntityTable<Species>
+  people: PeopleStore
+  settlements: EntityTable<Settlement>
+  civs: EntityTable<Civ>
+  cultures: EntityTable<Culture>
+  languages: EntityTable<Language>
+  religions: EntityTable<Religion>
+  ideologies: EntityTable<Ideology>
+  diseases: EntityTable<Disease>
+  maps: EntityTable<KnowledgeMap>
+  relations: EntityTable<Relation>
+  treaties: EntityTable<Treaty>
+  wars: EntityTable<War>
+  armies: EntityTable<Army>
+  tradeRoutes: EntityTable<TradeRoute>
+  caravans: EntityTable<Caravan>
+  tech: TechState
+  genetics: GeneticsState
+  economy: EconomyState
+  queue: EventQueue
+  history: HistoryState
+  stats: StatSeries
+  ledger: PopulationLedger
+  /** Every owner intervention, forever. */
+  interventions: Intervention[]
+}
+
+export interface WorldMeta {
+  id: string
+  name: string
+  /** Text seed; hashed to 32 bits for generation. Permanent. */
+  seed: string
+  seedHash: number
+  schemaVersion: number
+  engineVersion: string
+  /** Set for duplicates and imports. */
+  parentWorldId: string | null
+}
+
+export interface SimConfig {
+  /** Geodesic subdivision level. 6 in production, 4 in tests. */
+  gridLevel: number
+  /** Simulated years per scheduled run (every three real hours). */
+  yearsPerCycle: number
+  /** Safety limits for one run. */
+  maxYearsPerRun: number
+  maxRunSeconds: number
+  /** Workload governor: density stress and fertility limits rise as the living population nears this. */
+  maxPopulation: number
+  /** Multipliers the owner may tune; all default 1. */
+  rates: {
+    discovery: number; mutation: number; fertility: number; mortality: number; hazards: number; disease: number
+    conflict: number; migration: number; culturalDrift: number; ecology: number
+  }
+}
+
+/** Physical constants of this world. `overrides` lists the ones the owner changed and when. */
+export interface PhysicalRules {
+  version: number
+  /** m/s^2. Affects height selection, building, flight and accident rates. */
+  gravity: number
+  /** Relative to Earth's sun, 1 = same. */
+  solarConstant: number
+  /** Degrees. Drives seasons. */
+  axialTilt: number
+  /** Global offset in degrees C on top of everything else. */
+  temperatureOffset: number
+  /** Multiplies rainfall. */
+  rainfall: number
+  /** Multiplies plant growth. */
+  photosynthesis: number
+  /** Warming per CO2 doubling, degrees C. */
+  climateSensitivity: number
+  /** Multiplies volcanic and seismic activity. */
+  geologicalActivity: number
+  overrides: { rule: string; from: number; to: number; tick: number; interventionId: number }[]
+}
+
+export interface Scenario {
+  title: string
+  /** Plain-language account of the generated starting conditions. */
+  summary: string
+  groups: { settlementId: number; cell: number; population: number; note: string }[]
+  /** The numbers that were rolled. */
+  parameters: Record<string, number | string>
+}
+
+// ───────────────────────── planet
+export interface Planet {
+  grid: Grid
+  radiusKm: number
+  /** Metres relative to the original sea level. */
+  elevation: Int16Array
+  /** Metres. Ice, warming and god mode move it. */
+  seaLevel: number
+  /** WATER_* code. Derived from elevation, seaLevel and lakes by worldgen/hydrology.refreshWater. */
+  water: Uint8Array
+  biome: Uint8Array
+  plate: Uint8Array
+  rock: Uint8Array
+  /** 0..255 tectonic stress; quakes and volcanoes follow it. */
+  stress: Uint8Array
+  /** River discharge, 0 = no river, about 1 = stream, 100+ = great river. */
+  river: Float32Array
+  /** Next cell downstream, -1 = none. */
+  downstream: Int32Array
+  /** Annual mean temperature (0.01 C) and half the seasonal swing (0.01 C) from climate normals. */
+  tempMean: Int16Array
+  tempSwing: Int16Array
+  /** Normal rainfall, mm per year. */
+  precip: Uint16Array
+  /** This season: temperature (0.01 C), rain (mm), snow cover 0..255. */
+  temp: Int16Array
+  rain: Uint16Array
+  snow: Uint8Array
+  /** 0..1 dynamic layers. */
+  moisture: Float32Array
+  vegetation: Float32Array
+  forest: Float32Array
+  soil: Float32Array
+  farmed: Float32Array
+  pollution: Float32Array
+  /** Ecoregion index per cell. */
+  region: Uint16Array
+  /** Civ id owning the cell, 0 = none. Written only by civilization.recomputeTerritory. */
+  owner: Uint32Array
+  /** Settlement id on the cell, 0 = none (bands included). */
+  settlementAt: Uint32Array
+  regions: Region[]
+  deposits: EntityTable<Deposit>
+  volcanoes: { cell: number; name: string; vigor: number; lastEruptionTick: number }[]
+  features: GeoFeature[]
+}
+export interface Region {
+  index: number
+  cells: number[]
+  neighbors: number[]
+  biome: Biome
+  marine: boolean
+  /** 0..1 carrying-capacity health of the habitat. */
+  habitat: number
+}
+export interface Deposit { id: number; cell: number; kind: DepositKind; initial: number; remaining: number; discovered: boolean }
+export interface GeoFeature {
+  kind: 'continent' | 'island' | 'ocean' | 'sea' | 'lake' | 'river' | 'mountains' | 'desert' | 'forest' | 'peak' | 'volcano'
+  /** Name given by the first culture that mapped it; '' until then. */
+  name: string
+  cell: number
+  size: number
+  namedByCulture: number
+}
+export interface ClimateState {
+  co2: number
+  /** Global mean anomaly vs worldgen baseline, C. */
+  anomaly: number
+  /** Slow natural cycle phase 0..1 and its amplitude in C. */
+  cyclePhase: number
+  cycleAmplitude: number
+  /** Volcanic dimming in W/m2, decays. */
+  aerosol: number
+  /** El Nino like oscillation -1..1. */
+  oscillation: number
+  iceVolume: number
+}
+/** An active natural event. Finished ones are removed after their consequences are applied. */
+export interface Hazard {
+  id: number; kind: HazardKind; cell: number; cells: number[]; startTick: number; endTick: number
+  /** 0..1 */
+  severity: number
+  eventId: number
+  name: string
+}
+
+// ───────────────────────── life
+export type Guild = 'grazer' | 'browser' | 'omnivore' | 'predator' | 'apex' | 'scavenger' | 'decomposer' | 'small_mammal' | 'bird' | 'fish' | 'sea_mammal' | 'plankton' | 'insect'
+export interface Species {
+  id: number
+  name: string
+  guild: Guild
+  parentId: number
+  originTick: number
+  /** -1 while alive */
+  extinctTick: number
+  marine: boolean
+  bodyMassKg: number
+  /** Species ids eaten; empty = lives on vegetation, plankton or detritus. */
+  prey: number[]
+  biomes: Biome[]
+  tempMin: number
+  tempMax: number
+  /** Yearly per-capita growth at low density. */
+  growth: number
+  mobility: number
+  /** 0..1 */
+  aggression: number
+  domesticable: boolean
+  domesticatedTick: number
+  /** Individuals per region (index = region.index). */
+  pop: Float32Array
+  /** For the renderer. bodyPlan picks the mesh family; colours are 0xRRGGBB. */
+  look: { bodyPlan: 'quadruped' | 'cat' | 'bear' | 'bird' | 'fish' | 'whale' | 'rodent' | 'reptile' | 'insect'; size: number; color: number; accent: number; horns: number; tail: number; mane: number }
+}
+
+export interface Disease {
+  id: number
+  name: string
+  parentId: number
+  emergedTick: number
+  /** -1 while circulating or dormant */
+  extinctTick: number
+  /** Species it jumped from, or 0. */
+  reservoirSpecies: number
+  transmission: 'air' | 'water' | 'contact' | 'vector'
+  /** Expected infections per case per season in a dense susceptible group. */
+  contagion: number
+  /** Chance that an untreated average case dies. */
+  lethality: number
+  /** Seasons infectious. */
+  duration: number
+  /** Seasons of immunity after recovery; 9999 = lifelong. */
+  immunity: number
+  /** Techs that reduce it are derived from transmission. */
+  symptoms: string
+  cases: number
+  totalCases: number
+  totalDeaths: number
+  eventId: number
+}
+
+// ───────────────────────── society
+export interface Settlement {
+  id: number
+  name: string
+  kind: SettlementKind
+  cell: number
+  /** Bands move with the food; permanent places do not. */
+  mobile: boolean
+  destCell: number
+  foundedTick: number
+  /** -1 while inhabited */
+  endedTick: number
+  endCause: string
+  founderId: number
+  parentId: number
+  civId: number
+  /** Civ holding it by force, or 0. */
+  occupierId: number
+  /** War id of an active siege, or 0. */
+  besiegedBy: number
+  cultureId: number
+  languageId: number
+  religionId: number
+  /** Cached; equals the number of living residents after every tick. */
+  population: number
+  peakPopulation: number
+  /** Techs practised by at least one resident. */
+  known: Uint32Array
+  /** Techs preserved in writing here. */
+  recorded: Uint32Array
+  mods: Float32Array
+  buildings: Uint16Array
+  stock: Float32Array
+  price: Float32Array
+  produced: Float32Array
+  consumed: Float32Array
+  /** Effective worker-seasons per occupation this tick, written by behaviour. */
+  labor: Float32Array
+  treasury: number
+  /** 0..1 Gini of resident wealth. */
+  inequality: number
+  /** 0..1 */
+  housing: number
+  sanitation: number
+  unrest: number
+  prosperity: number
+  /** Food available / food needed over the coming year; 1 = just enough. */
+  foodSecurity: number
+  waterSecurity: number
+  mapId: number
+  /** Consecutive seasons of hunger. */
+  hungerSeasons: number
+  /** Settlement-level history for charts, one sample per 5 years, thinned to 200. */
+  series: { tick: number[]; population: number[]; prosperity: number[] }
+}
+
+export interface Government {
+  kind: GovernmentKind
+  sinceTick: number
+  /** 0..1 */
+  legitimacy: number
+  corruption: number
+  stability: number
+  taxRate: number
+  /** Seasons between leadership contests; 0 = for life. */
+  term: number
+  nextContestTick: number
+  succession: 'elder' | 'heir' | 'election' | 'council' | 'strength' | 'clergy' | 'merit'
+}
+export interface Faction { id: number; name: string; ideologyId: number; leaderId: number; support: number; aim: string; radical: number }
+export interface Institution { kind: 'council' | 'court' | 'army' | 'school' | 'university' | 'church' | 'bank' | 'hospital' | 'guild' | 'bureaucracy' | 'academy' | 'parliament' | 'space_agency'; name: string; foundedTick: number; settlementId: number; strength: number }
+export interface Civ {
+  id: number
+  name: string
+  /** Adjective: "Tarvi" in "the Tarvi people". */
+  demonym: string
+  kind: CivKind
+  /** 0xRRGGBB, distinct from neighbours at creation. */
+  color: number
+  foundedTick: number
+  endedTick: number
+  endCause: string
+  parentId: number
+  /** Civ this one pays tribute to, or 0. */
+  overlordId: number
+  capitalId: number
+  cultureId: number
+  languageId: number
+  religionId: number
+  ideologyId: number
+  government: Government
+  leaderId: number
+  /** Everyone who has led it. */
+  leaders: { personId: number; name: string; fromTick: number; toTick: number; how: string; end: string }[]
+  laws: { law: Law; sinceTick: number }[]
+  institutions: Institution[]
+  factions: Faction[]
+  treasury: number
+  currency: { name: string; sinceTick: number; inflation: number } | null
+  /** Cached yearly from member settlements. */
+  population: number
+  area: number
+  known: Uint32Array
+  mapId: number
+  militaryStrength: number
+  soldiers: number
+  warWeariness: number
+  /** Annual output in food-equivalents and its yearly change. */
+  output: number
+  growth: number
+  /** 0 none .. 1 full crisis */
+  crisis: number
+  series: { tick: number[]; population: number[]; area: number[]; output: number[]; tech: number[]; stability: number[] }
+}
+
+export interface Culture {
+  id: number; name: string; parentId: number; foundedTick: number; endedTick: number
+  /** CULTURE_AXES order, 0..1 */
+  axes: Float32Array
+  color: number
+  /** Generated descriptions, each grounded in axes, environment and technology. */
+  art: string; music: string; architecture: string; cuisine: string; clothing: string
+  customs: string[]; celebrations: { name: string; season: number; about: string }[]
+  philosophy: string; morals: string
+  /** For the renderer. */
+  style: { roof: 'thatch' | 'flat' | 'gable' | 'dome' | 'tiered' | 'conical'; wall: number; trim: number; cloth: number; clothAccent: number; ornament: number }
+  adherents: number
+}
+export interface Language {
+  id: number; name: string; familyId: number; parentId: number; foundedTick: number; endedTick: number
+  consonants: string[]; vowels: string[]
+  /** Syllable shapes such as "CV", "CVC". */
+  syllables: string[]
+  /** Concept -> word. */
+  lexicon: Record<string, string>
+  grammar: { order: string; cases: number; tones: number; plural: string; adjective: 'before' | 'after'; politeness: boolean }
+  /** Writing system or null. */
+  script: { kind: 'logographic' | 'syllabary' | 'alphabet' | 'abjad'; name: string; sinceTick: number } | null
+  dialects: { name: string; settlementId: number; divergence: number }[]
+  /** Ordered sound changes since the parent language, human-readable. */
+  changes: string[]
+  speakers: number
+}
+export interface Religion {
+  id: number; name: string; parentId: number; foundedTick: number; endedTick: number
+  kind: 'animism' | 'ancestor' | 'polytheism' | 'monotheism' | 'dualism' | 'philosophy' | 'nature'
+  founderId: number
+  deities: { name: string; domain: string }[]
+  creation: string; myths: string[]; rituals: string[]; tenets: string[]
+  /** 0..1 */
+  zeal: number; tolerance: number; hierarchy: number
+  leaderId: number
+  institution: string
+  sacredCells: { cell: number; name: string; why: string }[]
+  adherents: number
+}
+export interface Ideology { id: number; name: string; foundedTick: number; endedTick: number; parentId: number; axes: Float32Array; founderId: number; summary: string; adherents: number }
+
+/** A shared geographic understanding: one per civ, or per independent settlement. */
+export interface KnowledgeMap { id: number; /** Bitset over cells. */ cells: Uint32Array; count: number }
+
+export interface Relation {
+  id: number; a: number; b: number
+  /** -100..100 */
+  opinion: number
+  /** 0..100 */
+  tension: number; trust: number; trade: number
+  contactTick: number
+  atWar: number
+  rivalry: boolean
+  lastReason: string
+}
+export interface Treaty { id: number; kind: 'peace' | 'alliance' | 'trade' | 'non_aggression' | 'border' | 'vassalage' | 'research' | 'embargo'; members: number[]; name: string; signedTick: number; expiresTick: number; endedTick: number; terms: string[]; eventId: number }
+export interface War {
+  id: number; name: string; goal: WarGoal
+  kind: 'interstate' | 'civil' | 'rebellion' | 'revolution' | 'separatist' | 'raid'
+  attackers: number[]; defenders: number[]
+  startTick: number; endTick: number
+  /** -100 (defender winning) .. 100 */
+  score: number
+  casualties: { attackers: number; defenders: number; civilians: number }
+  battles: { tick: number; cell: number; name: string; winner: number; losses: [number, number]; eventId: number }[]
+  outcome: string
+  causeEventId: number
+  eventId: number
+  /** 0 conventional .. 1 fully guerrilla */
+  guerrilla: number
+}
+export interface Army { id: number; civId: number; warId: number; name: string; commanderId: number; soldiers: number[]; cell: number; targetCell: number; path: number[]; homeId: number; supplies: number; morale: number; training: number; state: 'mustering' | 'marching' | 'besieging' | 'occupying' | 'returning' | 'guerrilla' }
+
+export interface TradeRoute { id: number; from: number; to: number; path: number[]; /** Rolling yearly value. */ volume: number; goods: number[]; openedTick: number; closedTick: number; bySea: boolean; blockedBy: number }
+export interface Caravan { id: number; routeId: number; good: number; amount: number; departTick: number; arriveTick: number; from: number; to: number; traderId: number }
+
+export interface TechState {
+  /** Index = tech. First discovery ever; null when never discovered. */
+  first: ({ tick: number; inventorId: number; inventorName: string; settlementId: number; civId: number; how: string; eventId: number } | null)[]
+  /** Every independent discovery, rediscovery and total loss. */
+  log: { tech: number; tick: number; settlementId: number; civId: number; personId: number; how: string; eventId: number }[]
+  /** Settlements currently practising each tech. */
+  holders: Uint16Array
+}
+export interface GeneticsState {
+  /** Mean expected heterozygosity 0..1, mean trait values, Fst between major settlement clusters. */
+  diversity: number
+  traitMeans: Float32Array
+  traitVariance: Float32Array
+  founderTraitMeans: Float32Array
+  fst: number
+  effectivePopulation: number
+  mtLines: number
+  yLines: number
+  nextLine: number
+  populations: { cultureId: number; size: number; diversity: number; divergence: number; isolation: number; inflow: number }[]
+  series: { tick: number[]; diversity: number[]; fst: number[] }
+}
+export interface EconomyState {
+  /** Money or barter value of world output last year. */
+  worldOutput: number
+  tradeVolume: number
+  /** World average price per good. */
+  prices: Float32Array
+  /** Extracted / regenerated / consumed totals since genesis per good, for reconciliation. */
+  extracted: Float64Array
+  consumed: Float64Array
+  spoiled: Float64Array
+  series: { tick: number[]; output: number[]; trade: number[]; inequality: number[] }
+}
+
+// ───────────────────────── history
+export interface HistoricalEvent {
+  id: number
+  tick: number
+  type: EventType
+  /** 0 routine (births, deaths) · 1 local · 2 notable · 3 major · 4 civilizational · 5 world-changing */
+  importance: 0 | 1 | 2 | 3 | 4 | 5
+  title: string
+  description: string
+  cell: number
+  people: number[]
+  settlements: number[]
+  civs: number[]
+  /** Why it happened, in words. Required. */
+  cause: string
+  /** Earlier events that led here. */
+  causes: number[]
+  /** What it changed, in words. */
+  consequences: string[]
+  data: Record<string, number | string>
+}
+export interface HistoryState {
+  nextEventId: number
+  /** Not yet written to event blocks. The runner (or browser) drains it. */
+  pending: HistoricalEvent[]
+  /** Last ~400 events with importance >= 1 for causal linking and the live feed. */
+  recent: HistoricalEvent[]
+  /** importance >= 4, compact, kept forever (bounded by thinning the 4s above 3000). */
+  landmarks: { id: number; tick: number; type: EventType; importance: number; title: string; cell: number; civs: number[] }[]
+  /** Dead people not yet written to registry blocks. */
+  pendingDead: PersonRecord[]
+  eras: { name: string; fromTick: number; toTick: number; why: string }[]
+  /** Dedup keys -> tick, pruned yearly. */
+  keys: Record<string, number>
+}
+/** Permanent record of a person after death. */
+export interface PersonRecord {
+  id: number; given: string; family: string; sex: 0 | 1
+  born: number; died: number; cause: DeathCause | string
+  mother: number; father: number; spouse: number; children: number
+  birthSettlement: number; settlement: number; civ: number; culture: number; language: number; religion: number
+  occupation: number; fame: number; flags: number
+  traits: number[]; personality: number[]; skills: number[]
+  /** [kind index, valence, tick, ref] */
+  memories: [number, number, number, number][]
+  deathEvent: number
+}
+export interface PopulationLedger {
+  founders: number; births: number; deaths: number; created: number; removed: number
+  /** Index = DEATH_CAUSES. */
+  deathsByCause: number[]
+  /** Moves between settlements. */
+  moves: number
+}
+export interface StatSeries {
+  /** One sample per `step` years; when longer than 1500 the engine thins by half and doubles step. */
+  step: number
+  tick: number[]; population: number[]; births: number[]; deaths: number[]; settlements: number[]; civs: number[]; wars: number[]
+  techs: number[]; co2: number[]; temperature: number[]; forest: number[]; biodiversity: number[]; output: number[]; lifeExpectancy: number[]; literacy: number[]; urban: number[]
+}
+
+// ───────────────────────── god mode
+export type ParamSpec =
+  | { name: string; label: string; type: 'number'; min: number; max: number; step?: number; default: number; unit?: string }
+  | { name: string; label: string; type: 'select'; options: readonly string[]; default: string }
+  | { name: string; label: string; type: 'text'; maxLength: number; default: string; optional?: boolean }
+  | { name: string; label: string; type: 'boolean'; default: boolean }
+  /** Entity ids are picked from the world; 0 is allowed only when optional. */
+  | { name: string; label: string; type: 'person' | 'settlement' | 'civ' | 'species' | 'disease' | 'cell'; optional?: boolean }
+export interface CommandSpec {
+  kind: string
+  label: string
+  group: 'life' | 'people' | 'civilizations' | 'terrain' | 'climate' | 'disasters' | 'resources' | 'disease' | 'technology' | 'time' | 'worlds' | 'rules'
+  description: string
+  params: ParamSpec[]
+  /** Handled by the runner (time travel, new worlds, snapshots) instead of the engine. */
+  runner?: boolean
+  destructive?: boolean
+}
+export interface GodCommand { kind: string; params: Record<string, number | string | boolean> }
+export interface CommandEnvelope { v: 1; worldId: string; commands: GodCommand[]; note: string }
+export interface Intervention { id: number; tick: number; command: GodCommand; by: string; result: string; ok: boolean; eventId: number }
+
+// ───────────────────────── engine
+export interface EmitInput {
+  type: EventType
+  importance: HistoricalEvent['importance']
+  title: string
+  description: string
+  /** Required, never empty: the underlying condition. */
+  cause: string
+  causes?: number[]
+  cell?: number
+  people?: number[]
+  settlements?: number[]
+  civs?: number[]
+  consequences?: string[]
+  data?: Record<string, number | string>
+  /** Same key within `keyYears` (default 1) returns the earlier event instead of duplicating it. */
+  key?: string
+  keyYears?: number
+}
+export interface KillOptions { causes?: number[]; killerId?: number; detail?: string }
+export interface SimContext {
+  w: World
+  tick: number
+  /** Whole years since genesis. */
+  year: number
+  /** 0..3 */
+  season: number
+  /** Tick length in years (0.25). */
+  dt: number
+  /** Fresh stream derived from (seed, key, tick). Call once per use site with a unique key. */
+  rng(key: string): Rng
+  /** Records history and returns the event id. */
+  emit(e: EmitInput): number
+  /** Adds a consequence line to a recent event, optionally linking the resulting event. */
+  consequence(eventId: number, text: string): void
+  schedule(tick: number, kind: string, payload?: Record<string, unknown>, priority?: number): void
+  /** Rows of living residents. Index is built at tick start; people who moved or died since are filtered out. */
+  residents(settlementId: number): number[]
+  /** Marks a person dead, updates the ledger and archives them. Safe to call twice. */
+  kill(row: number, cause: DeathCause, opts?: KillOptions): void
+  /** Moves a person to another settlement and updates the ledger. */
+  move(row: number, settlementId: number): void
+  /** Living settlements, in id order. */
+  settlements(): Settlement[]
+  /** Living civs, in id order. */
+  civs(): Civ[]
+  /** Scratch shared between systems within one tick; cleared every tick. */
+  signals: TickSignals
+}
+export interface TickSignals {
+  /** settlementId -> event id of the hazard, famine or war that explains current hardship. */
+  hardship: Map<number, number>
+  /** settlementId -> reasons people want to leave, accumulated 0..n */
+  pushFactors: Map<number, { hunger: number; danger: number; crowding: number; oppression: number; eventId: number }>
+}
+export interface System {
+  name: string
+  /** Runs when tick % every === offset (default every 1, offset 0). */
+  every?: number
+  offset?: number
+  run?(ctx: SimContext): void
+  /** Handlers for scheduled events, keyed by kind. Kinds are namespaced: "disaster:eruption". */
+  handlers?: Record<string, (ctx: SimContext, payload: Record<string, unknown>) => void>
+}

@@ -1,0 +1,25 @@
+/* Colour comes from the planet: night ground, bone paper, sunlight on the terminator. */
+:root {
+  --ground: #0a0c0d;
+  --surface: rgb(17 20 21 / 0.78);
+  --surface-solid: #111415;
+  --surface-raised: rgb(33 37 38 / 0.72);
+  --line: rgb(236 233 226 / 0.1);
+  --line-strong: rgb(236 233 226 / 0.2);
+  --text: #ece9e2;
+  --text-2: #b4b2aa;
+  --text-3: #8b8a84;
+  --sun: #dfa45c;
+  --sun-ink: #1c1409;
+  --good: #8fb98a;
+  --bad: #d9785f;
+  --water: #79a9bd;
+  /* Categorical data series, in order. */
+  --c1: #dfa45c; --c2: #79a9bd; --c3: #8fb98a; --c4: #c98a9b; --c5: #b9a7d6; --c6: #c9c06a; --c7: #d9785f; --c8: #7fb8ab;
+  --font: 'Instrument Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --r1: 6px; --r2: 10px; --r3: 16px;
+  --t-small: 0.8125rem; --t-body: 0.9375rem; --t-lead: 1.0625rem; --t-title: 1.375rem; --t-display: 2.25rem;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  color-scheme: dark;
+}
