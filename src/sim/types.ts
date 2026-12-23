@@ -577,21 +577,12 @@ export interface GeneticsState {
   mtLines: number
   yLines: number
   nextLine: number
-  /** `inflow` = share of the people's genes that came from other peoples within a generation, `isolation` = share of its own variety that so much exchange leaves separate, `divergence` = mean Fst from the others. */
   populations: { cultureId: number; size: number; diversity: number; divergence: number; isolation: number; inflow: number }[]
   series: { tick: number[]; diversity: number[]; fst: number[] }
-  /** The wider record, a row every five years or more. `traits[t]` = mean inherited value of trait t, `roots[t]` = what the same people would have inherited had nothing changed since their founding peoples. */
-  record?: { tick: number[]; effective: number[]; mtLines: number[]; inflow: number[]; isolation: number[]; traits: number[][]; roots: number[][] }
-  /** Halves of a genome handed to children, by the people of the child and of the parent. Fades over a generation. */
-  descent?: { child: number; parent: number; halves: number }[]
-  /** Tick of the last human death. */
-  extinctTick?: number
-  /** Peoples whose last member is gone: `heirs` living people carried a mother or father line of theirs then. */
-  gone?: { cultureId: number; name: string; tick: number; peak: number; peakTick: number; heirs: number }[]
   /** Working memory of the genetics system, filled on its first run. */
   memory?: {
     startTick: number
-    /** Mean inherited value per trait at the start, and the change along lines of descent when an event last told of it. */
+    /** Mean inherited value per trait at the start and at the last evolution event about it. */
     founder: Float32Array; reported: Float32Array
     /** Standard deviation of the inherited values among the founders. */
     spread: Float32Array
@@ -599,14 +590,8 @@ export interface GeneticsState {
     breeders: number[]
     /** Recent largest size per culture (0 = all people) and the settlements it lived in then. */
     peaks: { cultureId: number; size: number; tick: number; homes: number[] }[]
-    /** Founding peoples that `people.ancestry` refers to by position: share of all descent at first and when last reported, and mean inherited value per trait. */
-    stocks?: { cultureId: number; name: string; tick: number; share: number; told: number; base: Float32Array }[]
-    /** When the shares of descent were last reported. */
-    stocksTold?: number
-    /** Every living people that has been read. */
-    peoples?: GenePool[]
-    /** Children who died before 15, fading over a century: how many, against how many births, and the sum of their inherited values above or below those of their living people. */
-    lost?: { children: number; births: number; excess: Float32Array }
+    /** Genetic distance (Fst) between two cultures when first measured, last in contact or last reported, and how often it was reported. */
+    pairs: { a: number; b: number; tick: number; fst: number; reports: number }[]
   }
 }
 /** What genetics remembers of one people from its first reading on. */

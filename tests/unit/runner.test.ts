@@ -288,7 +288,7 @@ describe('owner commands', () => {
   })
   it('create a world of the size that was asked for, since a seed grows another planet at another size', async () => {
     for (const [size, level] of [['small', 4], ['medium', 5], ['full', 6]] as const) {
-      await submit(1, { kind: 'create_world', params: { name: `Size ${size}`, seed: 'x', size, activate: true } })
+      await submit(1, { kind: 'create_world', params: { name: `Size ${size}`, seed: size, size, activate: true } })
       expect([current().meta.name, current().config.gridLevel]).toEqual([`Size ${size}`, level])
     }
   })
@@ -417,6 +417,22 @@ describe('restoring', () => {
     await restore(env(15), endOfA.file)
     expectPast(a)
     await sound()
+  })
+  it('publishes the history of a timeline that was left for as long as a snapshot of it is kept', async () => {
+    const site = `${root}-site`
+    try {
+      for (const h of [3, 6, 9]) await cycle(h)
+      const end = manifest().events.nextId
+      await restore(env(9), '125')
+      const [left] = backups(), at = `${dir()}/${left!.past!.folder}`
+      publish(root, site)
+      const told = <T>(kind: string): T[] => unpackJson(fs.readFileSync(path.join(site, at, `${kind}.json.gz`)))
+      expect(told<HistoricalEvent>('events').filter((e) => e.id >= left!.past!.fromEventId)).toHaveLength(end - left!.past!.fromEventId)
+      expect(unpackPeople(unpackJson(fs.readFileSync(path.join(site, at, 'people.json.gz')))).every((p) => p.deathEvent >= left!.past!.fromEventId)).toBe(true)
+      for (const s of manifest().snapshots.filter((x) => x.past)) await submit(9, { kind: 'delete_snapshot', params: { snapshot: s.file } })
+      publish(root, site)
+      expect(walk(site).filter((f) => f.path.includes('archive'))).toEqual([])
+    } finally { fs.rmSync(site, { recursive: true, force: true }) }
   })
   it('says what cannot come back when the archive is gone, and never fills the gap with another timeline', async () => {
     for (const h of [3, 6, 9]) await cycle(h)

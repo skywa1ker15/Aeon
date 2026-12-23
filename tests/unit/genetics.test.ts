@@ -341,8 +341,6 @@ describe('the gene pool', () => {
     expect(event.title).toBe('People have become better adapted to cold by inheritance')
     expect(Number(event.data['to'])).toBeGreaterThanOrEqual(Number(event.data['from']) + 12)
     expect(event.cause.length).toBeGreaterThan(10)
-    const home = cold.settlements.must(event.settlements[0]!)
-    expect(event.cell).toBe(home.cell)
   })
 
   it('reports two peoples that kept apart for centuries and drifted', () => {

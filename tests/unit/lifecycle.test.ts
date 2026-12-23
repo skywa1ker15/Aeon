@@ -333,8 +333,8 @@ describe('what sets the number of children', () => {
   })
 
   it('people on the move space births more widely than people in camp', () => {
-    const camp = births(20, (w) => { for (const s of w.settlements) { s.mobile = true; s.arrivedTick = 0 } })
-    const trail = births(20, (w) => { for (const s of w.settlements) { s.mobile = true; s.arrivedTick = w.tick } })
+    const camp = births(40, (w) => { for (const s of w.settlements) { s.mobile = true; s.arrivedTick = 0 } }, 400)
+    const trail = births(40, (w) => { for (const s of w.settlements) { s.mobile = true; s.arrivedTick = w.tick } }, 400)
     expect(trail).toBeLessThan(camp * 0.97)
   })
 
