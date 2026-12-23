@@ -23,7 +23,7 @@ on:
         type: string
         required: false
       burn_in:
-        description: 'First run only: years to simulate before the world is first shown.'
+        description: 'First run only: years to simulate before the world is first shown. Empty: 400.'
         type: string
         required: false
 
@@ -78,7 +78,7 @@ jobs:
           YEARS: ${{ inputs.years }}
           SEED: ${{ inputs.seed }}
           WORLD_NAME: ${{ inputs.world_name }}
-          BURN_IN: ${{ inputs.burn_in }}
+          BURN_IN: ${{ inputs.burn_in || '400' }}
 
   # Pushes made with the workflow's own token never start other workflows, so the site is deployed from here.
   # A failed run is published too, because it is listed in the public run log.
