@@ -1,0 +1,15 @@
+{
+ "schema": 1,
+ "active": "baruva-8bce33",
+ "worlds": [
+  {
+   "id": "baruva-8bce33",
+   "name": "Baruva",
+   "seed": "f00dab49f4e14c79",
+   "tick": 1600,
+   "population": 263,
+   "updatedAt": "2026-12-23T18:42:54.840Z",
+   "archived": false
+  }
+ ]
+}

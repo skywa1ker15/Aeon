@@ -1,0 +1,16 @@
+{
+ "schema": 1,
+ "restores": [],
+ "compaction": {
+  "localEvents": 0,
+  "detail": 0,
+  "registry": 0,
+  "droppedEvents": 1963,
+  "shortenedPeople": 0,
+  "removedPeople": 0
+ },
+ "spare": {
+  "pasts": {},
+  "lost": []
+ }
+}
