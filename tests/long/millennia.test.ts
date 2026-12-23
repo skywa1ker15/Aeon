@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest'
+import { createWorld } from '../../src/sim/world.ts'
+import { advance } from '../../src/sim/engine.ts'
+import { decodeWorld, encodeWorld } from '../../src/sim/persist/codec.ts'
+import { validateWorld } from '../../src/sim/persist/validate.ts'
+
+const YEARS = Number(process.env['AEON_LONG_YEARS'] ?? 2000)
+const SEEDS = (process.env['AEON_LONG_SEEDS'] ?? 'long-a,long-b,long-c').split(',')
+
+describe(`${YEARS} years`, () => {
+  for (const seed of SEEDS) it(`stays sound for seed ${seed}`, () => {
+    let w = createWorld({ id: seed, name: seed, seed })
+    const ids = new Set<number>()
+    const born = new Map<number, number>()
+    let lastTick = 0
+    const speeds: number[] = []
+    for (let y = 0; y < YEARS; y += 100) {
+      const t = performance.now()
+      advance(w, 400, {
+        onTick: (x) => {
+          for (const e of x.history.pending) {
+            if (ids.has(e.id)) throw new Error(`duplicate event ${e.id}`)
+            ids.add(e.id)
+            if (e.tick < lastTick) throw new Error(`event ${e.id} is out of order`)
+            lastTick = e.tick
+          }
+          for (const d of x.history.pendingDead) {
+            if (d.died < d.born) throw new Error(`person ${d.id} died before birth`)
+            const m = born.get(d.mother)
+            if (m !== undefined && m >= d.born) throw new Error(`person ${d.id} is older than their mother`)
+            born.set(d.id, d.born)
+          }
+          x.history.pending.length = 0
+          x.history.pendingDead.length = 0
+        },
+      })
+      speeds.push((performance.now() - t) / 400)
+      expect(validateWorld(w), `year ${y + 100}`).toEqual([])
+      expect(w.people.count).toBeLessThan(w.config.maxPopulation * 1.25)
+      expect(w.queue.size).toBeLessThan(20_000)
+      expect(w.history.recent.length).toBeLessThan(600)
+      if (y % 500 === 400) w = decodeWorld(encodeWorld(w))
+      if (w.people.count === 0) break
+    }
+    console.log(seed, 'population', w.people.count, 'civs ever', w.civs.size, 'techs', w.tech.first.filter(Boolean).length, 'ms per tick', speeds.map((s) => s.toFixed(1)).join(' '))
+    expect(w.people.count).toBeGreaterThan(0)
+  })
+})

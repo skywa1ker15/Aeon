@@ -12,19 +12,16 @@ import '../ui/tokens.css'
 import '../app.css'
 import { actions, getState, setState } from '../state/store.ts'
 import { bareWorld } from '../../../tests/helpers.ts'
-import { createWorld } from '../../sim/world.ts'
-import { advance } from '../../sim/engine.ts'
-import { createTerrainField } from '../three/terrainField.ts'
-import { layoutSettlement } from '../three/settlementLayout.ts'
 import type { SceneLayer, SurfaceLayer, ViewContext } from '../three/types.ts'
 
 const q = new URLSearchParams(location.search)
 const num = (k: string, d: number): number => (q.has(k) ? Number(q.get(k)) : d)
 const ready = (): void => { (window as unknown as Record<string, unknown>)['__READY__'] = true }
 
-function makeWorld() {
+async function makeWorld() {
   if (q.get('world') === 'real') {
     try {
+      const [{ createWorld }, { advance }] = await Promise.all([import('../../sim/world.ts'), import('../../sim/engine.ts')])
       const w = createWorld({ id: 'dev', name: 'Workbench', seed: q.get('seed') ?? 'workbench', config: { gridLevel: num('level', 5) } })
       advance(w, num('years', 0) * 4)
       return w
@@ -34,15 +31,16 @@ function makeWorld() {
 }
 
 async function main(): Promise<void> {
-  const world = makeWorld()
+  const world = await makeWorld()
   actions.setWorld(world, 'live')
   actions.addEvents([...world.history.pending])
   const root = document.getElementById('root')!
   const panel = q.get('panel')
   if (panel) {
-    const mods = import.meta.glob('../panels/*.tsx')
+    const mods = import.meta.glob(['../panels/*.tsx', '../shell/*.tsx', '../audio/*.tsx'])
     for (const load of Object.values(mods)) {
-      const m = (await load()) as Record<string, React.FC<Record<string, unknown>>>
+      // A neighbour's half-written file must not stop this one.
+      const m = (await load().catch(() => ({}))) as Record<string, React.FC<Record<string, unknown>>>
       if (m[panel]) {
         document.body.style.overflow = 'auto'
         const wide = /View$|Timeline/.test(panel)
@@ -88,6 +86,7 @@ async function main(): Promise<void> {
   }
   const s = world.settlements.get(num('settlement', 1))!
   const cell = num('cell', s.cell)
+  const [{ createTerrainField }, { layoutSettlement }] = await Promise.all([import('../three/terrainField.ts'), import('../three/settlementLayout.ts')])
   const field = createTerrainField(world, cell)
   const layout = surface ? layoutSettlement(world, s.id, field) : null
   if (surface && !names.includes('surfaceTerrain')) {

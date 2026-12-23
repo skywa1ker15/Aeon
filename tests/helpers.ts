@@ -1,14 +1,12 @@
-import { LOCI, N_NEEDS, N_PERSONALITY, N_SKILLS, N_TRAITS, N_TECHS, N_GOODS, DEATH_CAUSES, TECH_INDEX, OCCUPATIONS } from '../src/sim/constants.ts'
+import { LOCI, N_BUILDINGS, N_MODS, N_NEEDS, N_OCCUPATIONS, TECH_WORDS, N_PERSONALITY, N_SKILLS, N_TRAITS, N_TECHS, N_GOODS, DEATH_CAUSES, TECH_INDEX, OCCUPATIONS } from '../src/sim/constants.ts'
 import { EntityTable } from '../src/sim/core/table.ts'
 import { EventQueue } from '../src/sim/core/queue.ts'
 import { PeopleStore } from '../src/sim/core/people.ts'
 import { getGrid } from '../src/sim/core/grid.ts'
 import { bitSet } from '../src/sim/core/bitset.ts'
 import { hashString, Rng } from '../src/sim/core/rng.ts'
-import { DEFAULT_CONFIG, DEFAULT_RULES } from '../src/sim/world.ts'
-import { newSettlement } from '../src/sim/systems/settlements.ts'
-import { recount } from '../src/sim/engine.ts'
-import type { Planet, World } from '../src/sim/types.ts'
+import { DEFAULT_CONFIG, DEFAULT_RULES } from '../src/sim/defaults.ts'
+import type { Planet, Settlement, World } from '../src/sim/types.ts'
 
 /** Hand-made planet for isolated system tests: northern land, southern ocean, one river, mild climate. No worldgen. */
 export function barePlanet(level = 4): Planet {
@@ -36,6 +34,19 @@ export function barePlanet(level = 4): Planet {
   p.regions.push({ index: 0, cells: land, neighbors: [1], biome: 'temperate_forest', marine: false, habitat: 1 }, { index: 1, cells: sea, neighbors: [0], biome: 'ocean', marine: true, habitat: 1 })
   p.deposits.create((id) => ({ id, cell: land[10]!, kind: 'copper', initial: 5000, remaining: 5000, discovered: true }))
   return p
+}
+
+/** Same defaults as systems/settlements.newSettlement, kept local so tests load without any system. */
+function camp(w: World, o: { name: string; cell: number; cultureId: number; languageId: number; religionId: number; mapId: number }): Settlement {
+  const s = w.settlements.create((id) => ({
+    id, name: o.name, kind: 'camp', cell: o.cell, mobile: false, destCell: -1, foundedTick: 0, endedTick: -1, endCause: '', founderId: 0, parentId: 0, civId: 0, occupierId: 0, besiegedBy: 0,
+    cultureId: o.cultureId, languageId: o.languageId, religionId: o.religionId, population: 0, peakPopulation: 0,
+    known: new Uint32Array(TECH_WORDS), recorded: new Uint32Array(TECH_WORDS), mods: new Float32Array(N_MODS).fill(1), buildings: new Uint16Array(N_BUILDINGS),
+    stock: new Float32Array(N_GOODS), price: new Float32Array(N_GOODS).fill(1), produced: new Float32Array(N_GOODS), consumed: new Float32Array(N_GOODS), labor: new Float32Array(N_OCCUPATIONS),
+    treasury: 0, inequality: 0, housing: 0.5, sanitation: 0.5, unrest: 0, prosperity: 0.4, foodSecurity: 1, waterSecurity: 1, mapId: o.mapId, hungerSeasons: 0, series: { tick: [], population: [], prosperity: [] },
+  }))
+  w.planet.settlementAt[o.cell] = s.id
+  return s
 }
 
 /** Two mid-latitude settlements of `size` people each with families, one culture, language, religion each. No civs. */
@@ -74,8 +85,7 @@ export function bareWorld(o: { seed?: string; size?: number; level?: number; tec
     const language = w.languages.create((id) => ({ id, name, familyId: id, parentId: 0, foundedTick: 0, endedTick: -1, consonants: ['t', 'r', 'n', 'k'], vowels: ['a', 'e', 'o'], syllables: ['CV', 'CVC'], lexicon: {}, grammar: { order: 'SOV', cases: 2, tones: 0, plural: 'ka', adjective: 'before', politeness: false }, script: null, dialects: [], changes: [], speakers: size }))
     const religion = w.religions.create((id) => ({ id, name, parentId: 0, foundedTick: 0, endedTick: -1, kind: 'animism', founderId: 0, deities: [], creation: '', myths: [], rituals: [], tenets: [], zeal: 0.4, tolerance: 0.6, hierarchy: 0.2, leaderId: 0, institution: '', sacredCells: [], adherents: size }))
     const map = w.maps.create((id) => ({ id, cells: new Uint32Array(Math.ceil(g.count / 32)), count: 0 }))
-    const s = newSettlement(w, { name: name + 'n', cell, mobile: false, cultureId: culture.id, languageId: language.id, religionId: religion.id, mapId: map.id })
-    s.foundedTick = 0
+    const s = camp(w, { name: name + 'n', cell, cultureId: culture.id, languageId: language.id, religionId: religion.id, mapId: map.id })
     s.stock[0] = size * 2
     for (const t of o.techs ?? ['fire', 'stone_tools', 'hafting', 'shelter']) bitSet(s.known, TECH_INDEX[t])
     const p = w.people
@@ -110,6 +120,6 @@ export function bareWorld(o: { seed?: string; size?: number; level?: number; tec
       if (f >= 0) p.children[f]!++
     }
   })
-  recount(w)
+  for (const s of w.settlements) s.population = s.peakPopulation = size
   return w
 }
