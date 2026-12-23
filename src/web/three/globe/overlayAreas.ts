@@ -50,7 +50,7 @@ void main() {
     // Scorched ground with points of fire, denser where it burns hardest.
     vec2 s = sparks(q * 0.9, inside * mix(0.3, 0.6, severity)) + sparks(q * 1.7 + 7.3, inside * 0.25);
     color = mix(vec3(0.05, 0.022, 0.012), color, min(1.0, s.x + s.y * 0.9)); color += vec3(1.0, 0.42, 0.1) * s.x * 0.9;
-    ink = min(1.0, s.x + s.y * 0.6); glow = max(glow, ink); body *= 1.3;
+    ink = min(1.0, s.x + s.y * 0.6); glow = max(glow, ink); body *= 0.9;
   } else if (vPattern == ${SWIRL}.0) {
     // Three hairline arms. Dividing by the slope of the spiral gives the distance to the nearest arm in px.
     float t = atan(vLocal.y, vLocal.x) / 6.2831853 * 3.0 + log(away * 60.0 + 0.35) * 0.9 + uTime * 0.03, slope = length(vec2(0.4775 / max(away, 1e-4), 54.0 / (away * 60.0 + 0.35)));
@@ -141,7 +141,7 @@ void main() {
   vec3 paper = mix(vec3(0.036, 0.028, 0.019), vec3(0.092, 0.073, 0.05), stain) * (0.9 + fibre * 0.2);
   float rim = smoothstep(0.62, 0.42, k) * smoothstep(0.12, 0.36, k), lines = stripe(k * 11.0, 0.16) * smoothstep(0.03, 0.25, vKnown) * (1.0 - smoothstep(0.3, 0.42, k));
   paper = mix(paper, vec3(0.3, 0.23, 0.14), lines * 0.4) * (1.0 - rim * 0.35);
-  gl_FragColor = vec4(paper * mix(0.5, 1.15, daylight(n)), hidden * 0.93 * smoothstep(-0.05, 0.12, dot(n, normalize(cameraPosition - vPos))));
+  gl_FragColor = vec4(paper * mix(0.5, 1.15, daylight(n)), hidden * smoothstep(-0.08, 0.03, dot(n, normalize(cameraPosition - vPos))));
   ${GLSL_OUTPUT}
 }`
 
@@ -172,7 +172,7 @@ export class VeilOverlay {
       this.mesh.geometry.dispose()
       const geometry = (this.mesh.geometry = new THREE.BufferGeometry()), pos = new Float32Array(n * 3)
       for (let c = 0; c < n; c++) {
-        const r = 1 + Math.max(0, shape.form.height[c]!) * shape.form.scale + LIFT * 3
+        const r = 1 + Math.max(0, shape.form.height[c]!) * shape.form.scale + LIFT * 4
         for (let k = 0; k < 3; k++) pos[c * 3 + k] = g.pos[c * 3 + k]! * r
       }
       geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3))

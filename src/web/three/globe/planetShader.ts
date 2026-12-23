@@ -107,11 +107,13 @@ void main() {
   if (land > 0.0) {
     vec3 g = slope.rgb * 1.7 + (gb * 0.17 + gc * 0.17 + gd * 0.15 + ge * 0.12) * (0.24 + 1.05 * rugged) * smoothstep(0.0, 0.12, shore);
     g -= n * dot(g, n);
+    // Steep faces are eased so that exaggerated relief does not fall into black.
+    g /= 1.0 + 0.45 * length(g);
     vec3 N = normalize(n - g);
     float steep = length(g), bright = luma(ground.rgb);
     vec3 albedo = ground.rgb * (1.0 + 0.42 * grain + 0.16 * a.x) * mix(vec3(1.0), vec3(1.10, 0.99, 0.84), 0.5 * c.x + 0.4 * b.x);
     // Bare rock on steep faces, pale gravel and moist ground in the valleys.
-    float rock = smoothstep(0.32, 0.95, steep + 0.25 * grain) * (0.35 + 0.65 * rugged);
+    float rock = smoothstep(0.28, 0.78, steep + 0.25 * grain) * (0.35 + 0.65 * rugged);
     albedo = mix(albedo, mix(vec3(bright), vec3(0.165, 0.145, 0.125), 0.6) * (1.0 + 0.5 * grain), rock * 0.75);
     // High country is thin and grey-brown.
     albedo = mix(albedo, vec3(0.170, 0.142, 0.112) * (1.0 + 0.6 * grain), 0.6 * smoothstep(0.009, 0.020, form.r + 0.003 * grain));
@@ -141,7 +143,8 @@ void main() {
 
     float veil = tint.a * uTint * 0.88;
     albedo = mix(albedo, tint.rgb * (0.94 + 0.16 * grain), veil);
-    float facing = max(dot(N, uSun), 0.0) * (sun.r > 0.0 ? shadowOf(n, form.r, mu) : 1.0);
+    // A little sunlight reaches shaded slopes by way of the ground around them.
+    float facing = 0.86 * max(dot(N, uSun), 0.0) * (sun.r > 0.0 ? shadowOf(n, form.r, mu) : 1.0) + 0.14 * max(mu, 0.0);
     color = albedo * (sun * facing + sky * (0.92 + 0.22 * clamp(ridge, -1.0, 1.0) * rugged) * (0.75 + 0.25 * dot(N, n)) * 3.0) + tint.rgb * veil * 0.030;
   }
   if (land < 1.0) {

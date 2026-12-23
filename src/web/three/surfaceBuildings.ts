@@ -108,6 +108,7 @@ export function createSurfaceBuildings(): SurfaceLayer {
         const kind = look.smoke === 'hearth' && name !== 'hearth' ? 'chimney' : look.smoke
         for (const [lx, lz] of vents) smoke.push({ ...lift(lx, lz), y: name === 'hearth' ? b.y + 0.7 : b.y + e.top * sy - 0.15, kind, seed: hashInts(b.seed, lx * 10) })
       }
+      if (name === 'forge' && st.inhabited && !look.burning) fires.push({ ...lift(1.6, -2.15), y: b.y + 1.05, size: 0.7, seed: b.seed, blaze: false })
       if (name === 'hearth' && st.inhabited) fires.push({ x: b.x, y: b.y + 0.12, z: b.z, size: 1.05, seed: b.seed, blaze: false })
     })
     const era = st.tier

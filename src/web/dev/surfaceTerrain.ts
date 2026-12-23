@@ -87,7 +87,10 @@ async function main(): Promise<void> {
     const t3 = performance.now(), px = (i % cols) * tw, py = H - (Math.floor(i / cols) + 1) * th
     renderer.setViewport(px, py, tw, th); renderer.setScissor(px, py, tw, th)
     renderer.render(scene, camera)
-    info.push({ cell, biome: BIOMES[p.biome[cell]!], elev: p.elevation[cell], river: Math.round(p.river[cell]! * 10) / 10, seaY: Math.round(field.seaY), field: Math.round(t1 - t0), place: Math.round(t2 - t1), rest: Math.round(t3 - t2), calls: renderer.info.render.calls, tris: renderer.info.render.triangles })
+    const ray = new THREE.Raycaster()
+    ray.setFromCamera(new THREE.Vector2(0, -0.1), camera)
+    const hit = layers[0]!.pick!(ray)
+    info.push({ pick: hit && [hit.selection.id, Math.round(hit.distance), Math.round(hit.point.y - Math.max(field.heightAt(hit.point.x, hit.point.z), field.waterAt(hit.point.x, hit.point.z)))], cell, biome: BIOMES[p.biome[cell]!], elev: p.elevation[cell], river: Math.round(p.river[cell]! * 10) / 10, seaY: Math.round(field.seaY), field: Math.round(t1 - t0), place: Math.round(t2 - t1), rest: Math.round(t3 - t2), calls: renderer.info.render.calls, tris: renderer.info.render.triangles })
   }
   console.warn(JSON.stringify(info))
   ready()

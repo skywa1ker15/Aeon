@@ -53,6 +53,27 @@ void pose(float clip, float phase, float w, inout vec4 r0, inout vec4 r1, inout 
     r2 += k * texture(uAnim, vec2(u, v + ${(2 / (CLIP_ROWS * CLIP_NAMES.length)).toFixed(9)}));
   }
 }
+/** Height of the pelvis and how upright it is, to tell sitting on the ground from lying and standing. */
+vec2 seatOf(vec4 a, float blend) {
+  float one = 1. / ${num(CLIP_ROWS * CLIP_NAMES.length)}, span = ${num(FRAMES)} / ${num(FRAMES + 1)}, half_ = .5 / ${num(FRAMES + 1)};
+  vec4 r = mix(texture(uAnim, vec2(a.y * span + half_, (a.x * ${num(CLIP_ROWS)} + 1.5) * one)), texture(uAnim, vec2(a.w * span + half_, (a.z * ${num(CLIP_ROWS)} + 1.5) * one)), blend);
+  return vec2(r.y * .96 + r.w, r.y);
+}
+/** A point of a robe spread over crossed legs: `a` around the body, `len` down the cloth from the waist. */
+vec3 lapAt(float a, float len, float waist, float hem) {
+  float ahead = smoothstep(-.35, .5, cos(a)), far = mix(.22, .425, max(ahead, abs(sin(a)) * .97)), raw = .145 + len * .6, spill = max(0., raw - far);
+  float fold = sin(a * 9. + 1.) + .5 * sin(a * 14.), r = min(raw, far) + spill * .16 + .014 * fold * smoothstep(.25, .45, len);
+  float y = mix(waist, .195, smoothstep(0., .13, len)) - .065 * smoothstep(.25, .43, r) - .035 * exp(-a * a * 5.) * smoothstep(.2, .38, r) - spill * 1.15 + .008 * fold * smoothstep(.15, .4, len) - .05 * smoothstep(hem - .1, hem, len);
+  return vec3(sin(a) * r, max(y, .012), cos(a) * r + .03);
+}
+void lap(vec3 b, vec2 seat, float hem, float lift, inout vec3 p, inout vec3 n) {
+  float on = (1. - smoothstep(.17, .3, seat.x)) * smoothstep(.6, .9, seat.y);
+  if (on <= 0.) return;
+  float len = max(0., 1.065 - b.y), a = atan(b.x, b.z + .012), waist = seat.x + .105;
+  vec3 here = lapAt(a, len, waist, hem), n1 = normalize(cross(lapAt(a, len + .02, waist, hem) - here, lapAt(a + .06, len, waist, hem) - here) + vec3(0., 1e-6, 0.));
+  p = mix(p, here + n1 * lift, on);
+  n = normalize(mix(n, n1, on));
+}
 void figure(out vec3 p, out vec3 n) {
   int slot = int(aSlot + .5), part = int(aInfo.x + .5);
   vec4 wear = look(slot, 9), live2 = texelFetch(uLive, ivec2(2, slot), 0);
@@ -71,9 +92,18 @@ void figure(out vec3 p, out vec3 n) {
       // Trousers hang as a tube from the thigh; hide leggings are wrapped closer.
       vec2 axis = vec2(sign(position.x) * .099, -.008), d = p.xz - axis;
       float r = length(d), tube = mix(.062, .083, smoothstep(.3, .85, y)) + (wear.w > .5 ? .008 : -.006);
-      p.xz = axis + d * mix(1., max(r, tube) / max(r, 1e-4), smoothstep(.86, .74, y));
+      float hang = smoothstep(.86, .74, y);
+      p.xz = axis + d * mix(1., max(r, tube) / max(r, 1e-4), hang);
+      n = normalize(mix(n, vec3(d.x, .05 * r, d.y) / max(r, 1e-4), hang * .85));
     }
-    if (y < fit.w && ax < .25) p += n * (n.y < -.6 ? 0. : .0065);
+    if (y < fit.w && ax < .25) {
+      p += n * (n.y < -.6 ? 0. : .0065);
+      // A rounded toe cap instead of five toes.
+      vec3 c = vec3(sign(position.x) * .106, .018, .1), size3 = vec3(.052, .036, .082), e = (p - c) / size3;
+      float cap = smoothstep(.088, .118, position.z) * step(y, .07);
+      vec3 q = c + e / max(length(e), 1e-3) * size3; q.y = max(q.y, 0.);
+      p = mix(p, q, cap); n = normalize(mix(n, normalize(e / size3), cap)); vAo = mix(vAo, .95, cap);
+    }
     #if LOD > 0
       if (topCover(position, cut.x, fit.y) > 0. && y > 1.) p += n * .015;
     #endif
@@ -103,8 +133,9 @@ void figure(out vec3 p, out vec3 n) {
   p = vec3(dot(r0, q), dot(r1, q), dot(r2, q));
   // Cloth between raised thighs sinks into the lap instead of standing like a lampshade.
   if (part == 2 || part == 21) p.y = max(.02, p.y - .34 * (1. - clamp(r1.y, 0., 1.)) * exp(-q.x * q.x / .008) * smoothstep(.98, .72, y));
-  p *= vec3(size.x, size.y, size.x);
   n = normalize(vec3(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n)));
+  if (part == 2 || part == 21) lap(position, seatOf(a, live2.x), 1.065 - fit.x, part == 21 ? .012 : 0., p, n);
+  p *= vec3(size.x, size.y, size.x);
   vec4 where = texelFetch(uLive, ivec2(0, slot), 0);
   float c = cos(where.w), s = sin(where.w);
   p = vec3(c * p.x + s * p.z, p.y, c * p.z - s * p.x) + where.xyz;
@@ -145,7 +176,7 @@ Fit trim(vec4 fit, vec4 cut, int wear, float fabric) {
 const FRAGMENT_DECL = /* glsl */ `
 uniform float uTime; uniform float uWet; uniform float uSnow;
 ${TRIM}
-float gRough = .8, gMetal = 0., gSkin = 0., gBump = 0.;
+float gLift = 0., gRough = .8, gMetal = 0., gSkin = 0., gBump = 0.;
 vec3 gAlbedo = vec3(1.);
 float soft(float d, float w) { return smoothstep(-w, w, d); }
 float bell(float x) { return exp(-x * x); }
@@ -158,9 +189,9 @@ vec3 clothColor(vec3 base, vec3 accent, float pattern, float fabric, vec3 b, flo
   float w = max(fwidth(along), fwidth(round)) + 1e-4;
   if (fabric < .5) {
     // Hide: blotched, short fur.
-    c = base * (.62 + .55 * noise3(b * vec3(26., 14., 26.) + seed * 90.) + .25 * noise3(b * 7. + seed * 13.));
+    c = base * (.58 + .45 * noise3(b * vec3(26., 14., 26.) + seed * 90.) + .25 * noise3(b * 7. + seed * 13.) + .2 * noise3(b * vec3(95., 40., 95.)));
     #if LOD == 0
-      gBump = (noise3(vec3(round * 420., along * 90., 3.)) - .5) * .0016;
+      gBump = (noise3(vec3(round * 420., along * 90., 3.)) - .5) * .0016 * (1. - smoothstep(.0008, .0026, w));
     #endif
     gRough = .95;
   } else {
@@ -257,7 +288,7 @@ void shadeFigure() {
         c = leg.w > .5 ? vec3(.075, .058, .045) : vec3(.23, .145, .085) * (.8 + .4 * noise3(b * 40. + seed * 9.));
         c *= b.y < .014 ? .45 : 1.; c *= smoothstep(0., .006, s5.w - b.y) * .4 + .6; gRough = .62;
       } else if (f.clothTop) c = clothColor(look(slot, 2).rgb, look(slot, 3).rgb, look(slot, 2).w, fabric, b, min(f.cover, 1.), seed);
-      else c = clothColor(leg.rgb, look(slot, 3).rgb, 0., fabric, b, b.y - s5.z, seed + .3);
+      else { gLift = .7; c = clothColor(leg.rgb, look(slot, 3).rgb, 0., fabric, b, b.y - s5.z, seed + .3); }
     } else {
       vec4 s1 = look(slot, 1), s4 = look(slot, 4), s7 = look(slot, 7), live = texelFetch(uLiveF, ivec2(2, slot), 0);
       gRough = .58; gSkin = 1.;
@@ -328,7 +359,7 @@ void shadeFigure() {
   else if (mat == ${MAT.paper}) { c = vec3(.66, .59, .45); gRough = .9; }
   else if (mat == ${MAT.accent}) { c = clothColor(look(slot, 3).rgb, look(slot, 2).rgb, 0., max(fabric, 1.), b, 1., seed); }
   else if (mat == ${MAT.fur}) {
-    float h = noise3(b * vec3(210., 90., 210.));
+    float h = mix(.5, noise3(b * vec3(210., 90., 210.)), 1. - .8 * smoothstep(.001, .004, fwidth(b.y) + fwidth(b.x)));
     c = mix(look(slot, 2).rgb * .75, vec3(.4, .34, .27), part == ${PART.hood} ? smoothstep(.055, .08, b.z + (1.626 - b.y) * .1) : .8) * (.55 + .8 * h); gBump = h * .003; gRough = 1.;
   } else if (mat == ${MAT.gold}) { c = s6.w > .6 ? vec3(.78, .52, .18) : vec3(.6, .56, .48); gMetal = s6.w > .6 ? .9 : 0.; gRough = .36; }
   else if (mat == ${MAT.swaddle}) { c = mix(look(slot, 2).rgb, vec3(.55, .48, .38), .5) * (.7 + .5 * noise3(b * vec3(18., 50., 18.))); gBump = noise3(b * vec3(18., 60., 18.)) * .006; gRough = .92; }
@@ -337,7 +368,7 @@ void shadeFigure() {
     c = skin; gSkin = 1.; gRough = .6;
     c = mix(c, look(slot, 1).rgb, smoothstep(1.47, 1.482, b.y + .35 * (b.z + .198) + (noise3(b * 200.) - .5) * .012) * .8);
   }
-  float ao = vAo;
+  float ao = mix(vAo, 1., gLift);
   if (!gl_FrontFacing) ao *= .45;
   c *= mix(vec3(ao), vec3(1.), gSkin * .2 * vec3(1., .6, .5) * (1. - ao)) ;
   gRough = mix(gRough, gRough * .55, uWet * (1. - gSkin * .3));

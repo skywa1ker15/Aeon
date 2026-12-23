@@ -356,8 +356,7 @@ export function buildField(site: Site, i: number): Batch {
   for (let b = 0; b < nz; b++) for (let a = 0; a < nx; a++) {
     const u = (a - (nx - 1) / 2) * CROP_PATCH, v = (b - (nz - 1) / 2) * CROP_PATCH, x = q.x + u * c + v * s, z = q.z - u * s + v * c
     if (site.field.waterAt(x, z) > -1e4) continue
-    const h = hashInts(site.seed, i, a, b) / 4294967296
-    put(x, site.field.heightAt(x, z) - 0.03, z, 1, q.rot + (h > 0.5 ? Math.PI : 0), kind, shade, 0, 0)
+    put(x, site.field.heightAt(x, z) - 0.03, z, 1, q.rot, kind, shade, 0, 0)
   }
   return take()
 }

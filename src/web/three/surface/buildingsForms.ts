@@ -48,7 +48,8 @@ function roof(k: Kit, style: RoofStyle, w: number, d: number, y: number, o: { en
       const rise = d * 0.3
       k.hip(w, d, y, rise, P.roof, { over: 0.95, t: 0.16, curve: 0.5, lift: 0.5, ridge: Math.max(0.5, (w - d) / 2 + d * 0.2) })
       const uw = w * 0.52, ud = d * 0.5, y1 = y + rise * 0.55
-      k.box(0, y1, 0, uw, 1.35, ud, P.trim, { top: false, eave: 0.6 })
+      k.box(0, y1, 0, uw, 1.5, ud, P.wall, { eave: 0.55 })
+      k.sides(uw, ud, (_s, l, z) => { for (const e of [-0.27, 0.27]) k.window(l * e, y1 + 0.62, z, l * 0.24, 0.5, { frame: P.trim }) })
       k.hip(uw, ud, y1 + 1.35, rise * 0.72, P.roof, { over: 0.75, t: 0.14, curve: 0.5, lift: 0.4, ridge: Math.max(0.4, (uw - ud) / 2 + ud * 0.2) })
       if (k.fine) k.beam([-uw * 0.3, y1 + 1.5 + rise * 0.72, 0], [uw * 0.3, y1 + 1.5 + rise * 0.72, 0], 0.2, P.trim, 0.26)
       return y1 + 1.6 + rise * 0.75
@@ -428,8 +429,8 @@ const market: Draw = (k, f) => {
     return
   }
   // Open hall on posts, stalls under it.
-  const W = w * 0.8, D = d * 0.56, mat = f.tier >= 2 ? P.stone : P.wood
-  for (let i = 0; i < 5; i++) for (const z of [-1, 0, 1]) { const x = (i / 4 - 0.5) * W, zz = (z * D) / 2; if (mat === P.stone) { k.post(x, 0.3, zz, 0.3, 3.1, mat, k.fine ? 10 : 6, 0.25); if (k.fine) k.box(x, 3.3, zz, 0.75, 0.24, 0.75, mat) } else k.beam([x, 0.3, zz], [x, 3.5, zz], 0.26, mat) }
+  const W = w * 0.8, D = d * 0.56, mat = f.tier >= 3 ? P.plaster : P.wood
+  for (let i = 0; i < 5; i++) for (const z of [-1, 0, 1]) { const x = (i / 4 - 0.5) * W, zz = (z * D) / 2; if (mat === P.plaster) { k.post(x, 0.3, zz, 0.3, 3.1, mat, k.fine ? 10 : 6, 0.25); if (k.fine) k.box(x, 3.3, zz, 0.75, 0.24, 0.75, mat) } else k.beam([x, 0.3, zz], [x, 3.5, zz], 0.26, mat) }
   for (const z of [-1, 1]) k.beam([-W / 2 - 0.2, 3.62, (z * D) / 2], [W / 2 + 0.2, 3.62, (z * D) / 2], 0.28, P.wood)
   roof(k, f.style === 'conical' ? 'thatch' : f.style === 'dome' ? 'flat' : f.style, W, D, 3.75, { ends: P.wood, low: true, plain: true })
   for (let i = 0; i < 6; i++) k.at((i % 3 - 1) * 4.6, 0.35, i < 3 ? 2 : -2, i < 3 ? 0 : Math.PI, () => { k.box(0, 0, 0, 2.6, 0.8, 0.9, P.wood); if (k.fine) for (let j = 0; j < 3; j++) k.box(-0.8 + j * 0.8, 0.8, 0, 0.55, 0.2, 0.55, j % 2 ? P.straw : P.accent, { taper: 0.75 }) })
@@ -521,7 +522,7 @@ const temple: Draw = (k, f) => {
   const y = 1.66, W = 17, D = 12.4, H = 6
   k.box(0, y, -0.4, W - 4.6, H, D - 4.8, P.wall, { top: false })
   k.door(0, y, (D - 4.8) / 2 - 0.4, 2.2, 4, { double: true, frame: P.trim, step: false })
-  const col = (x: number, z: number): void => { k.lathe(x, z, [[0.62, y], [0.6, y + 0.24], [0.48, y + 0.3], [0.46, y + H * 0.4], [0.39, y + H - 0.5], [0.62, y + H - 0.24], [0.62, y + H]], k.fine ? 14 : 7, P.stone) }
+  const col = (x: number, z: number): void => { k.lathe(x, z, [[0.62, y], [0.6, y + 0.24], [0.48, y + 0.3], [0.46, y + H * 0.4], [0.39, y + H - 0.5], [0.62, y + H - 0.24], [0.62, y + H]], k.fine ? 14 : 7, P.plaster) }
   for (let i = 0; i < 7; i++) for (const e of [-1, 1]) col((i / 6 - 0.5) * (W - 1), (e * (D - 1)) / 2)
   for (let i = 1; i < 4; i++) for (const e of [-1, 1]) col((e * (W - 1)) / 2, (i / 4 - 0.5) * (D - 1))
   k.box(0, y + H, 0, W + 0.4, 0.8, D + 0.4, P.trim, { bottom: true })
@@ -601,7 +602,7 @@ function institution(k: Kit, f: Form, w: number, d: number, floors: number, o: {
   k.sides(w, d, (side, l, z) => { const n = Math.round(l / 2.9); for (let q = 0; q < floors; q++) for (let c = 0; c < n; c++) { const x = ((c + 0.5) / n - 0.5) * l; if (side === 0 && q === 0 && Math.abs(x) < 1.6) continue; k.window(x, 1.5 + q * 3.2, z, 1, 1.75, { frame: P.trim, sill: true }) } })
   k.door(0, 0.6, d / 2, 1.8, 2.6, { double: true, frame: P.trim })
   const top = roof(k, f.style === 'conical' ? 'thatch' : f.style, w, d, 0.6 + wh, { plain: true, low: true })
-  if (o.portico) { k.box(0, -0.8, d / 2 + 1.5, 8.6, 1.35, 3.2, P.stone); for (const x of [-3.4, -1.3, 1.3, 3.4]) k.lathe(x, d / 2 + 2.5, [[0.36, 0.55], [0.3, 0.8], [0.26, 3.9], [0.4, 4.15]], k.fine ? 11 : 6, P.stone); k.box(0, 4.15, d / 2 + 1.5, 8.4, 0.5, 2.8, P.trim, { bottom: true }); k.at(0, 0, d / 2 + 1.5, 0, () => k.gable(2.9, 8.4, 4.65, 1.5, P.roof, { over: 0.2, overEnd: 0.1, ends: P.trim })) }
+  if (o.portico) { k.box(0, -0.8, d / 2 + 1.5, 8.6, 1.35, 3.2, P.stone); for (const x of [-3.4, -1.3, 1.3, 3.4]) k.lathe(x, d / 2 + 2.5, [[0.36, 0.55], [0.3, 0.8], [0.26, 3.9], [0.4, 4.15]], k.fine ? 11 : 6, P.plaster); k.box(0, 4.15, d / 2 + 1.5, 8.4, 0.5, 2.8, P.trim, { bottom: true }); k.at(0, 0, d / 2 + 1.5, 0, () => k.gable(2.9, 8.4, 4.65, 1.5, P.roof, { over: 0.2, overEnd: 0.1, ends: P.trim })) }
   if (o.cupola) { k.box(0, top - 1.4, 0, 1.9, 2.4, 1.9, P.trim, { top: false }); k.sides(1.9, 1.9, (_s, _l, z) => k.window(0, top - 0.4, z, 0.8, 1.1)); k.hip(1.9, 1.9, top + 1, 1.5, P.roof, { over: 0.3 }) }
   if (o.wings) for (const e of [-1, 1]) k.at(e * (w / 2 - 2.6), 0, d / 2 + 1, 0, () => { k.box(0, FOOT, 0, 5.2, 0.6 + wh - FOOT, 4, P.wall, { top: false, eave: 0.6 }); k.window(0, 1.6, 2, 1.5, 1.8, { frame: P.trim }); k.at(0, 0, 0, Math.PI / 2, () => k.gable(5, 5.2, 0.6 + wh, 1.9, P.roof, { ends: P.wall })) })
 }
@@ -730,12 +731,12 @@ const train: Draw = (k, f) => {
   if (f.tag === 'engine' && !electric) {
     // Boiler along Z built from staves.
     const n = 12
-    for (let i = 0; i < n; i++) { const a = (i / n) * TAU, b = ((i + 1) / n) * TAU; k.face([[Math.cos(a) * 1.05, 2.3 + Math.sin(a) * 1.05, -1.5], [Math.cos(b) * 1.05, 2.3 + Math.sin(b) * 1.05, -1.5], [Math.cos(b) * 1.05, 2.3 + Math.sin(b) * 1.05, 5.8], [Math.cos(a) * 1.05, 2.3 + Math.sin(a) * 1.05, 5.8]].reverse() as [number, number, number][], P.metal); k.face([[0, 2.3, 5.8], [Math.cos(a) * 1.05, 2.3 + Math.sin(a) * 1.05, 5.8], [Math.cos(b) * 1.05, 2.3 + Math.sin(b) * 1.05, 5.8]], P.dark) }
-    k.post(0, 3.2, 4.8, 0.3, 1.3, P.dark, 10, 0.42); k.post(0, 3.2, 1.6, 0.42, 0.6, P.accent, 10, 0.3)
-    k.box(0, 1.1, -3.4, 2.6, 2.8, 3.4, P.accent, { top: false }); k.gable(3.4, 2.6, 3.9, 0.4, P.dark, { over: 0.2 })
+    for (let i = 0; i < n; i++) { const a = (i / n) * TAU, b = ((i + 1) / n) * TAU; k.face([[Math.cos(a) * 1.05, 2.3 + Math.sin(a) * 1.05, -1.5], [Math.cos(b) * 1.05, 2.3 + Math.sin(b) * 1.05, -1.5], [Math.cos(b) * 1.05, 2.3 + Math.sin(b) * 1.05, 5.8], [Math.cos(a) * 1.05, 2.3 + Math.sin(a) * 1.05, 5.8]], P.metal); k.face([[0, 2.3, 5.8], [Math.cos(a) * 1.05, 2.3 + Math.sin(a) * 1.05, 5.8], [Math.cos(b) * 1.05, 2.3 + Math.sin(b) * 1.05, 5.8]], P.dark) }
+    k.post(0, 3.2, 4.8, 0.3, 1.3, P.dark, 10, 0.42); k.post(0, 3.2, 1.6, 0.42, 0.6, P.trim, 10, 0.3)
+    k.box(0, 1.1, -3.4, 2.6, 2.8, 3.4, P.trim, { top: false }); k.gable(3.4, 2.6, 3.9, 0.4, P.dark, { over: 0.2 })
     k.at(0, 0, -3.4, Math.PI / 2, () => k.window(0, 2.5, 1.3, 1.2, 0.9)); k.at(0, 0, -3.4, -Math.PI / 2, () => k.window(0, 2.5, 1.3, 1.2, 0.9))
   } else {
-    k.box(0, 1.1, 0, 2.7, 2.5, 12.2, f.tag === 'engine' ? P.accent : P.trim, { top: false }); k.at(0, 0, 0, Math.PI / 2, () => k.gable(12.2, 2.7, 3.6, 0.38, P.metal, { over: 0.12, overEnd: 0.1, ends: P.metal }))
+    k.box(0, 1.1, 0, 2.7, 2.5, 12.2, f.tag === 'engine' ? P.metal : P.trim, { top: false }); k.at(0, 0, 0, Math.PI / 2, () => k.gable(12.2, 2.7, 3.6, 0.38, P.metal, { over: 0.12, overEnd: 0.1, ends: P.metal }))
     for (const s of [Math.PI / 2, -Math.PI / 2]) k.at(0, 0, 0, s, () => { for (let i = 0; i < 6; i++) k.window(-4.9 + i * 1.96, 2.1, 1.35, 1.2, 0.95) })
   }
 }
@@ -752,7 +753,7 @@ const fixtures: Record<string, Draw> = {
   stall: (k, f) => stallAt(k, f.variant % 2 ? P.accent : P.cloth),
   cart, boat, train, plane,
   fence: (k) => { for (const x of [-1.5, 0]) k.beam([x, -0.5, 0], [x, 1.15, 0], 0.13, P.wood); for (const y of [0.45, 0.9]) k.beam([-1.55, y, 0.07], [1.55, y + 0.03, 0.07], 0.09, P.wood) },
-  lamp: (k) => { k.post(0, -0.4, 0, 0.09, 4.4, P.metal, 6, 0.06); k.beam([0, 3.95, 0], [0, 4.1, 0.9], 0.07, P.metal); k.box(0, 3.95, 0.95, 0.3, 0.12, 0.5, P.metal); k.face([[0.14, 3.94, 0.72], [-0.14, 3.94, 0.72], [-0.14, 3.94, 1.18], [0.14, 3.94, 1.18]].reverse() as [number, number, number][], P.lamp) },
+  lamp: (k) => { k.post(0, -0.4, 0, 0.09, 4.4, P.metal, 6, 0.06); k.beam([0, 3.95, 0], [0, 4.1, 0.9], 0.07, P.metal); k.box(0, 3.95, 0.95, 0.3, 0.12, 0.5, P.metal); k.box(0, 3.86, 0.95, 0.2, 0.09, 0.38, P.lamp, { top: false, bottom: true, foot: 1 }) },
   haystack: (k) => { k.lathe(0, 0, [[1.5, -0.3], [1.75, 0.8], [1.5, 1.8], [0.6, 2.9], [0, 3.2]], k.fine ? 13 : 8, P.straw, { shades: [0.6, 0.9, 1, 1, 1] }); k.post(0, 2.9, 0, 0.05, 0.8, P.wood, 5) },
   woodpile: (k) => { const n = k.fine ? 4 : 2; for (let r = 0; r < n; r++) for (let i = 0; i < 6 - r; i++) k.beam([-0.42, 0.13 + r * 0.2, -0.6 + i * 0.24 + r * 0.12], [0.42, 0.13 + r * 0.2, -0.6 + i * 0.24 + r * 0.12], 0.21, P.wood) },
   rack: (k) => { for (const x of [-1.2, 1.2]) { k.beam([x, -0.2, 0.4], [x, 1.9, -0.05], 0.07, P.wood); k.beam([x, -0.2, -0.4], [x, 1.9, 0.05], 0.07, P.wood) } k.beam([-1.45, 1.75, 0], [1.45, 1.75, 0], 0.06, P.wood); for (let i = 0; i < 5; i++) { const x = -1 + i * 0.5; k.face([[x - 0.17, 0.95, 0], [x + 0.17, 0.95, 0], [x + 0.2, 1.72, 0], [x - 0.2, 1.72, 0]], P.brick); k.face([[x + 0.17, 0.95, 0], [x - 0.17, 0.95, 0], [x - 0.2, 1.72, 0], [x + 0.2, 1.72, 0]], P.brick) } },

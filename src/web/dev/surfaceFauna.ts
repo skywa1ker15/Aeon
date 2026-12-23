@@ -2,15 +2,18 @@
  * Private workbench for the fauna layer.
  *   src/web/dev/surfaceFauna.html?sheet=0:graze:8:7:11:0,...   panels of bodies side by side: set, act, azimuth, elevation, distance, lod
  *   src/web/dev/surfaceFauna.html?scene=1&views=Red deer:60:9:16,...   a stocked valley with a lake: species (add * for livestock), azimuth, elevation, distance
+ *   src/web/dev/surfaceFauna.html?real=1&ground=1&find=Pale wild ox&dist=30   a generated world, real terrain, the real layer (add &tame=90 for livestock, &flora=1)
  * Acts: stand graze lie walk run fly pied plain. Also: hour, cols, warm (seconds simulated first), budget (animals)
  */
 import * as THREE from 'three'
 import { bareWorld } from '../../../tests/helpers.ts'
 import { BUILDINGS, GOODS } from '../../sim/constants.ts'
 import type { Species, World } from '../../sim/types.ts'
-import type { Place, SettlementLayout, TerrainField } from '../three/types.ts'
+import type { Place, SettlementLayout, SurfaceLayer, TerrainField, ViewContext } from '../three/types.ts'
 import { buildBody } from '../three/surface/faunaBodies.ts'
 import type { Body } from '../three/surface/faunaBodies.ts'
+import { getState } from '../state/store.ts'
+import { createSurfaceFauna } from '../three/surfaceFauna.ts'
 import { FaunaBatch } from '../three/surface/faunaBatch.ts'
 import { FaunaLife } from '../three/surface/faunaLife.ts'
 import type { Animal, Group } from '../three/surface/faunaLife.ts'
@@ -53,7 +56,7 @@ light.castShadow = true
 light.shadow.mapSize.set(2048, 2048)
 light.shadow.bias = -0.0004
 light.shadow.normalBias = 0.02
-const reach = q.has('scene') ? 45 : 12
+const reach = q.has('scene') || q.has('real') ? 45 : 12
 Object.assign(light.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 500 })
 scene.add(light, light.target, new THREE.HemisphereLight(0xc4d6e4, 0x60573f, 1.05))
 const target = new THREE.Vector3()
@@ -68,7 +71,7 @@ const done = (): void => { Object.assign(window, { __INFO__: { calls: renderer.i
 
 const world = bareWorld({ level: 4, size: 40 })
 stock(world)
-if (!q.has('scene')) {
+if (!q.has('scene') && !q.has('real')) {
   // One screenshot, many panels: sheet=set:act:azimuth:elevation:distance:lod,... laid out in `cols` columns.
   const panels = (q.get('sheet') ?? '0:stand:8:7:11:0').split(',').map((x) => x.split(':')), cols = num('cols', 2), rows = Math.ceil(panels.length / cols)
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 400).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x77784f, roughness: 1 }))
@@ -82,7 +85,7 @@ if (!q.has('scene')) {
       const s = world.species.all()[n]!, body = shaped.get(n) ?? buildBody(s), d = body.dims, flying = act === 'fly', water = d.rig === 2 || d.rig === 3, scale = (water ? 2.6 : 1.7) / Math.max(d.height, d.length * 0.55, flying ? d.width : 0), wide = (flying ? Math.max(d.length, d.width * 1.3) : d.length) * scale * 0.85
       shaped.set(n, body)
       along += wide / 2
-      const a = { slot: slot++, on: true, seed: (n * 0.37 + 0.13) % 1, size: scale, bright: 1, plain: act === 'plain', x: k * 150, y: 0, z: along, yaw: 0, pitch: 0, bank: 0, slope: 0, v: 0, phase: num('phase', 0.12), amp: act === 'walk' ? 0.33 : act === 'run' ? 0.6 : 0, gait: act === 'run' ? 2 : 0, neck: d.neckUp, head: d.headUp, flap: flying ? 0.6 : 0.07, rest: 0, look: 0, rise: 0.12, air: 0, mode: 0, timer: 0, tx: 0, tz: 0, ox: 0, oy: 0, oz: 0, ground: 0, lift: 0, lod: -1 } satisfies Animal
+      const a = { slot: slot++, on: true, seed: (n * 0.37 + 0.13) % 1, size: scale, bright: 1, plain: act === 'plain', x: k * 150, y: 0, z: along, yaw: 0, pitch: 0, bank: 0, slope: 0, v: 0, phase: num('phase', 0.12), amp: act === 'walk' ? 0.33 : act === 'run' ? 0.6 : 0, gait: act === 'run' ? 2 : 0, neck: d.neckUp, head: d.headUp, flap: flying ? 0.6 : 0.07, rest: 0, look: 0, rise: 0.12, air: 0, mode: 0, timer: 0, tx: 0, tz: 0, ox: 0, oy: 0, oz: 0, ground: 0, lift: 0, placed: true, lod: 2 } satisfies Animal
       if (act === 'graze') { a.neck = d.neckDown; a.head = d.headDown }
       if (act === 'lie') { a.rest = 1; a.y = -d.restDrop * scale; a.neck = d.neckUp + 0.22 }
       if (d.rig === 1) { a.rest = flying ? 0 : 1; a.y = flying ? 1.2 : d.stand * scale }
@@ -109,6 +112,8 @@ if (!q.has('scene')) {
     renderer.render(scene, camera)
   })
   done()
+} else if (q.has('real')) {
+  void real()
 } else {
   const height = (x: number, z: number): number => 5 * Math.sin(x * 0.011 + 1) * Math.cos(z * 0.013) + 1.2 * Math.sin(x * 0.047 + z * 0.031) - 9 * Math.exp(-((x + 150) ** 2 + (z - 60) ** 2) / 5200)
   const lake = -3.2, wet = (x: number, z: number): boolean => Math.hypot(x + 150, z - 60) < 130 && height(x, z) < lake
@@ -145,9 +150,42 @@ if (!q.has('scene')) {
     renderer.setViewport(x, y, W, H)
     renderer.setScissor(x, y, W, H)
     aim(Number(az), Number(el), Number(dist))
-    for (const o of life.groups) for (const a of o.animals) a.lod = -1
+    for (const o of life.groups) for (const a of o.animals) a.lod = 2
     batch.write(life.groups, camera.position, H / (2 * Math.tan((camera.fov * Math.PI) / 360)), 55, warm)
     renderer.render(scene, camera)
   })
+  done()
+}
+
+/** A generated world with the real terrain and the real fauna layer. Layers are stepped without drawing, then one frame is rendered. */
+async function real(): Promise<void> {
+  const [{ createWorld }, { createTerrainField }, { layoutSettlement }] = await Promise.all([import('../../sim/world.ts'), import('../three/terrainField.ts'), import('../three/settlementLayout.ts')])
+  const w = createWorld({ id: 'dev', name: 'Workbench', seed: q.get('seed') ?? 'workbench', config: { gridLevel: num('level', 5) } }), s = w.settlements.get(num('settlement', 1))!, field = createTerrainField(w, s.cell), layout = layoutSettlement(w, s.id, field)
+  if (q.has('tame')) { w.species.find((x) => x.domesticable && x.guild === 'grazer')!.domesticatedTick = 0; s.stock[GOODS.indexOf('livestock')] = num('tame', 90) }
+  const place: Place = { world: w, cell: s.cell, settlementId: s.id, field, layout }, layers: SurfaceLayer[] = [createSurfaceFauna()]
+  if (q.has('ground')) layers.push((await import('../three/surfaceTerrain.ts')).createSurfaceTerrain())
+  if (q.has('flora')) layers.push((await import('../three/surfaceFlora.ts')).createSurfaceFlora())
+  const ctx: ViewContext = { renderer, quality: (q.get('quality') as ViewContext['quality']) ?? 'medium', sun, sunColor: new THREE.Color(0xffe9cc), hour, seasonPhase: 1.5, time: 0, weather: { rain: 0, snow: 0, fog: 0.05, wind: 0.3, cloud: 0.2, storm: 0, smoke: 0, ash: 0 }, reducedMotion: false }
+  const step = (n: number): void => { for (let i = 0; i < n; i++) { ctx.time += 0.05; for (const l of layers) l.update(0.05, ctx, getState()) } }
+  for (const l of layers) { l.init(scene, camera, ctx); l.setWorld(w, 1); l.setPlace(place) }
+  target.set(0, field.heightAt(0, 0) + 2, 0)
+  aim(num('az', 60), num('el', 8), num('dist', 90))
+  step(num('warm', 10) * 20)
+  // Walk up to the first animal of the wanted kind that the real layer lets us pick from above.
+  const want = q.get('find'), ray = new THREE.Raycaster(), names = new Map<string, number>()
+  let found: THREE.Vector3 | null = null
+  for (let r = 0; r < 260; r += 2.5) for (let a = 0; a < Math.PI * 2; a += 2.5 / Math.max(2.5, r)) {
+    ray.set(new THREE.Vector3(Math.cos(a) * r, target.y + 300, Math.sin(a) * r), new THREE.Vector3(0, -1, 0))
+    const hit = layers[0]!.pick!(ray)
+    if (!hit) continue
+    const name = w.species.get(hit.selection.id)!.name
+    names.set(name, (names.get(name) ?? 0) + 1)
+    if (name === want && !found) found = hit.point
+  }
+  console.warn('picked from above', JSON.stringify([...names]))
+  if (found) target.copy(found)
+  aim(num('az', 60), num('el', 8), num('dist', 90))
+  step(8)
+  renderer.render(scene, camera)
   done()
 }

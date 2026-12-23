@@ -213,9 +213,8 @@ export class WorldView {
     this.renderer.info.reset()
     const covered = this.transit?.phase === 'hold' ? this.transit.settled === 0 : !this.ready && (this.busy || this.jobs.length > 0)
     if (!covered) stage.update(dt, state)
-    // The sky may ask for a longer exposure at dusk and at night.
-    const exposure = Number(stage.scene.userData['exposure'] ?? 1), k = this.transit?.phase === 'hold' || !this.ready ? 1 : 1 - Math.exp(-1.6 * dt)
-    this.renderer.toneMappingExposure += ((exposure > 0 ? exposure : 1) - this.renderer.toneMappingExposure) * k
+    const exposure = this.exposure(stage), k = this.transit?.phase === 'hold' || !this.ready ? 1 : 1 - Math.exp(-1.6 * dt)
+    this.renderer.toneMappingExposure += (exposure - this.renderer.toneMappingExposure) * k
     this.film.bloom = this.level === 'globe' ? 0.13 : 0.16
     this.film.render(covered ? this.cloud : stage.scene, stage.camera)
     this.report(gap, now)
@@ -231,6 +230,16 @@ export class WorldView {
     this.placeKey = 0
   }
 
+  /** Follows the sky's wish and opens up further in the dark, as an eye does, so that nights and downpours stay readable. */
+  private exposure(stage: Stage): number {
+    const wish = Number(stage.scene.userData['exposure'] ?? 1), base = wish > 0 ? wish : 1
+    if (stage !== this.surface) return base
+    const { sun, weather: w } = stage.ctx, night = 1 - smooth(sun.y, -0.14, 0.06), gloom = w.cloud * Math.max(w.rain, w.snow, w.storm)
+    // Moonlight needs little help, an overcast night much.
+    const sky = stage.scene.userData['sky'] as { light: THREE.Color; lightDir: THREE.Vector3 } | undefined
+    const moon = sky ? smooth(sky.light.g * Math.max(0, sky.lightDir.y), 0, 0.2) : 0
+    return base * (1 + (1.2 - 0.85 * moon) * night) * (1 + 0.3 * gloom)
+  }
   private report(gap: number, now: number): void {
     const s = this.stats, i = this.renderer.info
     s.level = this.level

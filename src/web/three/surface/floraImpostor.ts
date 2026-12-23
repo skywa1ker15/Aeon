@@ -51,7 +51,9 @@ void main() {
   vec2 d = dFdx(vTex.xy) * float(textureSize(uAtlas, 0).x), e = dFdy(vTex.xy) * float(textureSize(uAtlas, 0).x);
   if (t.a * (1. + .1 * max(0., .5 * log2(max(dot(d, d), dot(e, e))))) < .46) discard;
   t.rgb /= max(t.a, .02);
-  t.r *= mix(vShade, 1., t.g);
+  /* Darken the twig share only: brightness and leaf mask change together. */
+  float k = mix(vShade, 1., t.g);
+  t.r *= k; t.g /= max(k, .05);
   color = uPass < .5 ? vec4(t.rg, clamp(t.b * .7 + vAoHue.y, 0., 1.), 1.) : vec4(normalize(vN) * .5 + .5, vAoHue.x);
 }`
 

@@ -228,8 +228,8 @@ albedo = mix(albedo, vec3(.046, .055, .022), e2.y * smoothstep(.42, .8, pf.g + (
 
 // Rain darkens porous ground and leaves a sheen; banks and beaches stay damp by the water.
 float shoreWet = smoothstep(.3, .02, above + (pf.r - .5) * .2) * step(.001, 1. - nm.w) * thawed, wet = max(uSky.x * (1. - canopy * .5), shoreWet);
-float puddle = uSky.x * smoothstep(.965, .995, N.y) * smoothstep(.58, .7, pf.b * .6 + pf.g * .4 + trodden * .12 + tilled * .06) * (1. - turf * .7) * smoothstep(400., 60., dist);
-albedo *= mix(1., .52, wet * mix(1., .6, rock));
+float puddle = uSky.x * smoothstep(.965, .995, N.y) * smoothstep(.6, .7, texture(uPatch, P / 37.).b * .6 + ps.g * .25 + pf.g * .15 + trodden * .1 + tilled * .05) * (1. - turf * .6) * smoothstep(400., 60., dist);
+albedo *= mix(1., mix(.68, .52, uSky.x), wet * mix(1., .6, rock));
 shine = mix(shine, mix(.55, .4, rock), wet * .8);
 
 // Snow lies where it is cold and not too steep, thins with height above the thaw line, and fills hollows first.
@@ -246,7 +246,7 @@ albedo = mix(albedo, vec3(.14, .135, .13), uSky.z * .85 * (1. - steep));
 vec3 V = (cameraPosition - vW) / dist;
 if (depth > 0.) {
   float deep = 1. - exp(-depth * .55);
-  albedo = mix(albedo * .6, vec3(.012, .022, .02), deep);
+  albedo = mix(albedo * mix(1., .7, smoothstep(0., .5, depth)), vec3(.012, .022, .02), deep);
   float play = smoothstep(500., 1100., dist) * smoothstep(.0, .25, depth);
   vec3 W = vec3(0., 1., 0.); float fr = .02 + .98 * pow(1. - max(dot(W, V), 0.), 5.);
   albedo = mix(albedo, vec3(.012, .024, .026), play); gGlow = skyColour(reflect(-V, W)) * fr * play; N = mix(N, W, play); bump *= 1. - play; shine = mix(shine, .16, play); gAO = mix(gAO, 1., play);
@@ -305,7 +305,7 @@ if (river < .9) { float s = sin(depth * 5.5 + uTime * .85 + pf.g * 5.); surf = s
 float foam = smoothstep(.2, .03, edge) * smoothstep(.3, .62, froth + .15) * .55 * (1. - river * .55) + surf * (1. - river);
 foam += smoothstep(.72 - speed * .12, .95, froth) * smoothstep(.45, .95, speed) * river * .5;
 foam += smoothstep(.6, 1.1, wind + uSky.x * .25) * smoothstep(.7, .86, froth * .75 + pf.r * .35) * (1. - river) * smoothstep(1.5, 5., depth) * .6;
-foam = clamp(foam, 0., 1.) * (1. - smoothstep(1., 14., grain) * .7);
+foam = clamp(foam, 0., 1.) * (1. - smoothstep(.7, 6., grain) * .95);
 
 // Ice over still water first; running water holds out longer.
 float ice = smoothstep(0., .5, (-now - mix(1.4, 7., river)) * .22 + (pm.g - .5) * .5 + (.6 - min(depth, 6.) * .1) * .25) * step(now, -.4);

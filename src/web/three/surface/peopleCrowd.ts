@@ -57,6 +57,7 @@ export class Crowd {
   nav: NavGrid | null = null
   private sites: Sites | null = null
   private place: Place | null = null
+  private world: World | null = null
   private dress: Wardrobe | null = null
   private clock = -1
   private time = 0
@@ -89,7 +90,7 @@ export class Crowd {
   sync(w: World): void {
     const place = this.place, s = place ? w.settlements.get(place.settlementId) : undefined
     if (!place?.layout || !this.sites || !s || s.endedTick >= 0) { this.clear(); return }
-    place.world = w
+    this.world = w
     const p = w.people, rows: number[] = []
     for (let r = 0; r < p.count && rows.length < MAX_PEOPLE; r++) {
       if (p.settlement[r] !== s.id || p.dead[r]) continue
@@ -403,7 +404,7 @@ export class Crowd {
         return this.music && own > 0.8 ? door('drum', 'drum', wait * 2) : door('carveSit', 'knife', wait * 2.5)
       }
       case 'socialise': return this.join(a)
-      case 'court': { const mate = this.byId.get(this.place!.world.people.spouse[a.row]!); if (mate && !mate.carrier) { const side = a.id < mate.id ? 1 : -1, key = Math.min(a.id, mate.id), s = { x: a.home.x + (hash01(key, 81) - 0.5) * 9, z: a.home.z + (hash01(key, 82) - 0.5) * 9 }; this.nav!.settle(s, 6); return this.go(a, s.x + side * 0.42, s.z, -side * Math.PI / 2, side > 0 ? 'talk' : 'listen', '', wait * 2) } return this.join(a) }
+      case 'court': { const mate = this.byId.get(this.world!.people.spouse[a.row]!); if (mate && !mate.carrier) { const side = a.id < mate.id ? 1 : -1, key = Math.min(a.id, mate.id), s = { x: a.home.x + (hash01(key, 81) - 0.5) * 9, z: a.home.z + (hash01(key, 82) - 0.5) * 9 }; this.nav!.settle(s, 6); return this.go(a, s.x + side * 0.42, s.z, -side * Math.PI / 2, side > 0 ? 'talk' : 'listen', '', wait * 2) } return this.join(a) }
       case 'care': return door(h(5) < 0.4 ? 'tend' : h(5) < 0.7 ? 'sitTalk' : 'idleClasp', '', wait * 1.5)
       case 'rest': return door(h(5) < 0.7 ? 'sit' : 'sleepSide', '', wait * 2.5)
       case 'play': return this.play(a, h(6) < 0.5 ? a.home : sites.plaza(hash01(a.household, 74)), n)

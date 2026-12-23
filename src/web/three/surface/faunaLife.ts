@@ -28,6 +28,9 @@ export interface Animal {
   /** Own place within the group. */
   ox: number; oy: number; oz: number
   ground: number; lift: number
+  /** False until its first moment on the stage, when height and pose are set at once instead of eased. */
+  placed: boolean
+  /** 0 near body, 1 far body, 2 hidden. */
   lod: number
 }
 /** Half-sizes, and the cosine and sine of its turn. */
@@ -155,7 +158,7 @@ export class FaunaLife {
         const a = j * 2.39996 + rng.range(-0.4, 0.4), r = gap * Math.sqrt(j + 0.4) * rng.range(0.8, 1.2), young = way !== 'shoal' && way !== 'swarm' && j > 1 && rng.chance(0.22)
         const b: Animal = {
           slot: nextSlot(), on: false, seed: rng.next(), size: (young ? rng.range(0.56, 0.78) : 1) * rng.range(0.93, 1.07), bright: rng.range(0.86, 1.14), plain: young || (body.dims.maleOnly && rng.chance(0.68)), x: at.x, y: 0, z: at.z, yaw: rng.next() * TAU, pitch: 0, bank: 0, slope: 0,
-          v: 0, phase: rng.next(), amp: 0, gait: 0, neck: 0, head: 0, flap: 0, rest: 0, look: 0, rise: 0.1, air: g.airborne ? 1 : 0, mode: FEED, timer: rng.range(1, 14), tx: 0, tz: 0, ox: Math.cos(a) * r, oy: rng.range(-1, 1), oz: Math.sin(a) * r, ground: 0, lift: 0, lod: -1,
+          v: 0, phase: rng.next(), amp: 0, gait: 0, neck: 0, head: 0, flap: 0, rest: 0, look: 0, rise: 0.1, air: g.airborne ? 1 : 0, mode: FEED, timer: rng.range(1, 14), tx: 0, tz: 0, ox: Math.cos(a) * r, oy: rng.range(-1, 1), oz: Math.sin(a) * r, ground: 0, lift: 0, placed: false, lod: 2,
         }
         this.spot(g, b)
         b.x = b.tx; b.z = b.tz
@@ -313,33 +316,34 @@ export class FaunaLife {
       else { a.x = nx; a.z = nz; a.ground += a.lift * step }
     }
     // Ground height is sampled a few times a second and carried along the slope in between.
-    if (a.lod < 0 || (step > 0 && (this.tick + a.slot) % (far < 150 ? 5 : 14) === 0)) {
+    if (!a.placed || (step > 0 && (this.tick + a.slot) % (far < 150 ? 5 : 14) === 0)) {
       const s = Math.sin(a.yaw), c = Math.cos(a.yaw), l = d.length * 0.36 * a.size, q = Math.max(0.1, d.width * a.size), f = e.field
-      const fore = f.heightAt(a.x + s * l, a.z + c * l), aft = f.heightAt(a.x - s * l, a.z - c * l), first = a.lod < 0
+      const fore = f.heightAt(a.x + s * l, a.z + c * l), aft = f.heightAt(a.x - s * l, a.z - c * l), first = !a.placed
       a.lift = (fore - aft) / (2 * l)
       a.ground = first ? (fore + aft) / 2 : lerp(a.ground, (fore + aft) / 2, 0.6)
       a.slope = Math.max(-0.8, Math.min(0.8, (f.heightAt(a.x + c * q, a.z - s * q) - f.heightAt(a.x - c * q, a.z + s * q)) / (2 * q)))
       if (first) a.pitch = Math.atan(a.lift)
     }
 
-    const fr = a.v / natural
+    const fr = a.v / natural, k = a.placed ? dt : 9
     a.gait = ease(a.gait, ramp(0.7, 1.15, fr) + ramp(1.5, 2.2, fr), 4, dt)
     a.amp = Math.min(0.62, 0.1 + 0.42 * fr) * ramp(0, 0.1, fr)
     const duty = a.gait < 1 ? lerp(0.63, 0.46, a.gait) : lerp(0.46, 0.3, a.gait - 1), stride = ((2 * d.leg * a.size * Math.sin(Math.max(0.1, a.amp))) / duty) * (1 + 0.5 * Math.max(0, a.gait - 1))
     a.phase = (a.phase + (a.v * dt) / stride) % 1024
     const prowl = a.mode === PROWL ? 0.2 : 0, birdOnFoot = d.rig === RIG.bird
-    a.rest = birdOnFoot ? 1 : ease(a.rest, a.mode === LIE ? 1 : prowl, 1.3, dt)
+    a.rest = birdOnFoot ? 1 : ease(a.rest, a.mode === LIE ? 1 : prowl, 1.3, k)
     const feeding = a.mode === FEED && a.v < 0.3, watching = a.mode === WATCH || a.mode === RUN
     // Birds and rodents peck and nibble; grazers keep their heads down.
     const down = !feeding ? 0 : birdOnFoot || small ? ramp(0.1, 0.5, Math.sin(e.t * 2.6 + a.seed * 60) + 0.2) : 1
-    a.neck = ease(a.neck, down > 0 ? d.neckDown * down : (a.mode === LIE ? d.neckUp + 0.22 * a.rest : d.neckUp * (watching ? 1 : 0.55)), birdOnFoot || small ? 9 : 1.9, dt)
-    a.head = ease(a.head, down > 0 ? d.headDown * down : d.headUp * (watching || a.mode === LIE ? 1 : 0.7), birdOnFoot || small ? 9 : 1.9, dt)
+    a.neck = ease(a.neck, down > 0 ? d.neckDown * down : (a.mode === LIE ? d.neckUp + 0.22 * a.rest : d.neckUp * (watching ? 1 : 0.55)), birdOnFoot || small ? 9 : 1.9, k)
+    a.head = ease(a.head, down > 0 ? d.headDown * down : d.headUp * (watching || a.mode === LIE ? 1 : 0.7), birdOnFoot || small ? 9 : 1.9, k)
     a.look = ease(a.look, watching ? a.look : 0, 1, dt)
     // Bodies rock with the gallop and bounce with the trot.
     const cyc = a.phase * TAU, run = Math.max(0, a.gait - 1)
-    a.pitch = ease(a.pitch, Math.atan(a.lift) * 0.9 + run * 0.09 * Math.sin(cyc), 9, dt)
+    a.pitch = ease(a.pitch, Math.atan(a.lift) * 0.9 + run * 0.09 * Math.sin(cyc), 9, k)
     a.y = a.ground + d.stand * a.size - a.rest * d.restDrop * a.size * (birdOnFoot ? 0 : 1) + d.leg * a.size * a.amp * (0.1 * run * (1 + Math.sin(cyc + 0.6)) + 0.035 * Math.abs(Math.sin(cyc)))
     a.bank = 0; a.flap = 0
+    a.placed = true
   }
 
   // ───────── in the air
@@ -397,13 +401,13 @@ export class FaunaLife {
     const X = x0 + Math.cos(yaw) * across, Z = z0 - Math.sin(yaw) * across
     const f = a.air * a.air * (3 - 2 * a.air), busy = Math.max(4 * f * (1 - f), g.airborne ? 0 : 0.5 * f), ox = a.x, oz = a.z
     a.x = lerp(a.tx, X, f); a.z = lerp(a.tz, Z, f)
-    if (a.lod < 0) a.ground = e.field.heightAt(a.x, a.z)
+    if (!a.placed) a.ground = e.field.heightAt(a.x, a.z)
     else if ((this.tick + a.slot) % 8 === 0) a.lift = (e.field.heightAt(a.x, a.z) - a.ground) / 8
-    if (a.lod >= 0) a.ground += a.lift
+    if (a.placed) a.ground += a.lift
     a.y = a.ground + high * f + d.stand * a.size * (1 - f)
     if (f > 0.97) a.yaw = yaw
     else if (Math.hypot(a.x - ox, a.z - oz) > 1e-3) a.yaw = turnTo(a.yaw, Math.atan2(a.x - ox, a.z - oz), dt * 4)
-    a.bank = ease(a.bank, -Math.max(-0.75, Math.min(0.75, curve * (soar ? 1.5 : 1.1))) * f, 3, dt)
+    a.bank = ease(a.bank, -Math.max(-0.75, Math.min(0.75, curve * (soar ? 1.5 : 1.1))) * f, 3, a.placed ? dt : 9)
     // Small wings beat fast and pause; soaring birds only stroke now and then.
     const rate = 3.1 * Math.max(0.02, m) ** -0.27, burst = soar ? ramp(0.82, 0.95, Math.sin(e.t * 0.35 + a.seed * 30)) : line ? 0.85 : ramp(-0.35, 0.1, Math.sin(e.t * 2.1 + a.seed * 70))
     a.flap = ease(a.flap, (soar ? 0.55 : line ? 0.62 : 0.85) * Math.max(burst, busy), 6, dt)
@@ -413,6 +417,7 @@ export class FaunaLife {
     a.rest = 1 - ramp(0.02, 0.12, a.air)
     a.neck = ease(a.neck, 0, 3, dt); a.head = ease(a.head, 0, 3, dt); a.look = 0; a.amp = 0; a.slope = 0
     if (a.air < 0.03) { a.ground = e.field.heightAt(a.x, a.z); a.lift = 0; a.pitch = 0; a.v = 0; a.mode = WATCH; a.timer = 1 + a.seed * 3 }
+    a.placed = true
   }
 
   // ───────── in the water, and insects
@@ -447,7 +452,7 @@ export class FaunaLife {
       const a = g.animals[i]!
       a.on = warm
       a.x = g.hx + 2.4 * Math.sin(e.t * 0.21 + g.p0); a.z = g.hz + 2.4 * Math.sin(e.t * 0.17 + g.p1)
-      if (a.lod < 0) a.ground = e.field.heightAt(g.hx, g.hz)
+      if (!a.placed) { a.ground = e.field.heightAt(g.hx, g.hz); a.placed = true }
       a.y = a.ground + 1.25 + 0.25 * Math.sin(e.t * 0.4 + g.p0)
     }
   }

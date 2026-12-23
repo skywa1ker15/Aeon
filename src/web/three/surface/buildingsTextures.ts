@@ -38,16 +38,16 @@ function noise(rng: Rng, px: number, py: number, oct: number): Field {
   return out
 }
 
-/** Tileable cells: distance to the border between the two nearest stones, and a random tone per stone. */
-function cells(rng: Rng, n: number, jitter: number): { edge: Field; tone: Field } {
-  const px = new Float32Array(n * n), py = new Float32Array(n * n), id = new Float32Array(n * n)
-  for (let i = 0; i < n * n; i++) { px[i] = (i % n) + 0.5 + rng.range(-jitter, jitter); py[i] = Math.floor(i / n) + 0.5 + rng.range(-jitter, jitter); id[i] = rng.next() }
+/** Tileable cells, n across and `rows` up: distance to the border between the two nearest stones, and a random tone per stone. */
+function cells(rng: Rng, n: number, rows: number, jitter: number): { edge: Field; tone: Field } {
+  const px = new Float32Array(n * rows), py = new Float32Array(n * rows), id = new Float32Array(n * rows)
+  for (let i = 0; i < n * rows; i++) { px[i] = (i % n) + 0.5 + rng.range(-jitter, jitter); py[i] = Math.floor(i / n) + 0.5 + rng.range(-jitter, jitter); id[i] = rng.next() }
   const edge = new Float32Array(S * S), tone = new Float32Array(S * S)
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const u = (x / S) * n, v = (y / S) * n, cx = Math.floor(u), cy = Math.floor(v)
+    const u = (x / S) * n, v = (y / S) * rows, cx = Math.floor(u), cy = Math.floor(v)
     let f1 = 9, f2 = 9, k = 0
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-      const gx = (cx + i + n) % n, gy = (cy + j + n) % n, q = gy * n + gx
+      const gx = (cx + i + n) % n, gy = (cy + j + rows) % rows, q = gy * n + gx
       const dx = px[q]! - gx + cx + i - u, dy = py[q]! - gy + cy + j - v, d = Math.sqrt(dx * dx + dy * dy)
       if (d < f1) { f2 = f1; f1 = d; k = q } else if (d < f2) f2 = d
     }
@@ -81,14 +81,14 @@ export function releaseTextures(): void {
 function paint(anisotropy: number): THREE.DataArrayTexture {
   const rng = new Rng(hashInts(0xae0, 17))
   const soft = noise(rng, 4, 4, 5), grain = noise(rng, 40, 40, 3), fibreV = noise(rng, 64, 4, 3), fibreH = noise(rng, 4, 64, 3), streak = noise(rng, 22, 2, 4)
-  const stones = cells(rng, 7, 0.42), setts = cells(rng, 14, 0.3), pebble = cells(rng, 24, 0.45)
+  const stones = cells(rng, 6, 11, 0.34), setts = cells(rng, 14, 14, 0.3), pebble = cells(rng, 24, 24, 0.45)
   const tones = Float32Array.from({ length: 997 }, () => rng.next())
   const h = new Float32Array(S * S), q = { e: 0, t: 0 }
   const data = new Uint8Array(S * S * 4 * LAYERS.length)
   LAYERS.forEach((name, layer) => {
     const base = layer * S * S * 4
     // Bump strength in texels of height.
-    const k = ({ daub: 3, mudbrick: 5, planks: 4, logs: 9, rubble: 7, ashlar: 4, brick: 3.4, concrete: 1.6, thatch: 5, tile: 7, shingle: 5, hide: 3, metal: 5, cloth: 1.6, earth: 5, cobble: 6, asphalt: 2, stalks: 0 } as Record<LayerName, number>)[name]
+    const k = ({ daub: 3, mudbrick: 5, planks: 4, logs: 9, rubble: 3.6, ashlar: 4, brick: 3.4, concrete: 1.6, thatch: 5, tile: 7, shingle: 5, hide: 3, metal: 5, cloth: 1.6, earth: 5, cobble: 6, asphalt: 2, stalks: 0 } as Record<LayerName, number>)[name]
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const i = (y << 8) | x, n = soft[i]!, g = grain[i]!, fv = fibreV[i]!, fh = fibreH[i]!, st = streak[i]!
       let hh = 0, b = 1, m = 0
@@ -98,7 +98,7 @@ function paint(anisotropy: number): THREE.DataArrayTexture {
           const bare = step(0.5, 0.62, at(soft, x + 60, y + 170) + (g - 0.5) * 0.2), e = step(0.4, 3.4, q.e + (g - 0.5) * 3); hh = (e * 0.9 - 0.7) * bare + g * 0.4 + n * 0.8; b = 0.82 + n * 0.22 + g * 0.16 + (q.t * 0.16 - 0.12) * bare; m = (1 - e) * bare; break }
         case 'planks': { const c = Math.floor((x / S) * 10), w = S / 10, e = Math.min(x - c * w, (c + 1) * w - x), t = tones[c * 13]!, gap = step(0.3, 1.8, e); hh = gap * 1.1 + at(fibreV, x + c * 37, y + c * 61) * 0.6; b = (0.66 + t * 0.34 + at(fibreV, x + c * 37, y + c * 61) * 0.34) * (0.42 + gap * 0.58); m = step(0.6, 0.85, n); break }
         case 'logs': { const w = S / 8, r = (y % w) / w, t = tones[Math.floor(y / w) * 17]!, c = Math.sqrt(Math.max(0, 1 - (r * 2 - 1) ** 2)); hh = c * 2 + fh * 0.4; b = (0.72 + t * 0.26 + fh * 0.32) * (0.4 + c * 0.62); m = 1 - step(0.16, 0.42, c); break }
-        case 'rubble': { const e = step(0.02, 0.2, stones.edge[i]! + (g - 0.5) * 0.08); hh = Math.min(1, stones.edge[i]! * 1.9) + g * 0.3; b = 0.62 + stones.tone[i]! * 0.42 + g * 0.22 + n * 0.12; m = 1 - e; break }
+        case 'rubble': { const e = step(0.02, 0.16, stones.edge[i]! + (g - 0.5) * 0.1); hh = Math.min(1, stones.edge[i]! * 4) + g * 0.5 + n * 0.5; b = 0.68 + stones.tone[i]! * 0.3 + g * 0.22 + n * 0.12; m = 1 - e; break }
         case 'ashlar': { bond(tones, x, y, 4, 8, q); const e = step(0.3, 2.2, q.e); hh = e + g * 0.35 + n * 0.3; b = 0.82 + q.t * 0.18 + g * 0.12 + n * 0.1; m = 1 - e; break }
         case 'brick': { bond(tones, x, y, 10, 32, q); const e = step(0.2, 1.5, q.e); hh = e + g * 0.3; b = 0.7 + q.t * 0.42 + g * 0.16; m = 1 - e; break }
         case 'concrete': { const px = x % 128, py = y % 128, e = step(0, 1.6, Math.min(px, 128 - px, py, 128 - py)); hh = e + g * 0.25; b = (0.84 + n * 0.2 + g * 0.1) * (0.82 + e * 0.18) - step(0.6, 0.9, st) * 0.12; m = step(0.6, 0.9, st); break }

@@ -71,6 +71,8 @@ interface GroundPlan {
   runways: SettlementPlan['runways']
   waterPath: number[]
   mosaic: { x: number; z: number; rot: number }[]
+  /** Plots clear of every street and lot the town could ever fill, nearest first. */
+  spare: { x: number; z: number; rot: number }[]
 }
 
 /** Distance of the railway and the works behind it from the centre. */
@@ -519,9 +521,10 @@ function drawGroundPlan(world: World, s: Settlement, exact: TerrainField): Groun
     order.push({ x, z, rot: fa, age: r + rng.range(0, 40) })
   }
   for (const q of order.sort((a, b) => a.age - b.age)) if (standable(f, q.x, q.z, 40, 27, q.rot, 0.2)) mosaic.push({ x: q.x, z: q.z, rot: q.rot })
+  const spare = mosaic.filter((q, i) => i % 6 === 5 && occ.rect(q.x, q.z, 30, 24, q.rot, false))
 
   const waterPath = shore ? grow(f, cx + shore.nx * green, cz + shore.nz * green, Math.atan2(shore.nz, shore.nx), Math.hypot(shore.x - cx, shore.z - cz) - green, 7, 0.1) : []
-  return { cx, cz, green, seed, downwind, streets, homes, by, rings, rail, aqueducts, shore, runways, waterPath, mosaic }
+  return { cx, cz, green, seed, downwind, streets, homes, by, rings, rail, aqueducts, shore, runways, waterPath, mosaic, spare }
 }
 
 const cache = new WeakMap<TerrainField, Map<number, { ground: GroundPlan; sig: string; plan: SettlementPlan }>>()
@@ -590,13 +593,13 @@ function settle(world: World, s: Settlement, f: TerrainField, g: GroundPlan): Se
     plan.fixtures.push({ type, x, z, y: f.heightAt(x, z), rot, size, seed: seedOf(1000 + FIXTURES.indexOf(type), plan.fixtures.length) })
   }
 
-  let spare = 5
+  let spare = 0
   const fill = (kind: Building, n: number, height?: (i: number, outside: boolean) => number): void => {
     const lots = g.by[kind] ?? []
     for (let i = 0; i < Math.min(n, lots.length); i++) place(kind, lots[i]!, i, undefined, height?.(i, false))
     // A town with more of a kind than its queue holds builds on the plots kept free among the fields.
-    for (let i = lots.length; i < n && spare < g.mosaic.length; spare += 6) {
-      const m = g.mosaic[spare]!, [w, d] = SIZE[kind]
+    for (let i = lots.length; i < n && spare < g.spare.length; spare++) {
+      const m = g.spare[spare]!, [w, d] = SIZE[kind]
       if (used.rect(m.x, m.z, w, d, m.rot, false)) { place(kind, { ...m, age: 0, street: -1, at: 0 }, i, undefined, height?.(i, true)); i++ }
     }
   }
@@ -698,7 +701,7 @@ function settle(world: World, s: Settlement, f: TerrainField, g: GroundPlan): Se
     plan.rails.push(g.rail)
     used.line(g.rail, 7)
     const st = g.by.railway?.[0]
-    if (st) { const a = st.rot, dx = -Math.sin(a), dz = -Math.cos(a); for (let i = 0; i < 4; i++) fixture('train', st.x + dx * 9.5 + dz * -(i - 1.5) * 13.2, st.z + dz * 9.5 + dx * (i - 1.5) * 13.2, a + Math.PI / 2, i === 0 ? 1 : 0) }
+    if (st) { const a = st.rot, dx = -Math.sin(a), dz = -Math.cos(a); for (let i = 0; i < 4; i++) fixture('train', st.x + dx * 9.5 + dz * -(i - 1.5) * 13.2, st.z + dz * 9.5 + dx * (i - 1.5) * 13.2, a + (i === 0 ? -Math.PI / 2 : Math.PI / 2), i === 0 ? 1 : 0) }
   }
   if (count('aqueduct') > 0) { plan.aqueducts.push(...g.aqueducts.slice(0, count('aqueduct'))); for (const a of plan.aqueducts) used.line(a, 5) }
   if (count('airfield') > 0) {

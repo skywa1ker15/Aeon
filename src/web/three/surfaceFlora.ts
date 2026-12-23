@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { hashInts, Rng } from '../../sim/core/rng.ts'
 import type { World } from '../../sim/types.ts'
 import type { Place, Quality, SurfaceLayer, ViewContext } from './types.ts'
 import { createAtlas } from './surface/floraAtlas.ts'
@@ -26,6 +27,7 @@ const SLACK = 3, HORIZON_SLACK = 60
 /** Shortest time between two sortings while the camera flies, in milliseconds. */
 const SORT_EVERY = 80
 const CLIMATE_N = 16
+const AFTER_GROUND = 2
 
 interface Chunk { x: number; z: number; d: number; version: number; batch: Batch; extras: Batch }
 /** Keeps the chunks around the camera built, nearest first. */
@@ -101,7 +103,7 @@ export function createSurfaceFlora(): SurfaceLayer {
   let fields: { x: number; z: number; r: number; batch: Batch }[] = [], fieldQueue: number[] = []
   let nearStage: Staged, midStage: Staged
   const sortedAt = new THREE.Vector3(), horizonAt = new THREE.Vector3(NaN, 0, 0), lastView = new THREE.Matrix4(), climate = new Float32Array(CLIMATE_N * CLIMATE_N * 4)
-  let season = -1, listSeason = -1, warm = 0, shadows = true
+  let windAngle = 0, season = -1, listSeason = -1, warm = 0, shadows = true
   /** Frames that may work longer because a new place is still behind cloud. */
   let rush = 0, lastUpdate = 0, lastSort = 0
 
@@ -127,6 +129,8 @@ export function createSurfaceFlora(): SurfaceLayer {
     const add = (name: string, inst: Instances, material: THREE.Material, depth: THREE.Material | null): Instances => {
       const m = new THREE.Mesh(inst.geometry, material)
       m.name = `flora ${name}`; m.frustumCulled = false; m.receiveShadow = true
+      // Paths and fields are painted over the terrain with a depth offset; low plants come after them.
+      if (name.endsWith('plants')) m.renderOrder = AFTER_GROUND
       if (depth) { m.castShadow = true; m.customDepthMaterial = depth; disposables.push(depth) }
       group.add(m)
       disposables.push(inst.geometry, material)
@@ -146,7 +150,7 @@ export function createSurfaceFlora(): SurfaceLayer {
     clumps = add('horizon', new Instances(1, p.caps[3]), imp(new THREE.Vector4(p.far * 0.86, p.far * 0.98, p.horizon * 0.94, p.horizon), true), null)
     grass = new Grass(shared, quality, a2c, linear)
     disposables.push(grass)
-    group.add(...grass.meshes)
+    for (const m of grass.meshes) { m.renderOrder = AFTER_GROUND; group.add(m) }
     nearStage = new Staged(p.caps[0]); midStage = new Staged(p.caps[1])
     trees = new Stream(TREE_CHUNK, p.far, buildTreeChunk)
     horizon = new Stream(CLUMP_CHUNK, p.horizon, (q, x, z) => ({ trees: buildClumpChunk(q, x, z), extras: EMPTY }))
@@ -173,6 +177,9 @@ export function createSurfaceFlora(): SurfaceLayer {
     const same = place !== null && place.cell === p.cell && place.world.meta.id === p.world.meta.id
     place = p
     site = new Site(p)
+    // The same prevailing wind that drives the clouds and smoke of surfaceSky.
+    const lat = Math.abs(p.world.planet.grid.lat[p.cell]!)
+    windAngle = (lat < 0.52 || lat > 1.05 ? Math.PI : 0) + new Rng(hashInts(hashInts(p.world.meta.seedHash, p.cell), 5)).range(-0.5, 0.5)
     const now = sign(p) + site.fires.map((f) => f.seed).join()
     readClimate()
     if (now === signature) return
@@ -303,8 +310,7 @@ export function createSurfaceFlora(): SurfaceLayer {
     if (flat > 1e-3) ahead.multiplyScalar(1 / flat)
     shared.uTime.value = ctx.time
     shared.uCam.value.copy(camPos)
-    // The wind keeps one local bearing and turns slowly around it.
-    const a = (site.seed % 628) / 100 + Math.sin(ctx.time * 0.02) * 0.35
+    const a = windAngle + Math.sin(ctx.time * 0.02) * 0.2
     shared.uWind.value.set(Math.cos(a), Math.sin(a), ctx.reducedMotion ? 0.15 : 0.25 + ctx.weather.wind * 1.2 + ctx.weather.storm * 0.8)
     setSeason(ctx.seasonPhase)
 

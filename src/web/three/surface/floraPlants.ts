@@ -102,7 +102,7 @@ export const PLANTS: PlantVariant[] = [
   p('flowers yellow', BLOOM, STEM, 0xe2b21f, 0.4, 0.5, 0.8, 0.3, 1, tuft(LAYER.FLOWER, 9, 0.46, 0.4, 0.55, 0.25, 34)),
   p('flowers violet', BLOOM, STEM, 0x7668b0, 0.5, 0.45, 0.8, 0.3, 1, tuft(LAYER.FLOWER, 9, 0.48, 0.5, 0.45, 0.2, 35)),
   p('flowers red', BLOOM, STEM, 0xb8301c, 0.45, 0.5, 0.8, 0.3, 1, tuft(LAYER.FLOWER, 8, 0.48, 0.46, 0.5, 0.25, 36)),
-  p('tussock', HERB, [0x68793a, 0x9a9a52, 0xa8935a, 0xc4ad74], 0x6a5a40, 0.85, 0.6, 1, 1, 1, tuft(LAYER.GRASS, 12, 0.85, 0.85, 0.3, 0.38, 37), 1.4),
+  p('tussock', HERB, [0x505e2e, 0x757b42, 0x8d7d50, 0xaa9767], 0x6a5a40, 0.85, 0.6, 1, 1, 1, tuft(LAYER.GRASS, 12, 0.85, 0.85, 0.3, 0.38, 37), 1.4),
   p('heath', EVERGREEN, [0x4f5a34, 0x7c7a4c, 0x6d5c3c, 0x8f7a55], 0x6b5847, 0.45, 0.6, 0.4, 0.6, 1, rosette(LAYER.SCRUB, 24, 0.55, 0.5, 0.2, 1.4, 0.3, 38)),
   p('agave', EVERGREEN, [0x6c8066, 0x93a184, 0x7b7f5c, 0x9a9a72], 0x6b5a47, 0.6, 0.7, 0.05, 0.2, 0, rosette(LAYER.CACTUS, 24, 0.75, 0.11, 0.15, 1.35, -0.25, 39, 0.94)),
   p('broadleaf herb', EVERGREEN, [0x354f2b, 0x627a3c, 0x5f6c30, 0x838a45], 0x5f523f, 1.3, 1.1, 0.5, 0.2, 0, rosette(LAYER.JUNGLE, 16, 1.5, 0.95, 0.5, 1.35, 0.9, 40), 1.4),

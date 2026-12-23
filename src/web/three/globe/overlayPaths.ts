@@ -267,7 +267,7 @@ function arc(shape: GroundShape, from: number, to: number, height: number): Floa
   for (let s = 0; s < SAMPLES; s++) {
     const t = s / (SAMPLES - 1)
     v.copy(a).multiplyScalar(Math.sin((1 - t) * angle)).addScaledVector(b, Math.sin(t * angle)).normalize()
-    v.multiplyScalar(r0 * (1 - t) + r1 * t + LIFT * 1.6 + 4 * t * (1 - t) * angle * height)
+    v.multiplyScalar(r0 * (1 - t) + r1 * t + LIFT * 1.6 + 4 * t * (1 - t) * Math.min(0.055, angle * height))
     out.set([v.x, v.y, v.z, 0], s * 4)
   }
   return out

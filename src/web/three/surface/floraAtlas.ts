@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { Rng } from '../../../sim/core/rng.ts'
+import { smooth } from './floraMesh.ts'
 
 /**
  * One array texture holds every bark and leaf picture. Channels are data, not colour:
@@ -254,12 +255,13 @@ function tileNoise(seed: number, nx: number, ny: number): (u: number, v: number)
 }
 /** Opaque bark layers: [brightness, leaf mask]. */
 const SOLID: Partial<Record<number, (u: number, v: number) => [number, number]>> = (() => {
-  const wide = tileNoise(11, 9, 3), ridge = tileNoise(12, 22, 6), fine = tileNoise(13, 90, 60), dash = tileNoise(14, 7, 46), patch = tileNoise(15, 5, 7), hair = tileNoise(16, 180, 24)
+  const wide = tileNoise(11, 9, 3), ridge = tileNoise(12, 22, 6), fine = tileNoise(13, 62, 38), dash = tileNoise(14, 7, 46), patch = tileNoise(15, 5, 7), hair = tileNoise(16, 110, 13)
   return {
     [LAYER.BARK]: (u, v) => {
-      const w = wide(u, v) * 0.09, a = Math.abs(ridge(u + w, v) * 2 - 1), b = Math.abs(ridge(u + 0.37 + w, v * 2 + 0.21) * 2 - 1)
-      const crack = Math.min(1, Math.min(a, b) * 3.2)
-      return [0.3 + 0.55 * crack + 0.22 * (fine(u, v) - 0.5) + 0.14 * (hair(u, v) - 0.5), 0]
+      // Long furrows between plates, with short cross breaks at a different height in each strip.
+      const s = u * 13 + wide(u, v) * 2.2 + ridge(u, v) * 0.9, i = ((Math.floor(s) % 13) + 13) % 13, f = Math.abs(s - Math.floor(s) - 0.5) * 2
+      const y = v * 5 + i * 0.37 + ridge(u, v) * 0.5, furrow = smooth(0.5, 0.98, f), gap = smooth(0.86, 1, Math.abs(y - Math.floor(y) - 0.5) * 2) * 0.55
+      return [0.82 - 0.56 * Math.max(furrow, gap) + 0.26 * (fine(u, v) - 0.5) + 0.2 * (hair(u, v) - 0.5), 0]
     },
     [LAYER.BIRCH]: (u, v) => {
       const d = dash(u, v), p = patch(u, v), cut = p > 0.74 ? Math.min(1, (p - 0.74) * 9) : 0

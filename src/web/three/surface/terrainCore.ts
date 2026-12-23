@@ -18,7 +18,7 @@ const ROUND = [0.004, 0.015, 0.05, 0.14]
 const VALLEY_STEP = 80, VALLEY_N = (SPAN * 2) / VALLEY_STEP
 const DRAIN_STEP = 160, DRAIN_N = (SPAN * 2) / DRAIN_STEP
 
-/** Reads the kept data of tile rows; scratch buffers are shared because tiles are built one at a time. */
+/** Scratch for one tile, shared because tiles are built one at a time. */
 const up = new Float32Array(SUB * SUB), ground = new Float32Array(SUB * SUB), shoreS = new Float32Array(SUB * SUB), still = new Float32Array(SUB * SUB)
 const macro = { base: new Float32Array(SUB * SUB), ridge: new Float32Array(SUB * SUB), hill: new Float32Array(SUB * SUB), dune: new Float32Array(SUB * SUB), relief: new Float32Array(SUB * SUB) }
 const chanD = new Float32Array(TILE * TILE), chanY = new Float32Array(TILE * TILE), chanW = new Float32Array(TILE * TILE), chanS = new Int32Array(TILE * TILE)
@@ -208,7 +208,7 @@ export class TerrainCore {
         // Distance to the shore, about: the land field falls from inland to open water over some kilometres.
         const d = s * 1750, cliff = smooth(0.05, 0.75, noise(x / 1500 + 50, z / 1500) + this.cliffs - 0.35)
         if (d > 0) {
-          const over = Math.max(1.6, h - wl), rise = smooth(12, mix(950, 170, cliff), d)
+          const over = Math.max(1.6, h - wl), rise = smooth(12, mix(950, clamp(over * 1.2, 170, 800), cliff), d)
           h = mix(wl + Math.min(d * 0.05, 2.6) + over * rise, h, smooth(0.45, 0.62, s))
         } else h = wl - Math.min(-d * 0.05, 9) - smooth(150, 1500, -d) * 70
       }
@@ -266,7 +266,7 @@ export class TerrainCore {
     for (let j = 0; j < TILE; j++) for (let i = 0; i < TILE; i++) {
       const c = j * TILE + i, d = chanD[c]!
       if (d === Infinity) continue
-      const k = j * SUB + i, hw = chanW[c]!, y = (chanY[c] = Math.min(chanY[c]!, ground[k]! + 3)), wide = Math.max(hw, step * 0.75), e = d + hw - wide
+      const k = j * SUB + i, hw = chanW[c]!, y = (chanY[c] = Math.min(chanY[c]!, ground[k]! + 3)), wide = Math.max(hw, step * (l === 0 ? 1.05 : 0.75)), e = d + hw - wide
       // Water lies in the bed alone, not over every hollow beside it.
       if (e > 10 + step) chanD[c] = Infinity
       const inside = shoreS[k]! < 0.42 && still[k]! > ground[k]! + 0.4
@@ -334,7 +334,7 @@ export class TerrainCore {
   }
 
   /** Discharge of a channel within `reach` metres of its bank, else 0. */
-  riverAt(x: number, z: number, reach = 40): number {
+  riverAt(x: number, z: number, reach: number): number {
     const { segs } = this.rivers
     let best = 0
     this.rivers.near(x, z, x, z, (o) => {

@@ -11,7 +11,7 @@ import { LAYER, TILE } from './buildingsTextures.ts'
  * One transparent mesh draped on the terrain, painted in index order.
  * Pieces are baked once and reused by key, so a growing town only bakes what is new.
  */
-const KIND = { path: 0, cobble: 1, asphalt: 2, field: 3, yard: 4, rail: 5, runway: 6, green: 7, paddock: 8 } as const
+const KIND = { path: 0, cobble: 1, asphalt: 2, field: 3, yard: 4, rail: 5, runway: 6, green: 7, paddock: 8, lamplight: 9 } as const
 
 interface Piece { pos: Float32Array; nor: Float32Array; uv: Float32Array; mark: Float32Array; half: Float32Array; idx: Uint32Array; seen: number }
 const n1 = new THREE.Vector3()
@@ -92,7 +92,7 @@ vMark = aMark; vPlace = uv; vHalf = aHalf;
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>${COMMON_VERTEX}
 uniform highp sampler2DArray uKit;
-uniform float uSnow, uWet, uFade, uPaved, uTrod;
+uniform float uSnow, uWet, uFade, uPaved, uTrod, uNight;
 uniform vec3 uSoil, uCropColor[4];
 uniform float uCropCover[4];
 ${BUMP}
@@ -153,6 +153,11 @@ if (kind == 0) {
   float r = length(vMark.yz);
   if (uPaved > .5) { tex = kit(p, ${LAYER.cobble}., ${TILE[LAYER.cobble]!.toFixed(1)}); col = mix(vec3(.27, .255, .23) * tex.b * 2., uSoil * .45, tex.a * .7); a = smoothstep(.98, .9, r + soft * .08); }
   else a = smoothstep(1., .35, r + soft * .75 + fine * .1) * .88;
+} else if (kind == 9) {
+  // The pool of light under a street lamp.
+  float r = length(vMark.yz), pool = exp(-r * r * 4.5) * smoothstep(1., .8, r);
+  a = pool * .42 * uNight; totalEmissiveRadiance += vec3(.75, .5, .26);
+  if (a < .01) discard;
 } else {
   float edge = min(vHalf.x - abs(p.x), vHalf.y - abs(p.y));
   a = smoothstep(.05, .7, soft + .28 + .5 * smoothstep(3., 0., edge)) * .5 * smoothstep(-.2, .8, edge);
@@ -211,7 +216,7 @@ export function createGround(shared: SharedUniforms): Ground {
       const trod = plan.buildings.length > 220 ? 2.3 : plan.buildings.length > 90 ? 1.8 : 1, margin = 7 * trod
       own.uTrod.value = trod
       plan.buildings.forEach((q) => {
-        const [w, d] = SIZE[BUILDINGS[q.kind]!], within = w < 2.6 ? 0.25 : BUILDINGS[q.kind] === 'spaceport' ? 0.32 : 0.49
+        const [w, d] = SIZE[BUILDINGS[q.kind]!], within = w < 2.6 ? 0.25 : BUILDINGS[q.kind] === 'spaceport' ? 0.32 : BUILDINGS[q.kind] === 'market' || BUILDINGS[q.kind] === 'mine' ? 0.34 : 0.49
         need(`y${trod}${q.kind}:${at(q)}`, (b) => b.patch(q.x, q.z, q.w + margin, q.d + margin, q.rot, KIND.yard, (q.seed & 255) / 255, Math.max(3.4, Math.min(w, d) / 2.4), q.w * within, q.d * within))
       })
       for (const q of plan.fixtures) if (q.type === 'tent' || q.type === 'campfire' || q.type === 'haystack') { const r = q.type === 'tent' ? 2.1 * q.size : 0.8; need(`t${at(q)}`, (b) => b.patch(q.x, q.z, r * 2 + 7, r * 2 + 7, q.rot, KIND.yard, (q.seed & 255) / 255, 3, r, r)) }
@@ -222,6 +227,7 @@ export function createGround(shared: SharedUniforms): Ground {
         need(`s${k}:${r.width.toFixed(1)}:${r.points[0]!.toFixed(0)},${r.points[1]!.toFixed(0)}:${r.points.length}:${r.points.at(-1)!.toFixed(0)}`, (b) => b.ribbon(r.points, r.width, k, (i * 0.173) % 1))
       })
       plan.rails.forEach((r, i) => need(`l${i}`, (b) => b.ribbon(r, 4.4, KIND.rail, 0.5)))
+      for (const q of plan.fixtures) if (q.type === 'lamp') need(`e${at(q)}`, (b) => b.patch(q.x + Math.sin(q.rot) * 0.95, q.z + Math.cos(q.rot) * 0.95, 11, 11, q.rot, KIND.lamplight, 0.5, 2.8))
       for (const [k, q] of pieces) if (q.seen !== stamp) pieces.delete(k)
 
       let nv = 0, ni = 0

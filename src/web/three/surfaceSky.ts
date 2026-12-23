@@ -168,7 +168,7 @@ export function createSurfaceSky(): SurfaceLayer {
       const elev = Math.asin(clamp(ctx.sun.y, -1, 1)), deg = elev / RAD
       // Dusk lasts longer than physics allows and the eye adapts to it, so blue hour is worth watching.
       const low = elev < 0 ? elev * 0.45 : elev, adapt = deg > 0 ? 1 + 1.5 * (1 - smoothstep(deg, -4, 24)) / 0.94 : 2.6 * Math.exp(Math.min(-deg, 15) * 0.235)
-      const skyAdapt = deg > 0 ? 1 + 0.35 * (1 - smoothstep(deg, 0, 12)) : 1.35 * Math.exp(Math.min(-deg, 15) * 0.27)
+      const skyAdapt = deg > 0 ? 1 + 0.35 * (1 - smoothstep(deg, 0, 12)) : 1.35 * Math.exp(Math.min(-deg, 15) * 0.27) * (1 - smoothstep(-deg, 7, 17))
       const night = 1 - smoothstep(deg, -11, -4), dusk = smoothstep(deg, -13, -4) * (1 - smoothstep(deg, -1, 7)), warm = 1 - smoothstep(deg, 3, 20), flat = Math.max(1e-3, Math.hypot(ctx.sun.x, ctx.sun.z))
       moon.set(-ctx.sun.x - (0.4 * ctx.sun.z) / flat, 0.42 - ctx.sun.y, -ctx.sun.z + (0.4 * ctx.sun.x) / flat).normalize()
       const moonElev = Math.asin(moon.y), moonE = MOON * night
@@ -183,7 +183,7 @@ export function createSurfaceSky(): SurfaceLayer {
       // ── light of the whole sky on level ground
       wash(skyLight(airSky, low), 0.2).multiplyScalar(SUN * SKY * 1.25 * adapt)
       airSky.add(skyLight(grey, moonElev).multiplyScalar(moonE * MOON_SKY * 1.6))
-      airSky.r += 0.03 * night + 0.1 * dusk; airSky.g += 0.043 * night + 0.105 * dusk; airSky.b += 0.075 * night + 0.15 * dusk
+      airSky.r += 0.03 * night + 0.15 * dusk; airSky.g += 0.043 * night + 0.16 * dusk; airSky.b += 0.075 * night + 0.23 * dusk
       const total = luma(sunC) * Math.max(0, Math.sin(low)) + luma(moonC) * Math.max(0, moon.y) + luma(airSky)
       grey.setRGB(0.95, 0.985, 1.04).multiplyScalar(total * lerp(0.43, 0.15, w.storm) * (1 - 0.5 * night))
       airSky.lerp(grey, over)
@@ -201,7 +201,9 @@ export function createSurfaceSky(): SurfaceLayer {
       // Dust and moisture gild a low sun more than clean air would.
       hazeTint.setRGB(1 + 0.35 * warm, 1 + 0.02 * warm, 1 - 0.42 * warm)
       horizon(away, 135, low, SUN * SKY * skyAdapt, moonElev, night)
-      horizon(toward, 14, low, SUN * SKY * skyAdapt, moonElev, night)
+      // The glow in the air follows the sun until its last light has gone, then the moon.
+      const late = deg < -17, day = late ? moon : ctx.sun
+      horizon(toward, late ? 166 : 14, low, SUN * SKY * skyAdapt, moonElev, night)
       wash(toward, 0.1)
       const thick = Math.max(over, smoothstep(w.fog, 0.35, 0.9) * 0.85, blizzard, ash, smoke * 0.85, dust * 0.9, w.rain * 0.7)
       grey.copy(airSky).multiplyScalar((1 + 0.35 * w.fog + 0.25 * blizzard) / Math.PI)
@@ -231,7 +233,7 @@ export function createSurfaceSky(): SurfaceLayer {
       if (flash > 0) fill.color.add(c.setRGB(0.5, 0.6, 0.8).multiplyScalar(flash))
       const lit = luma(sunC) * Math.max(0, ctx.sun.y) + luma(moonC) * Math.max(0, moon.y)
       // Light that bounces back up from ordinary ground, brighter over snow.
-      const snowy = place ? place.world.planet.snow[place.cell]! / 255 : 0
+      const snowy = place ? (world ?? place.world).planet.snow[place.cell]! / 255 : 0
       fill.groundColor.copy(airSky).multiplyScalar(0.8)
       fill.groundColor.r += lit; fill.groundColor.g += lit * 0.93; fill.groundColor.b += lit * 0.82
       tint(fill.groundColor, lerp(0.17, 0.6, snowy), lerp(0.15, 0.62, snowy), lerp(0.11, 0.66, snowy))
@@ -244,7 +246,6 @@ export function createSurfaceSky(): SurfaceLayer {
       driftX -= wx * step; driftZ -= wz * step
       const haze = 1 / 28000 + w.rain / 5500 + w.storm / 8000 + w.snow / 2600 + blizzard / 95 + (w.fog * w.fog) / 420 + (smoke * smoke) / 1100 + ash / 480 + dust / 240
       const mist = (0.045 * w.fog * w.fog * w.fog + 0.012 * w.fog * w.fog) * (1 - 0.6 * w.wind) + 0.02 * blizzard + 0.006 * dust
-      const day = byMoon ? moon : ctx.sun
       air(0, day.x, day.y, day.z, 1)
       air(1, away.r, away.g, away.b, haze)
       air(2, toward.r, toward.g, toward.b, mist)
@@ -276,8 +277,8 @@ export function createSurfaceSky(): SurfaceLayer {
       u.uCloudDir.value.copy(byMoon ? moon : u.uSun.value)
       if (!byMoon && u.uCloudDir.value.y < 0.05) u.uCloudDir.value.setY(0.05).normalize()
       if (byMoon) u.uCloudSun.value.copy(moonC).multiplyScalar(0.36 / Math.max(0.2, pass))
-      else { 
-        const b = sunThroughAir(u.uCloudSun.value, low + 0.012, 3).multiplyScalar(SUN * 0.4 * Math.min(skyAdapt, 3)), l = luma(b)
+      else {
+        const b = sunThroughAir(u.uCloudSun.value, low + 0.012, 3).multiplyScalar(SUN * 0.4 * Math.min(skyAdapt, 3) * smoothstep(deg, -5.2, -3)), l = luma(b)
         // Low sun: gold, then rose. Pure physics would turn them signal red.
         tint(b, 1 - 0.25 * warm, 1 - 0.4 * warm, 1 - 0.66 * warm).lerp(c.setRGB(1.55 * l, 0.86 * l, 0.72 * l), 0.5 * (1 - smoothstep(deg, -1, 5)))
       }

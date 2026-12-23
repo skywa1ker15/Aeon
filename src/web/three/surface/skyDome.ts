@@ -78,6 +78,9 @@ float cloudAt(vec3 p, float h, bool fine, float blur) {
   vec4 n = textureLod(uNoise, vec3(p.x, p.y * 1.5, p.z) * .083, max(lod, 0.));
   float body = smoothstep(0., .2, h) * smoothstep(1., .42, h);
   float d = n.r * .55 + n.a * .45 + (big - .5) * .55 - uCloud.x - (1. - body) * .32;
+#ifndef DECK_STEPS
+  d += .07; // one sample stands for the whole depth of the deck
+#endif
   if (d <= 0.) return 0.;
   if (fine) d -= (textureLod(uNoise, p * vec3(.41, .55, .41), max(lod + 2.8, 0.)).a - .3) * .22 * (1. - smoothstep(.0, .35, d));
   return clamp(d * 3.4, 0., 1.);
@@ -205,7 +208,7 @@ export function createDomeUniforms(noise: THREE.Data3DTexture) {
 }
 export type DomeUniforms = ReturnType<typeof createDomeUniforms>
 
-const DEFINES: Record<Quality, Record<string, number>> = { low: {}, medium: { DECK_STEPS: 12, DECK_TAPS: 2 }, high: { DECK_STEPS: 26, DECK_TAPS: 3 } }
+const DEFINES: Record<Quality, Record<string, number>> = { low: {}, medium: { DECK_STEPS: 16, DECK_TAPS: 2 }, high: { DECK_STEPS: 26, DECK_TAPS: 3 } }
 
 /** The whole sky in one draw call: air, sun, moon, stars, clouds, lightning, smoke. Drawn last among opaque things. */
 export class SkyDome {

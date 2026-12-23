@@ -190,7 +190,7 @@ if (vId.w > 0.) {
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.014, .012, .011), scorch * .92);
   if (vId.w > .8) {
     float roar = .75 + .25 * sin(uTime * 6. + vId.z * 40.) * sin(uTime * 3.7 + kuv.x);
-    if (part == 3) kitGlow = vec3(1., .3, .05) * 2.2 * roar;
+    if (part == 3) kitGlow = vec3(1., .24, .03) * 1.3 * roar;
     else { float seam = texture(uKit, vec3(kuv / vProp.z, vTint.w)).b, spot = smoothstep(.12, .3, blotch + .1 * sin(uTime * .9 + kuv.y * 2.)); kitGlow += vec3(1., .19, .02) * spot * smoothstep(.56, .4, seam) * .7 * roar; }
   }
 }`)

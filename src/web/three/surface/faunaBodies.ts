@@ -35,7 +35,7 @@ const cbrt = Math.cbrt
 function natural(hex: number): [number, number, number] {
   const c = new THREE.Color(hex), hsl = { h: 0, s: 0, l: 0 }
   c.getHSL(hsl)
-  c.setHSL(hsl.h, Math.min(hsl.s, 0.62), Math.min(0.9, Math.max(0.06, hsl.l)))
+  c.setHSL(hsl.h, Math.min(hsl.s, 0.52), Math.min(0.9, Math.max(0.06, hsl.l)))
   return [c.r, c.g, c.b]
 }
 const blend = (out: number[], a: readonly number[], b: readonly number[], t: number): void => { for (let i = 0; i < 3; i++) out[i] = mix(a[i]!, b[i]!, t) }

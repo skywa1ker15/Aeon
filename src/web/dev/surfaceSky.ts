@@ -1,7 +1,8 @@
 /**
  * Contact sheet for surfaceSky: one tile per weather, over a plain landscape with houses and trees.
  *   src/web/dev/surfaceSky.html?tiles=noon,golden,storm&cols=2&w=960&h=540
- * &with=surfaceTerrain,surfaceBuildings swaps the plain landscape for the real layers. &hint=1 applies the suggested exposure.
+ * &with=surfaceTerrain,surfaceBuildings swaps the plain landscape for the real layers. &hint=1 applies the suggested exposure,
+ * &quality=low,high sets one quality per tile.
  */
 import * as THREE from 'three'
 import { bareWorld } from '../../../tests/helpers.ts'
@@ -82,7 +83,7 @@ const draw = async (name: string, i: number): Promise<void> => {
   const camera = new THREE.PerspectiveCamera(45, W / H, 0.3, 40000), sun = new THREE.Vector3()
   surfaceSun(sun, 0.6, t.hour, 0.15)
   const ctx: ViewContext = {
-    renderer, quality: (q.get('quality') as ViewContext['quality']) ?? 'high', sun, sunColor: new THREE.Color(1, 1, 1), hour: t.hour, seasonPhase: 1, time: 0, reducedMotion: false,
+    renderer, quality: (q.get('quality')?.split(',')[i] as ViewContext['quality']) ?? 'high', sun, sunColor: new THREE.Color(1, 1, 1), hour: t.hour, seasonPhase: 1, time: 0, reducedMotion: false,
     weather: { rain: t.rain ?? 0, snow: t.snow ?? 0, fog: t.fog ?? 0.05, wind: t.wind ?? 0.3, cloud: t.cloud ?? 0.2, storm: t.storm ?? 0, smoke: t.smoke ?? 0, ash: t.ash ?? 0 },
   }
   const sky = createSurfaceSky(), r = Math.PI / 180, az = (t.az ?? 35) * r, el = (t.el ?? 10) * r, dist = t.dist ?? 90

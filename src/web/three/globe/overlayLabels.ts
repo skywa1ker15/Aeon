@@ -60,7 +60,7 @@ const FEATURE: Record<AreaKind, Style & { need: number; rank: number }> = {
   continent: { px: 15, weight: 500, caps: true, spacing: 0.42, color: 0xcfc8b6, need: 1.1, rank: 210 },
   ocean: { px: 16, weight: 400, italic: true, spacing: 0.3, color: 0x9fc4d4, need: 1, rank: 420 },
   sea: { px: 13.5, weight: 400, italic: true, spacing: 0.16, color: 0x9fc4d4, need: 0.9, rank: 380 },
-  lake: { px: 11.5, weight: 450, italic: true, color: 0x9fc4d4, need: 0.5, rank: 170 },
+  lake: { px: 11.5, weight: 450, italic: true, color: 0x9fc4d4, need: 0.95, rank: 170 },
   river: { px: 11, weight: 450, italic: true, color: 0x9fc4d4, need: 0.9, rank: 150 },
   island: { px: 11.5, weight: 500, spacing: 0.06, color: 0xcfc8b6, need: 0.5, rank: 190 },
   mountains: { px: 11.5, weight: 600, caps: true, spacing: 0.2, color: 0xd2c3ab, need: 0.75, rank: 260 },
@@ -130,8 +130,8 @@ export class LabelOverlay {
     for (const h of world.hazards) key = hashArray([h.id], key)
     if (key === this.key) return false
     this.key = key
-    const shown = new Map<string, [number, number]>()
-    this.labels.forEach((l, i) => { if (this.goal[i]) shown.set(idOf(l), [this.state[i * 3 + 2]!, this.side[i]!]) })
+    const shown = new Map<string, { side: number; state: Float32Array }>()
+    this.labels.forEach((l, i) => { if (this.goal[i]) shown.set(idOf(l), { side: this.side[i]!, state: this.state.slice(i * 3, i * 3 + 3) }) })
 
     const labels: Label[] = [], P = world.planet.grid.pos, count = world.planet.grid.count
     const add = (cell: number, l: Omit<Label, 'cell' | 'x' | 'y' | 'z'>): void => {
@@ -167,8 +167,9 @@ export class LabelOverlay {
     labels.forEach((l, i) => {
       const was = shown.get(idOf(l))
       this.goal[i] = was ? 1 : 0
-      this.state[i * 3 + 2] = was ? was[0] : 0
-      this.side[i] = was ? was[1] : 0
+      this.side[i] = was?.side ?? 0
+      if (was) this.state.set(was.state, i * 3)
+      else this.state[i * 3 + 2] = 0
     })
     this.order.length = 0
     for (let i = 0; i < labels.length; i++) this.order.push(i)
@@ -208,7 +209,7 @@ export class LabelOverlay {
     this.wait -= dt
     const still = this.view.equals(this.seen)
     this.uniforms.uSnap.value = still ? 1 : 0
-    if (this.wait <= 0 && (this.stale || !still || emphasis !== this.emphasis || known !== this.known)) {
+    if (this.stale || (this.wait <= 0 && (!still || emphasis !== this.emphasis || known !== this.known))) {
       this.wait = PLACE_EVERY
       this.stale = false
       this.seen.copy(this.view)

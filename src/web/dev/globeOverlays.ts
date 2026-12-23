@@ -71,7 +71,9 @@ async function main(): Promise<void> {
     if (++frames !== 10) return
     let calls = 0
     scene.getObjectByName('globeOverlays')?.traverse((o) => { if (o instanceof THREE.Mesh && o.visible) calls++ })
-    const hits = ([[0, 0], [0.15, 0.1], [-0.2, 0.2], [0.3, -0.2]] as const).map(([x, y]) => { ray.setFromCamera(new THREE.Vector2(x, y), camera); const h = overlays.pick!(ray); return h ? `${h.selection.kind}:${h.selection.id}@${h.distance.toFixed(2)}` : '-' })
+    // Fixed points, then the latest battle and the marching army, to check picking.
+    const c = [world.wars.all()[0]?.battles.at(-1)?.cell ?? 0, world.armies.all()[0]?.cell ?? 0].map((cell) => new THREE.Vector3().fromArray(g.pos, cell * 3).project(camera))
+    const hits = [[0, 0], [0.15, 0.1], [-0.2, 0.2], [0.3, -0.2], ...c.map((v) => [v.x, v.y])].map(([x, y]) => { ray.setFromCamera(new THREE.Vector2(x, y), camera); const h = overlays.pick!(ray); return h ? `${h.selection.kind}:${h.selection.id}@${h.distance.toFixed(2)}` : '-' })
     page['__INFO__'] = { firstBuildMs: Math.round(first), overlayCalls: calls, triangles: renderer.info.render.triangles, hits, settlements: world.settlements.size, routes: world.tradeRoutes.size }
     page['__READY__'] = true
   })

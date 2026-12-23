@@ -119,7 +119,10 @@ async function main(): Promise<void> {
     } else for (const o of scene.getObjectByName('surfaceFlora')!.children) o.visible = true
     renderer.info.reset()
     renderer.setViewport((index % cols) * W, innerHeight - (Math.floor(index / cols) + 1) * H, W, H)
+    renderer.setScissor((index % cols) * W, innerHeight - (Math.floor(index / cols) + 1) * H, W, H)
+    renderer.setScissorTest(true)
     film.render(scene, camera)
+    renderer.setScissorTest(false)
     const list: Record<string, number> = {}
     scene.getObjectByName('surfaceFlora')?.traverse((o) => { const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry | undefined; if (g?.isInstancedBufferGeometry) list[o.name.replace('flora ', '')] = g.instanceCount })
     info.push({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, work: Math.round(work), longest: Math.round(longest), ...list })
