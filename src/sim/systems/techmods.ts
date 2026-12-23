@@ -1,9 +1,10 @@
 /** Turns what a settlement knows, has built, has made law and has taught into settlement.mods. */
-import { BUILDINGS, CULTURE_AXES, FLAG, MODS, N_MODS, N_TECHS, TECH_INDEX } from '../constants.ts'
+import { BUILDINGS, CULTURE_AXES, FLAG, GOODS, MODS, N_MODS, N_TECHS, TECH_INDEX } from '../constants.ts'
 import type { Building, Law, Mod } from '../constants.ts'
 import { bitHas } from '../core/bitset.ts'
 import { clamp, clamp01 } from '../core/dmath.ts'
 import type { Civ, Institution, Settlement, SimContext } from '../types.ts'
+import { stationShare } from './exploration/orbit.ts'
 import { TECH_DEFS } from './techdefs.ts'
 import { ADULT, axisOf } from './techrules.ts'
 
@@ -39,9 +40,15 @@ const LAW_EFFECTS: Partial<Record<Law, Partial<Record<Mod, number>>>> = {
   serfdom: { farm: 1.04, craft: 0.96, research: 0.95 }, slavery: { mine: 1.06, craft: 0.97, research: 0.93 }, conscription: { defense: 1.08, craft: 0.97 }, labour_rights: { leisure: 1.08, craft: 0.98 }, land_reform: { farm: 1.05 },
 }
 const LAWS = new Map(Object.entries(LAW_EFFECTS).map(([law, e]) => [law, compile(e)]))
-/** Research gained from a strong institution in the settlement that hosts it; the rest of the realm gets a third. */
-const LEARNED_SOCIETIES: Partial<Record<Institution['kind'], number>> = { school: 0.04, university: 0.2, academy: 0.3, space_agency: 0.08 }
+/** What a strong institution adds in the settlement that hosts it; the rest of the realm gets a third. Those of state, law, army, faith and money act in politics, warfare, religion and economy. */
+const INSTITUTIONS = new Map(Object.entries({
+  school: { research: 0.04 }, university: { research: 0.2 }, academy: { research: 0.3 }, space_agency: { research: 0.08 }, guild: { craft: 0.08, trade: 0.1 }, hospital: { medicine: 0.15 },
+} satisfies Partial<Record<Institution['kind'], Partial<Record<Mod, number>>>>).map(([kind, e]) => [kind, compile(e)]))
 const LEARNING = CULTURE_AXES.indexOf('learning')
+/** Research gained from the crew of a station in orbit, in full where its home is. */
+const STATION = 0.12
+/** What radios, instruments and computers do for a place where everybody has them, and how many that takes per person. */
+const DEVICES = compile({ research: 0.15, communication: 0.25 }), ELECTRONICS = GOODS.indexOf('electronics'), DEVICES_EACH = 0.4
 
 /** Share of adult residents who can read and write. */
 export function literacyOf(ctx: SimContext, s: Settlement): number {
@@ -67,13 +74,15 @@ export function refreshMods(ctx: SimContext, s: Settlement, civ: Civ | undefined
     const n = s.buildings[x.at]
     if (n > 0) apply(m, x.effects, Math.min(1, (n * x.per) / people))
   }
+  if (s.stock[ELECTRONICS] > 0 && bitHas(s.known, TECH_INDEX.electronics)) apply(m, DEVICES, Math.min(1, s.stock[ELECTRONICS] / (DEVICES_EACH * people)))
   if (civ) {
     for (const l of civ.laws) { const e = LAWS.get(l.law); if (e) apply(m, e) }
     for (const i of civ.institutions) {
-      const gain = LEARNED_SOCIETIES[i.kind]
-      if (gain) m[M.research] *= 1 + gain * clamp01(i.strength) * (i.settlementId === s.id ? 1 : 0.33)
+      const gain = INSTITUTIONS.get(i.kind)
+      if (gain && i.strength > 0) apply(m, gain, clamp01(i.strength) * (i.settlementId === s.id ? 1 : 0.33))
     }
   }
+  m[M.research] *= 1 + STATION * stationShare(ctx.w, s)
   const read = bitHas(s.known, TECH_INDEX.writing) || literacy ? literacy ?? literacyOf(ctx, s) : 0
   m[M.literacy] = clamp01(read)
   m[M.research] *= (1 + 0.5 * m[M.literacy]) * (0.55 + 0.9 * axisOf(ctx.w, s, LEARNING))

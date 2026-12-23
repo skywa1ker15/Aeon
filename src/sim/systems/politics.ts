@@ -3,12 +3,14 @@ import { clamp } from '../core/dmath.ts'
 import type { Civ, Government, SimContext, System } from '../types.ts'
 import { ideologicalAffinity } from './ideology.ts'
 import { an, bestForm, cultureAxis, formOf, governmentFit, newGovernment } from './politics/forms.ts'
+import { settleIn } from './politics/exile.ts'
 import { tendFactions } from './politics/factions.ts'
 import { tendInstitutions } from './politics/institutions.ts'
-import { characterOf, scheduleContest, TERM_ENDED } from './politics/leaders.ts'
+import { characterOf, scheduleContest, tendRegency, TERM_ENDED } from './politics/leaders.ts'
 import { legislate } from './politics/laws.ts'
 import { count, surveyPolity } from './politics/polity.ts'
 import type { Polity } from './politics/polity.ts'
+import { rulerOf } from './politics/regent.ts'
 import { pressPeople, setTaxRate, spendTreasury, updateStanding } from './politics/rule.ts'
 import { replaceDead, succeed, upheave } from './politics/upheaval.ts'
 import { relieveHunger, spendSurplus } from './politics/works.ts'
@@ -16,8 +18,10 @@ import { hasTech } from './technology.ts'
 
 export { holdElection, installLeader, warAppetite } from './politics/leaders.ts'
 export { changeGovernment } from './politics/upheaval.ts'
+export { banish } from './politics/exile.ts'
 export { grantDemands } from './politics/risings.ts'
 export { hasLaw } from './politics/polity.ts'
+export { swayLegitimacy } from './politics/rule.ts'
 
 /** Starting government for a new civ: what suits its culture, size and the knowledge of its people. */
 export function defaultGovernment(ctx: SimContext, civ: { cultureId: number; population: number }): Government {
@@ -35,8 +39,9 @@ export function defaultGovernment(ctx: SimContext, civ: { cultureId: number; pop
 function stateCreed(ctx: SimContext, p: Polity): void {
   const { w } = ctx
   const { civ } = p
+  if (civ.imposed?.ideologyId && ctx.tick < civ.imposed.untilTick && w.ideologies.get(civ.imposed.ideologyId)?.endedTick === -1) return
   const share = (id: number): number => p.ideologies.find((i) => i.id === id)?.share ?? 0
-  const row = w.people.row(civ.leaderId)
+  const row = w.people.row(rulerOf(w, civ))
   const own = row >= 0 ? w.people.ideology[row]! : 0
   const lead = p.ideologies[0]
   const next = own && share(own) > 0.12 && share(own) > 0.4 * (lead?.share ?? 0) ? own : lead && lead.share > 0.35 ? lead.id : share(civ.ideologyId) > 0.03 ? civ.ideologyId : 0
@@ -49,7 +54,7 @@ function stateCreed(ctx: SimContext, p: Polity): void {
   civ.government.stability = clamp(civ.government.stability - 0.04 * clash, 0, 1)
   ctx.emit({
     type: 'ideology', importance: p.population > 600 ? 2 : 1, title: `${civ.name} took up ${idea.name}`, description: `The government of ${civ.name} now rules by ${idea.name}${old ? ` instead of ${old.name}` : ''}. ${idea.summary}`,
-    cause: next === own ? `${w.people.fullName(row)}, who leads ${civ.name}, holds this belief together with ${Math.round(share(next) * 100)}% of adults` : `${Math.round(share(next) * 100)}% of adults had come to believe in it`,
+    cause: next === own ? `${w.people.fullName(row)}, who rules ${civ.name}, holds this belief together with ${Math.round(share(next) * 100)}% of adults` : `${Math.round(share(next) * 100)}% of adults had come to believe in it`,
     cell: p.capital.cell, people: [civ.leaderId], settlements: [p.capital.id], civs: [civ.id], data: { ideologyId: next }, key: `creed:${civ.id}:${next}`, keyYears: 30,
   })
 }
@@ -69,9 +74,10 @@ function governYear(ctx: SimContext, civ: Civ): void {
     }
     const ruling = w.people.row(civ.leaderId)
     if (ruling >= 0) w.people.fame[ruling] = Math.max(w.people.fame[ruling]!, 3)
+    tendRegency(ctx, civ)
   }
   if (g.term > 0 && g.nextContestTick <= ctx.tick) scheduleContest(ctx, civ, 1)
-  const ruler = characterOf(w, civ.leaderId)
+  const ruler = characterOf(w, rulerOf(w, civ))
   setTaxRate(p, ruler)
   const paid = spendTreasury(ctx, p, ruler)
   spendSurplus(ctx, p, ruler)
@@ -96,6 +102,7 @@ export const politicsSystem: System = {
     relieveHunger(ctx)
   },
   handlers: {
+    'politics:settled_in': settleIn,
     /** End of a term: the leadership is decided again by the rule in force. */
     'politics:contest': (ctx, payload) => {
       const civ = ctx.w.civs.get(Number(payload['civId']))

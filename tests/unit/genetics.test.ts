@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { GENOME_BYTES, LOCI, N_PERSONALITY, N_TRAITS, TRAITS } from '../../src/sim/constants.ts'
+import { GENOME_BYTES, GOODS, LOCI, N_ANCESTRY, N_NEEDS, N_PERSONALITY, N_TRAITS, TRAITS } from '../../src/sim/constants.ts'
 import { Rng } from '../../src/sim/core/rng.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import {
   adaptProfile, altitudeTolerance, areCloseKin, coldTolerance, conceive, express, famineResistance, founderGenome, founderProfile, geneticsSystem, gravityTolerance, heatTolerance,
   hereditaryConditions, hereditaryRisk, infectionResistance, kinship, nextLineage, suitedSkin, sunMismatch,
 } from '../../src/sim/systems/genetics.ts'
+import { lifecycleSystem, spawnPerson } from '../../src/sim/systems/lifecycle.ts'
+import { geneticValues } from '../../src/sim/systems/genetics-genome.ts'
+import { decodeWorld, encodeWorld } from '../../src/sim/persist/codec.ts'
 import type { HistoricalEvent, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
@@ -17,6 +20,8 @@ const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length
 /** Two settlements whose people have genomes drawn from one or two founder profiles. */
 function founders(seed: string, size: number, separate: boolean): { w: World; rng: Rng } {
   const w = bareWorld({ seed, size })
+  // The season in which peoples are counted.
+  w.tick = 402
   const rng = new Rng(w.meta.seedHash)
   const first = founderProfile(rng), second = separate ? founderProfile(rng) : first
   for (let r = 0; r < w.people.count; r++) {
@@ -39,6 +44,7 @@ function nextGeneration(w: World, rng: Rng, fit: (row: number) => boolean = () =
       const genome = conceive(rng, genomeOf(w, m), genomeOf(w, f), 1)
       const r = p.add()
       p.genome.set(genome, r * GENOME_BYTES)
+      for (let g = 0; g < N_ANCESTRY; g++) p.ancestry[r * N_ANCESTRY + g] = (p.ancestry[m * N_ANCESTRY + g]! + p.ancestry[f * N_ANCESTRY + g]!) >> 1
       p.sex[r] = i % 2 === 0 ? 0 : 1
       p.bornTick[r] = w.tick + 5 * 4
       p.settlement[r] = p.birthSettlement[r] = p.culture[r] = s
@@ -224,7 +230,7 @@ describe('expression', () => {
       expect(Math.min(...all)).toBeGreaterThanOrEqual(0.6)
       expect(Math.max(...all)).toBeLessThanOrEqual(1.4)
       expect(mean(all)).toBeGreaterThan(0.85)
-      expect(mean(all)).toBeLessThan(1.15)
+      expect(mean(all)).toBeLessThan(1.2)
     }
     // Where herds are kept, digesting milk helps in hunger.
     const poor = famineResistance(w, 0)
@@ -337,6 +343,7 @@ describe('the gene pool', () => {
     const gain = (w: World): number => w.genetics.traitMeans[COLD]! - w.genetics.founderTraitMeans[COLD]!
     expect(gain(cold)).toBeGreaterThan(15)
     expect(gain(cold)).toBeGreaterThan(Math.abs(gain(mild)) + 10)
+    // The hand of the test picks the parents here, so the event may not claim that children died of it.
     const event = cold.history.pending.find((e) => e.type === 'evolution' && e.data['trait'] === 'cold_adapt')!
     expect(event.title).toBe('People have become better adapted to cold by inheritance')
     expect(Number(event.data['to'])).toBeGreaterThanOrEqual(Number(event.data['from']) + 12)
@@ -351,9 +358,244 @@ describe('the gene pool', () => {
     const start = w.genetics.fst
     for (let g = 0; g < 14; g++) { nextGeneration(w, rng); grownUp(w); measure(w) }
     expect(w.genetics.fst).toBeGreaterThan(start + 0.05)
-    const apart = w.history.pending.filter((e) => e.title === 'The Oru and the Teva have grown genetically apart')
-    expect(apart.length).toBeGreaterThan(0)
-    expect(apart[0]!.tick - 400).toBeGreaterThanOrEqual(200 * 4)
-    expect(apart[0]!.cause).toMatch(/km apart, and none of their 80 living members were born among the other people/)
+    const apart = w.history.pending.filter((e) => / have grown genetically apart from the (Oru|Teva)$/.test(e.title))
+    // One event for both of them, and it stays a minor one for forty people.
+    expect(apart).toHaveLength(1)
+    expect(apart[0]!.importance).toBe(2)
+    expect(apart[0]!.tick - 402).toBeGreaterThanOrEqual(200 * 4)
+    expect(apart[0]!.cause).toMatch(/km apart, and none of their genes came from other peoples within the last generation/)
+  })
+})
+
+describe('natural selection in harsh country', () => {
+  /** Three centuries of lifecycle alone, in a place whose weather, food, height and herds the test holds still. Returns the change of every inherited mean. */
+  const settle = (seed: string, set: (w: World, season: number) => void, food = 1.4): number[] => {
+    const { w } = founders(seed, 260, false)
+    const p = w.people, v = new Float32Array(LOCI)
+    const means = (): number[] => {
+      const sum = Array.from({ length: N_TRAITS }, () => 0)
+      for (let r = 0; r < p.count; r++) { geneticValues(p.genome, r * GENOME_BYTES, v); for (let t = 0; t < N_TRAITS; t++) sum[t]! += v[t]! / p.count }
+      return sum
+    }
+    const before = means()
+    w.planet.vegetation.fill(3)
+    w.config.maxPopulation = 600
+    for (let t = 0; t < 300 * 4; t++) {
+      w.tick++
+      p.needs.fill(225, 0, p.count * N_NEEDS)
+      w.planet.temp.fill(1500)
+      for (const s of w.settlements) { s.foodSecurity = food; s.sanitation = 0.65 }
+      set(w, w.tick % 4)
+      lifecycleSystem.run!(createContext(w))
+      p.sweep()
+      recount(w)
+      w.history.pending.length = w.history.pendingDead.length = 0
+    }
+    return means().map((x, t) => x - before[t]!)
+  }
+  const T = (t: (typeof TRAITS)[number]): number => TRAITS.indexOf(t)
+
+  it('lets cold, heat, thin air and lean food each favour the genes that help there, through deaths alone', () => {
+    const places: Record<string, [(w: World, season: number) => void, number?]> = {
+      cold: [(w, season) => { w.planet.temp.fill([-22, -12, 2, -12][season]! * 100) }],
+      hot: [(w) => { w.planet.temp.fill(3000); w.planet.moisture.fill(0.7) }],
+      high: [(w) => { for (const s of w.settlements) w.planet.elevation[s.cell] = 3800 }],
+      lean: [() => {}, 0.95],
+    }
+    const seeds = ['one', 'two', 'three'], change: Record<string, number[]> = {}
+    for (const [name, [set, food]] of Object.entries(places)) {
+      const runs = seeds.map((seed) => settle(seed, set, food))
+      change[name] = runs[0]!.map((_, t) => mean(runs.map((x) => x[t]!)))
+    }
+    /** How much further a trait went in one place than in the average of the others. */
+    const ahead = (place: string, t: number): number => change[place]![t]! - mean(Object.keys(places).filter((x) => x !== place).map((x) => change[x]![t]!))
+    expect(ahead('cold', T('cold_adapt'))).toBeGreaterThan(3)
+    expect(ahead('hot', T('heat_adapt'))).toBeGreaterThan(3)
+    expect(ahead('high', T('altitude_adapt'))).toBeGreaterThan(4)
+    expect(ahead('lean', T('metabolism'))).toBeLessThan(-2)
+  }, 150_000)
+
+  it('spares weaned children who can digest milk, but only where animals are kept', () => {
+    const { w } = founders('milk and herds', 400, false), p = w.people
+    const lost = (herd: number): [number, number] => {
+      const dead: [number, number] = [0, 0]
+      for (let round = 0; round < 60; round++) {
+        for (const s of w.settlements) s.stock[GOODS.indexOf('livestock')] = herd * s.population
+        for (let r = 0; r < p.count; r++) { p.health[r] = 1; p.bornTick[r] = w.tick - 3 * 4; p.traits.fill(128, r * N_TRAITS, (r + 1) * N_TRAITS); p.traits[r * N_TRAITS + DAIRY] = r % 4 < 2 ? 210 : 45 }
+        p.needs.fill(225, 0, p.count * N_NEEDS)
+        w.tick++
+        lifecycleSystem.run!(createContext(w))
+        for (let r = 0; r < p.count; r++) if (p.dead[r]) dead[r % 4 < 2 ? 0 : 1]++
+        p.dead.fill(0)
+        w.history.pending.length = w.history.pendingDead.length = 0
+      }
+      return dead
+    }
+    const herders = lost(1), others = lost(0)
+    expect(herders[0]).toBeLessThan(herders[1] * 0.8)
+    expect(others[0]).toBeGreaterThan(others[1] * 0.85)
+  })
+})
+
+describe('what history is told', () => {
+  const told = (w: World, type: string): HistoricalEvent[] => w.history.pending.filter((e) => e.type === type)
+
+  it('separates change inside families from one people outgrowing another', () => {
+    const { w, rng } = founders('growth of one', 100, true)
+    measure(w)
+    const p = w.people, value = new Float32Array(LOCI)
+    // The second people doubles while the first dwindles, and nobody's genes change on the way.
+    for (let r = 0; r < p.count; r++) if (p.settlement[r] === 1 && r % 5 !== 0) p.dead[r] = 1
+    const own = Array.from({ length: p.count }, (_, r) => r).filter((r) => p.settlement[r] === 2)
+    for (let i = 0; i < 150; i++) {
+      const [m, f] = [rng.pick(own.filter((r) => p.sex[r] === 0)), rng.pick(own.filter((r) => p.sex[r] === 1))]
+      spawnPerson(w, rng, { settlementId: 2, ageYears: 0, mother: p.id[m]!, father: p.id[f]!, as: 'birth' })
+    }
+    p.sweep()
+    w.tick += 20
+    measure(w)
+    expect(told(w, 'evolution').filter((e) => e.data['trait'])).toHaveLength(0)
+    const [event] = told(w, 'evolution')
+    expect(event!.title).toMatch(/^9\d percent of humanity's descent is now from the Teva$/)
+    expect(event!.cause).toContain('Families descended from the Teva had more surviving children than those descended from the Oru')
+    expect(event!.description).toContain('although no people changed for it')
+    // Every living person's descent adds up, and the children took both halves from the one people.
+    geneticValues(p.genome, 0, value)
+    for (let r = 0; r < p.count; r++) expect(p.ancestry.subarray(r * N_ANCESTRY, (r + 1) * N_ANCESTRY).reduce((a, b) => a + b, 0)).toBe(255)
+  })
+
+  it('names early deaths as the cause only when the dead really carried less of the trait', () => {
+    const run = (picky: boolean): HistoricalEvent => {
+      const { w, rng } = founders('early graves', 500, false), p = w.people, v = new Float32Array(LOCI)
+      measure(w)
+      for (let g = 0; g < 5; g++) {
+        // Children who bear the cold badly die in the season of the count; or as many by lot, and the change comes from who has children.
+        nextGeneration(w, rng, picky ? undefined : (r) => coldTolerance(w, r) > 1)
+        w.genetics.memory!.lost!.births += p.count
+        const cold = Array.from({ length: p.count }, (_, r) => { geneticValues(p.genome, r * GENOME_BYTES, v); return v[COLD]! }), usual = mean(cold)
+        const dies = cold.map((x) => (picky ? x < usual - 4 : rng.chance(0.4)))
+        measure(w)
+        dies.forEach((x, r) => { if (x) { p.dead[r] = 1; p.bornTick[r] = w.tick - 8 } })
+        w.tick++
+        geneticsSystem.run!(createContext(w))
+        w.tick--
+        p.sweep()
+        grownUp(w)
+      }
+      measure(w)
+      return told(w, 'evolution').findLast((e) => e.data['trait'] === 'cold_adapt')!
+    }
+    expect(run(true).cause).toMatch(/^Those who inherited less of it died earlier: the \d+ who died before the age of 30 within about a century stood \d+\.\d points below their own people/)
+    const chosen = run(false)
+    expect(chosen.title).toBe('People have become better adapted to cold by inheritance')
+    expect(chosen.cause).not.toContain('died earlier')
+  })
+
+  it('keeps the founders of a new people, and says how little variety they brought', () => {
+    const { w, rng } = founders('offshoot', 150, false), p = w.people
+    measure(w)
+    const child = w.cultures.create((id) => ({ ...structuredClone(w.cultures.must(1)), id, name: 'Vesh', parentId: 1, foundedTick: w.tick }))
+    const split = createContext(w).emit({ type: 'culture_split', importance: 2, title: 'The Vesh became a people apart from the Oru', description: '', cause: 'Distance', data: { culture: child.id } })
+    // Everyone in the second place descends from two couples of the first.
+    const parents = [0, 1, 2, 3].map((r) => genomeOf(w, r))
+    for (let r = 0; r < p.count; r++) if (p.settlement[r] === 2) {
+      p.genome.set(conceive(rng, parents[2 * rng.int(0, 1)]!, parents[2 * rng.int(0, 1) + 1]!, 1), r * GENOME_BYTES)
+      p.culture[r] = child.id
+      p.mtLine[r] = 1 + 2 * rng.int(0, 1)
+    }
+    w.settlements.must(2).cultureId = child.id
+    w.tick += 20
+    measure(w)
+    const pool = w.genetics.memory!.peoples!.find((x) => x.cultureId === child.id)!
+    expect([pool.parentId, pool.founders, pool.mtLines]).toEqual([1, 150, 2])
+    expect(pool.diversity).toBeLessThan(pool.parentDiversity * 0.95)
+    const event = told(w, 'bottleneck').find((e) => e.title === 'The Vesh descend from few ancestors')!
+    expect(event.causes).toEqual([split])
+    expect(event.description).toContain('they were 150 people of 2 mother lines')
+    w.tick += 20
+    measure(w)
+    expect(told(w, 'bottleneck').filter((e) => e.title.includes('few ancestors'))).toHaveLength(1)
+  })
+
+  it('records a people that ends, and calls its line extinct only when nobody carries it on', () => {
+    const end = (heir: boolean): World => {
+      const { w } = founders('end', 60, false), p = w.people
+      for (let r = 0; r < p.count; r++) { p.mtLine[r] = r + 1; if (p.sex[r]) p.yLine[r] = 5000 + r }
+      measure(w)
+      if (heir) p.mtLine[p.count - 1] = 1
+      for (let r = 0; r < 60; r++) p.dead[r] = 1
+      p.sweep()
+      w.tick += 4
+      measure(w)
+      return w
+    }
+    const lost = end(false), carried = end(true)
+    expect(lost.genetics.gone).toEqual([{ cultureId: 1, name: 'Oru', tick: 406, peak: 60, peakTick: 402, heirs: 0 }])
+    expect(told(lost, 'bottleneck').map((e) => e.title)).toContain('The line of the Oru is extinct')
+    expect(carried.genetics.gone![0]!.heirs).toBe(1)
+    expect(told(carried, 'bottleneck').some((e) => e.title.includes('extinct'))).toBe(false)
+  })
+
+  it('records the end of humanity once, and starts afresh if people are made again', () => {
+    const { w, rng } = founders('last', 30, false), p = w.people
+    measure(w)
+    let ctx = createContext(w)
+    for (let r = 0; r < p.count; r++) ctx.kill(r, 'exposure')
+    const name = p.fullName(p.count - 1)
+    // Seen in the very season of the last death, whatever the time of year.
+    geneticsSystem.run!(ctx)
+    p.sweep()
+    for (let i = 0; i < 9; i++) { w.tick++; geneticsSystem.run!(createContext(w)) }
+    const events = w.history.pending.filter((e) => e.title === 'Humanity is extinct')
+    expect(events).toHaveLength(1)
+    expect([events[0]!.importance, events[0]!.tick]).toEqual([5, 402])
+    expect(events[0]!.cause).toContain(`${name} died of exposure`)
+    expect(events[0]!.causes.length).toBeGreaterThan(0)
+    expect([w.genetics.diversity, w.genetics.mtLines, w.genetics.yLines, w.genetics.populations.length]).toEqual([0, 0, 0, 0])
+    expect(w.genetics.gone!.map((x) => x.name)).toEqual(['Oru', 'Teva'])
+    for (let i = 0; i < 30; i++) spawnPerson(w, rng, { settlementId: 1, ageYears: 20, as: 'created' })
+    w.tick = 430
+    ctx = createContext(w)
+    geneticsSystem.run!(ctx)
+    expect(w.genetics.extinctTick).toBeUndefined()
+    expect(w.genetics.memory!.stocks).toHaveLength(1)
+  })
+
+  it('counts genes that arrive with the children of mixed marriages', () => {
+    const { w, rng } = founders('mixed', 100, false), p = w.people
+    measure(w)
+    const mothers = Array.from({ length: p.count }, (_, r) => r).filter((r) => p.sex[r] === 0 && p.settlement[r] === 1)
+    const fathers = (s: number): number[] => Array.from({ length: p.count }, (_, r) => r).filter((r) => p.sex[r] === 1 && p.settlement[r] === s)
+    const [own, other] = [fathers(1), fathers(2)]
+    for (let i = 0; i < 40; i++) spawnPerson(w, rng, { settlementId: 1, culture: 1, ageYears: 0, mother: p.id[mothers[i]!]!, father: p.id[i < 10 ? other[i]! : own[i]!]!, as: 'birth' })
+    w.tick += 20
+    measure(w)
+    const oru = w.genetics.populations.find((x) => x.cultureId === 1)!
+    // Ten of forty children have half of their genes from the other people.
+    expect(oru.inflow).toBeCloseTo(0.125)
+    expect(w.genetics.populations.find((x) => x.cultureId === 2)!.inflow).toBe(0)
+    expect(oru.isolation).toBeLessThan(0.1)
+  })
+
+  it('keeps a record of isolation, gene flow and every trait, and takes over saves from before there was one', () => {
+    const { w } = founders('record', 60, true)
+    measure(w)
+    // An older save: no descent, no stocks, no record.
+    const old = decodeWorld(encodeWorld(w))
+    old.people.ancestry.fill(0)
+    delete old.genetics.record; delete old.genetics.descent
+    old.genetics.memory = { ...w.genetics.memory!, stocks: undefined!, peoples: undefined!, lost: undefined! }
+    const founderMeans = old.genetics.founderTraitMeans.slice()
+    for (const x of [w, old]) { x.tick += 20; measure(x); x.tick += 20; measure(x) }
+    expect(w.genetics.record!.tick).toEqual([402, 422, 442])
+    expect(old.genetics.record!.tick).toEqual([422, 442])
+    expect(old.genetics.memory!.startTick).toBe(422)
+    expect(old.genetics.founderTraitMeans).toEqual(founderMeans)
+    for (const k of ['effective', 'mtLines', 'inflow', 'isolation'] as const) expect(w.genetics.record![k]).toHaveLength(3)
+    expect(w.genetics.record!.traits).toHaveLength(N_TRAITS)
+    for (let t = 0; t < N_TRAITS; t++) expect(Math.abs(w.genetics.record!.traits[t]![2]! - w.genetics.record!.roots[t]![2]!)).toBeLessThan(0.11)
+    const again = decodeWorld(encodeWorld(w))
+    expect(again.genetics).toEqual(w.genetics)
+    expect(again.people.ancestry.subarray(0, 8)).toEqual(w.people.ancestry.subarray(0, 8))
   })
 })

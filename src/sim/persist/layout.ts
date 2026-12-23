@@ -37,7 +37,7 @@ export interface SnapshotInfo {
 /**
  * The history of a timeline the world has left: all events in the blocks with a number below `fromEventId`, plus what
  * is in `folder`. There, events.json.gz also holds the last events before the parting as this timeline left them (they
- * replace the ones in the blocks), and people.json.gz those who died after it. A file that would be empty is not written.
+ * replace the ones in the blocks), and people.json.gz those who died after it.
  * An archive may run on past the snapshot: only events below the snapshot's `nextEventId` had happened by then.
  */
 export interface AbandonedPast {

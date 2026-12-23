@@ -94,8 +94,15 @@ To look at one, open it under **Worlds, Snapshots** on the website. That changes
 
 To return the shared world to one, send the god command **Go back to a snapshot** with its name, its file
 name, or a year such as `1200`, which picks the newest snapshot at or before that year. The years after it are
-undone and will be simulated anew. Their history no longer shows on the site; it is kept under `archive` on
-the `world-data` branch. The state you left becomes a backup, so you can return to it as well.
+undone and will be simulated anew. Their events and records of the dead leave the history on the site and are
+kept under `archive` on the `world-data` branch.
+
+**A return can be undone.** The state you left becomes a backup. Snapshots you had named in the undone years stay
+too, marked *earlier timeline*. All of them can still be replayed with the events that led to them. Go back to one,
+and those events and people belong to the world again; what it has lived through meanwhile is archived in turn.
+Only the automatic snapshots of undone years are deleted for good. When the storage is nearly full, archives are
+deleted too: such a snapshot can still be restored then, but the years since the parting have no events, and the
+run says so.
 
 Chance in AEON depends only on the seed and the date. A world that goes back may therefore live through much
 the same years again. If you want a different course, change something as well, for example with another
@@ -130,6 +137,10 @@ From a folder with the code you can also write everything about the active world
 node src/runner/cli.ts export --data ../aeon-backup --out my-world.aeon.gz
 ```
 
+The file holds the world, its recorded history, the records of the dead, and the log of your commands with their
+dates and notes. Snapshots and archives are not in it. If the data is damaged, the command says what is missing
+from the file and ends with status 1; do not rely on such a file as your only backup.
+
 The website can export the open world too (**Worlds, Private worlds, Export the open world**). That file holds
 the complete world with its whole recorded history and the records of its dead; what the page has not read yet
 is loaded first. Files that cannot be loaded are named, with a button to try again. A history too long for one
@@ -161,12 +172,27 @@ node src/runner/cli.ts verify --data ../aeon-backup           # newest files
 node src/runner/cli.ts verify --data ../aeon-backup --deep    # every snapshot and all history
 ```
 
-Each run does the first check as well. If it finds damage in older files, the run is saved but carries a
-warning, because the newest state has already been proved sound. A damaged snapshot can be removed with the
-god command **Delete a snapshot**.
+Each run does the first check as well. `verify` only looks and changes nothing. A damaged snapshot can be removed
+with the god command **Delete a snapshot**.
 
-If the newest state itself is damaged, for example after a manual edit, the runner continues from the previous
-state or the newest intact snapshot, simulates the lost years again and reports it in the summary of the run.
+Damage does not stop the world. The next run that needs a damaged file deals with it, keeps the damaged file
+under `quarantine`, and is marked *Recovered from damaged files* in its summary and in the run log:
+
+| What is damaged or missing | What the runner does |
+|---|---|
+| The newest state | Continues from the previous state or the newest intact snapshot and simulates the lost years again |
+| A file of events | Puts back the events that snapshots, the list of major events and the world itself still know, mostly the notable ones of that time. The rest is lost |
+| A file of the dead | Nothing holds a second copy, so these records are lost |
+| The list of major events | Puts it together again from the files of events |
+| `manifest.json`, `index.json` | Rebuilds them from the other files. Names of snapshots, and which worlds were archived, are not known any more |
+| `runs.json`, `runner.json` | Begins new ones. The log of earlier runs is lost |
+| `interventions.jsonl`, the log of your commands | Takes out the lines that cannot be read. If the whole file is gone, the dates and notes of earlier commands are lost |
+
+What is lost stays on record: `verify` lists it, and so do the storage notes on the website and in each run.
+
+**To get lost history back,** return the whole branch to the last commit before the damage, as described under
+[Going back in time](#going-back-in-time). The years since then are simulated again. Do it soon: the branch keeps
+only its last 60 commits or so.
 
 ## Storage
 

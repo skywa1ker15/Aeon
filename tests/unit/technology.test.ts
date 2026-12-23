@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { BUILDINGS, FLAG, MEMORY_KINDS, MODS, N_MEMORIES, N_SKILLS, N_TECHS, OCCUPATIONS, SKILLS, TECH_INDEX, TECH_WORDS, TECHS } from '../../src/sim/constants.ts'
+import { BUILDINGS, FLAG, GOODS, MEMORY_KINDS, MODS, N_MEMORIES, N_SKILLS, N_TECHS, OCCUPATIONS, SKILLS, TECH_INDEX, TECH_WORDS, TECHS } from '../../src/sim/constants.ts'
 import type { Mod, Tech } from '../../src/sim/constants.ts'
 import { bitClear, bitHas, bitSet } from '../../src/sim/core/bitset.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import type { Settlement, World } from '../../src/sim/types.ts'
-import { discoveryRate, pressures, survey } from '../../src/sim/systems/techrules.ts'
+import { discoveryRate, pressures, scarcity, survey } from '../../src/sim/systems/techrules.ts'
 import type { Search } from '../../src/sim/systems/techrules.ts'
 import { idleSkills, schooling } from '../../src/sim/systems/techlearn.ts'
 import { grantTech, hasTech, literacyOf, refreshMods, removeTech, TECH_DEFS, techCount, technologySystem, techName } from '../../src/sim/systems/technology.ts'
@@ -124,6 +124,25 @@ describe('a discovery', () => {
     const lettered = { ...base, readers: 20 }
     expect(discoveryRate(TECH_INDEX.flight, 0.3, { ...lettered, gravity: 15 })).toBeLessThan(discoveryRate(TECH_INDEX.flight, 0.3, lettered))
   })
+  it('comes sooner where the good it would supply is scarce, and says which good that was', () => {
+    const w = bareWorld({ techs: BASICS }), s = w.settlements.get(1)!, coal = TECH_INDEX.coal_mining, wood = GOODS.indexOf('wood')
+    const base: Search = { settled: true, effort: 40, readers: 0, research: 1, society: 60, contacts: 1, gravity: 9.81, rate: 1 }
+    expect(scarcity(s, coal)).toEqual({ good: -1, level: 0 })
+    s.price[wood] = 6
+    s.price[GOODS.indexOf('salt')] = 8
+    expect(scarcity(s, coal).good).toBe(wood)
+    expect(discoveryRate(coal, scarcity(s, coal).level, base)).toBeGreaterThan(2 * discoveryRate(coal, 0, base))
+    expect(scarcity(s, TECH_INDEX.music).level).toBe(0)
+    /** Finds in twenty years by people who can work out nearly anything, in a place where cloth is or is not to be had. */
+    const finds = (price: number): string[] => {
+      const x = bareWorld({ size: 60, techs: [...BASICS, 'basketry'] })
+      x.config.rates.discovery = 40
+      for (let i = 0; i < 80; i++) { for (const o of x.settlements) o.price.fill(1).fill(price, GOODS.indexOf('cloth'), GOODS.indexOf('cloth') + 1); run(x, 0.25) }
+      return x.history.pending.filter((e) => e.type === 'invention' || e.type === 'discovery').map((e) => e.cause)
+    }
+    expect(finds(8).some((c) => c.startsWith('Cloth cost 8.0 times its usual worth in '))).toBe(true)
+    expect(finds(1).some((c) => c.includes('usual worth'))).toBe(false)
+  })
   it('gains less and less from numbers alone, and theory waits for people who read and have time', () => {
     const base: Search = { settled: true, effort: 600, readers: 0, research: 1, society: 1000, contacts: 4, gravity: 9.81, rate: 1 }
     const more = discoveryRate(TECH_INDEX.agriculture, 0.2, { ...base, effort: 4800, society: 8000 }) / discoveryRate(TECH_INDEX.agriculture, 0.2, base)
@@ -242,6 +261,13 @@ describe('schooling', () => {
 })
 
 describe('settlement mods', () => {
+  it('gain from electronics as far as people have any', () => {
+    const w = bareWorld({ techs: ['fire', 'electronics'] }), ctx = createContext(w), s = w.settlements.get(1)!, devices = GOODS.indexOf('electronics')
+    const news = (stock: number): [number, number] => { s.stock[devices] = stock; refreshMods(ctx, s); return [mod(s, 'research'), mod(s, 'communication')] }
+    const [none, some, all] = [news(0), news(0.2 * s.population), news(5 * s.population)]
+    for (const i of [0, 1] as const) { expect(some[i]).toBeGreaterThan(none[i]); expect(all[i]).toBeGreaterThan(some[i]) }
+    expect(all[0] / none[0]).toBeCloseTo(1.15)
+  })
   it('start neutral and follow technology and buildings', () => {
     const w = bareWorld({ techs: ['fire', 'stone_tools', 'shelter'] }), ctx = createContext(w), s = w.settlements.get(1)!
     refreshMods(ctx, s)

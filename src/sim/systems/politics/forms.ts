@@ -68,15 +68,19 @@ export function governmentFit(s: Society): Float64Array {
   const fit: Record<GovernmentKind, number> = {
     tribal_council: 0.8 - 1.5 * size + 0.25 * K + 0.25 * (1 - H) + 0.1 * c('tradition') - 0.3 * L,
     chiefdom: 0.5 + 0.4 * H + 0.15 * K - 1.3 * Math.abs(size - 0.28) - 0.35 * L,
-    monarchy: s.population < 200 ? -1 : 0.1 + 0.55 * H + 0.45 * size + 0.15 * K + 0.1 * S + 0.2 * c('tradition') + 0.15 * c('authority') - 0.25 * c('equality') - 0.6 * L,
-    republic: !statecraft ? -1 : 0.1 + 0.35 * O + 0.35 * (1 - H) + 0.25 * size + 0.4 * L + 0.8 * s.traderShare - 0.25 * c('authority'),
-    democracy: !s.has('philosophy') || L < 0.2 ? -1 : -0.15 + 0.35 * O + 0.35 * (1 - H) + 0.9 * L + 0.3 * c('equality') - 0.4 * c('authority') - 0.3 * s.crisis,
-    oligarchy: s.population < 150 ? -1 : 0.15 + 0.45 * s.inequality + 0.35 * c('market') + 1.5 * s.traderShare + 0.15 * H + 0.15 * size - 0.3 * c('equality'),
-    theocracy: s.faith === 0 ? -1 : -0.05 + 0.5 * S + 0.5 * s.faith + 0.4 * c('faith') + 0.1 * H - (s.has('scientific_method') ? 0.6 * L : 0),
-    autocracy: s.population < 200 ? -1 : 0.02 + 0.35 * H + 0.45 * s.crisis + 0.45 * c('authority') + 0.2 * size - 0.35 * L,
-    military_rule: s.population < 150 ? -1 : -0.12 + 0.4 * M + 0.45 * s.war + 2 * s.soldierShare + 0.25 * c('expansion') + 0.2 * s.crisis - 0.2 * L,
-    federation: s.settlements < 4 || !statecraft ? -1 : 0.05 + 0.4 * (1 - H) + 0.6 * s.diversity + 0.2 * O + 0.03 * Math.min(12, s.settlements) - 0.2 * c('authority'),
-    technocracy: !s.has('scientific_method') || !s.has('electricity') ? -1 : -0.05 + 0.45 * s.culture('learning') + 0.6 * L - 0.25 * c('tradition') - 0.25 * c('faith'),
+    // One family's right to rule rests on rank, kinship and custom.
+    monarchy: s.population < 200 ? -1 : 0.1 + 0.5 * H + 0.35 * size + 0.25 * K + 0.1 * S + 0.25 * c('tradition') + 0.1 * c('authority') - 0.25 * c('equality') - 0.55 * L,
+    // Offices held in turn need people who can read the rules they are held by.
+    republic: !statecraft ? -1 : 0.15 + 0.3 * O + 0.3 * (1 - H) + 0.12 * size + 0.18 * Math.min(1, L / 0.25) + 0.4 * s.traderShare - 0.25 * c('authority') - 0.25 * s.crisis,
+    democracy: !s.has('philosophy') || L < 0.2 ? -1 : -0.08 + 0.3 * O + 0.35 * (1 - H) + 0.75 * L + 0.3 * c('equality') - 0.4 * c('authority') - 0.3 * s.crisis,
+    // Where wealth is in few hands and trade makes more of it, those hands take the government too.
+    oligarchy: s.population < 150 ? -1 : 0.05 + 0.75 * s.inequality + 0.3 * c('market') + 1.3 * Math.min(0.2, s.traderShare) + 0.1 * H + 0.12 * size - 0.35 * c('equality') - 0.1 * L,
+    theocracy: s.faith === 0 || s.population < 120 ? -1 : 0.6 * S + 0.6 * s.faith + 0.4 * c('faith') + 0.1 * H - (s.has('scientific_method') ? 0.6 : 0.2) * L,
+    // Fear, disorder and the wish for one firm hand; old families stand in the way.
+    autocracy: s.population < 200 ? -1 : 0.2 + 0.35 * H + 0.7 * s.crisis + 0.5 * c('authority') + 0.2 * size - 0.3 * L - 0.25 * K,
+    military_rule: s.population < 150 ? -1 : 0.45 * M + 0.45 * s.war + 2.5 * Math.min(0.12, s.soldierShare) + 0.25 * c('expansion') + 0.2 * s.crisis - 0.25 * L - 0.2 * O,
+    federation: s.settlements < 4 || !statecraft ? -1 : 0.03 + 0.4 * (1 - H) + 0.6 * s.diversity + 0.2 * O + 0.025 * Math.min(12, s.settlements) - 0.2 * c('authority'),
+    technocracy: !s.has('scientific_method') || !s.has('electricity') ? -1 : 0.02 + 0.4 * s.culture('learning') + 0.6 * L - 0.25 * c('tradition') - 0.25 * c('faith'),
     anarchy: -1,
   }
   return Float64Array.from(GOVERNMENTS, (k) => fit[k])

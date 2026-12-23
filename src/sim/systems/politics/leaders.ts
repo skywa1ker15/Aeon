@@ -5,6 +5,7 @@ import type { Civ, Government, SimContext, World } from '../../types.ts'
 import { ideologicalAffinity } from '../ideology.ts'
 import { cultureAxis, formOf } from './forms.ts'
 import { ADULT_TICKS, deathOf, hasLaw, topRows } from './polity.ts'
+import { pickRegent, regentRole, rulerOf, underAge } from './regent.ts'
 
 const PE = Object.fromEntries(PERSONALITY.map((a, i) => [a, i])) as Record<PersonalityTrait, number>
 const SK = Object.fromEntries(SKILLS.map((a, i) => [a, i])) as Record<Skill, number>
@@ -100,7 +101,7 @@ function heirs(ctx: SimContext, civ: Civ, rows: readonly number[]): Claim[] {
     children.sort(older).slice(0, 4).forEach((r, i) => {
       const age = Math.floor(p.ageYears(r, ctx.tick))
       if (age >= 16) out.push({ row: r, score: 1 - 0.06 * i, how: `inherited${from} as ${p.sex[r] ? 'son' : 'daughter'}` })
-      else if (age >= 3) out.push({ row: r, score: 0.6 - 0.03 * i, how: `inherited${from} as a child of ${age}, with elders ruling in ${p.sex[r] ? 'his' : 'her'} name` })
+      else if (age >= 3) out.push({ row: r, score: 0.6 - 0.03 * i, how: `inherited${from} as a child of ${age}` })
     })
     siblings.sort(older).slice(0, 2).forEach((r, i) => out.push({ row: r, score: 0.56 - 0.05 * i, how: `inherited${from} as ${p.sex[r] ? 'brother' : 'sister'}` }))
   }
@@ -219,6 +220,13 @@ export function installLeader(ctx: SimContext, civ: Civ, personId: number, how: 
   const title = titleOf(civ, p.sex[row]!)
   civ.leaderId = personId
   civ.leaders.push({ personId, name: p.fullName(row), fromTick: ctx.tick, toTick: -1, how, end: '', parents: [p.mother[row]!, p.father[row]!] })
+  const regentId = underAge(w, civ) ? pickRegent(w, civ) : 0
+  if (regentId) {
+    const reign = civ.leaders.at(-1)!
+    reign.regentId = regentId
+    const own = p.sex[row] ? 'his' : 'her'
+    how = reign.how = `${how}, with ${own} ${regentRole(w, civ, regentId)} ${p.fullName(p.row(regentId))} ruling in ${own} name`
+  }
   p.flags[row]! |= FLAG.leader
   p.status[row] = Math.max(p.status[row]!, 0.9)
   p.fame[row]! += clamp(1 + civ.population / 250, 3, 14)
@@ -241,17 +249,37 @@ export function installLeader(ctx: SimContext, civ: Civ, personId: number, how: 
     type: 'leader_change', importance: civ.population >= 1500 ? 3 : civ.population >= 250 ? 2 : 1, title: `${p.fullName(row)} became ${title} of ${civ.name}`,
     description: `${p.fullName(row)}${home ? ` of ${home.name}` : ''}, aged ${age}, became ${title} of ${civ.name}${previous ? `, following ${previous}` : ''}. Path to power: ${how}.`,
     cause: o.cause ?? (death ? `${previous} died: ${death.cause}` : previous ? `The rule of ${previous} ended` : `${civ.name} needed a leader`),
-    causes: death ? [death.id, ...causes] : causes, cell: capital?.cell ?? -1, people: [personId, open?.personId ?? 0], settlements: capital ? [capital.id] : [], civs: [civ.id],
+    causes: death ? [death.id, ...causes] : causes, cell: capital?.cell ?? -1, people: [personId, open?.personId ?? 0, regentId], settlements: capital ? [capital.id] : [], civs: [civ.id],
     data: { how, age, government: g.kind },
     // Where terms end every few years the office changes hands all the time: one line a decade, the full list stays with the civ.
     ...(g.term > 0 && open && open.toTick === ctx.tick && open.end === TERM_ENDED ? { key: `politics:term:${civ.id}`, keyYears: 12 } : {}),
   })
 }
 
+/** Yearly: a regent who died or left is replaced, and gives way once the leader has grown up. */
+export function tendRegency(ctx: SimContext, civ: Civ): void {
+  const { w } = ctx, p = w.people, reign = civ.leaders.at(-1), child = p.row(civ.leaderId)
+  if (!reign || reign.toTick >= 0 || child < 0) return
+  const old = reign.regentId ?? 0, name = p.fullName(child), former = old && p.isAlive(old) ? p.fullName(p.row(old)) : 'the regent'
+  const tell = (title: string, description: string, cause: string, people: number[]): void => {
+    ctx.emit({ type: 'leader_change', importance: 1, title, description, cause, cell: w.settlements.get(civ.capitalId)?.cell ?? -1, people, settlements: [civ.capitalId], civs: [civ.id] })
+  }
+  if (!underAge(w, civ)) {
+    if (!old) return
+    delete reign.regentId
+    tell(`${name} came of age and took over the rule of ${civ.name}`, `${name} had led ${civ.name} in name since childhood. From now on ${p.sex[child] ? 'he' : 'she'} decides in place of ${former}.`, `${name} turned ${Math.floor(p.ageYears(child, ctx.tick))}`, [civ.leaderId, old])
+    return
+  }
+  const now = rulerOf(w, civ)
+  if (now === old || now === civ.leaderId) return
+  reign.regentId = now
+  if (old) tell(`${p.fullName(p.row(now))} became regent of ${civ.name}`, `${p.fullName(p.row(now))}, ${regentRole(w, civ, now)} of ${name}, now rules ${civ.name} until ${p.sex[child] ? 'he' : 'she'} is sixteen.`, p.isAlive(old) ? `${former} no longer lived among the people of ${civ.name}` : 'The regent before had died', [now, civ.leaderId])
+}
+
 /** 0..1: how ready the leadership is to start or prolong a war. */
 export function warAppetite(ctx: SimContext, civ: Civ): number {
   const { w } = ctx
-  const c = characterOf(w, civ.leaderId)
+  const c = characterOf(w, rulerOf(w, civ))
   const g = civ.government
   const creed = w.ideologies.get(civ.ideologyId)?.axes
   const capital = w.settlements.get(civ.capitalId)

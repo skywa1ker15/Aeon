@@ -73,10 +73,14 @@ export function linksOf(ctx: SimContext, x: Surroundings, s: Settlement): { link
         && w.treaties.find((t) => t.kind === 'alliance' && t.endedTick < 0 && t.members.includes(civ.id) && t.members.includes(o.civId))) { strength = 0.4; via = 'alliance' }
     }
     for (const r of partners) if (r.to === o.id) { if (r.strength > strength) { strength = r.strength; via = 'trade' } break }
-    if (strength > 0.01) links.push({ to: o, strength, km, via })
+    if (strength <= 0.01) continue
+    // Only the strongest few are kept, in order.
+    let i = links.length
+    while (i > 0 && (links[i - 1]!.strength < strength || (links[i - 1]!.strength === strength && links[i - 1]!.to.id > o.id))) i--
+    if (i >= MAX_LINKS) continue
+    links.splice(i, 0, { to: o, strength, km, via })
+    if (links.length > MAX_LINKS) links.length = MAX_LINKS
   }
-  links.sort((a, b) => b.strength - a.strength || a.to.id - b.to.id)
-  if (links.length > MAX_LINKS) links.length = MAX_LINKS
   return { links, nearestKm: nearest }
 }
 

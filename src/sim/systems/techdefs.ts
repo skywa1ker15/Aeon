@@ -1,5 +1,5 @@
 /** What each technology is, what it takes, what provokes it and what it changes. Data only; the mechanics are in technology.ts. */
-import type { DepositKind, Mod, Skill, Tech } from '../constants.ts'
+import type { DepositKind, Good, Mod, Skill, Tech } from '../constants.ts'
 import { TECHS } from '../constants.ts'
 
 export type TechDomain = 'survival' | 'food' | 'materials' | 'construction' | 'transport' | 'knowledge' | 'society' | 'military' | 'medicine' | 'energy' | 'science' | 'industry' | 'information' | 'space'
@@ -33,6 +33,8 @@ export interface TechDef {
   /** Same grouping as `requires`. */
   resources?: Resource[][]
   needs: Pressure[]
+  /** Goods it makes from other things or gets in new ways: people look for it harder where these are dear. */
+  relieves?: Good[]
   /** 1 useful locally .. 5 changes the course of the world. */
   impact: 1 | 2 | 3 | 4 | 5
   /** common: everyone picks it up; craft: a trade passes it on; learned: a few specialists study it. */
@@ -185,7 +187,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'walled in the firing pit, left a draught hole and saw the flames turn from red to yellow', effects: { craft: 1.12 },
   },
   weaving: {
-    name: 'Weaving', domain: 'materials', kind: 'invention', difficulty: 22, impact: 2, spread: 'craft', keep: 'practice', skill: 'crafting', needs: ['cold', 'trade'], requires: [['cordage', 'basketry'], ['animal_husbandry', 'agriculture', 'basketry']],
+    name: 'Weaving', domain: 'materials', kind: 'invention', difficulty: 22, impact: 2, spread: 'craft', keep: 'practice', skill: 'crafting', needs: ['cold', 'trade'], relieves: ['hides', 'cloth'], requires: [['cordage', 'basketry'], ['animal_husbandry', 'agriculture', 'basketry']],
     description: 'Thread crossed on a loom makes cloth lighter and quicker to produce than hides.',
     origin: 'hung weighted threads from a beam and passed another thread between them', effects: { warmth: 1.12, craft: 1.1, fish: 1.05, trade: 1.05 },
   },
@@ -195,7 +197,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'boiled a stained hide with crushed roots and could not wash the colour out', effects: { leisure: 1.04, trade: 1.05 },
   },
   mining: {
-    name: 'Mining', domain: 'materials', kind: 'invention', difficulty: 22, impact: 2, spread: 'craft', keep: 'practice', skill: 'mining', scale: 60, needs: ['labour', 'trade'], requires: [['stone_tools'], ['hafting', 'cordage'], ['fire', 'cave_art', 'shelter']], resources: [['flint', 'stone', 'copper', 'salt', 'gold', 'iron', 'coal']],
+    name: 'Mining', domain: 'materials', kind: 'invention', difficulty: 22, impact: 2, spread: 'craft', keep: 'practice', skill: 'mining', scale: 60, needs: ['labour', 'trade'], relieves: ['stone', 'salt', 'copper'], requires: [['stone_tools'], ['hafting', 'cordage'], ['fire', 'cave_art', 'shelter']], resources: [['flint', 'stone', 'copper', 'salt', 'gold', 'iron', 'coal']],
     description: 'Shafts and galleries follow good stone, salt and ore below the surface.',
     origin: 'followed a seam of good stone underground and propped the roof with timber', effects: { mine: 1.4, pollution: 0.01 },
   },
@@ -205,17 +207,17 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'saw bright metal run out of a green stone at the edge of a very hot fire', effects: { craft: 1.15, attack: 1.1, farm: 1.03 },
   },
   bronze: {
-    name: 'Bronze', domain: 'materials', kind: 'discovery', difficulty: 38, impact: 4, spread: 'craft', keep: 'practice', skill: 'crafting', scale: 150, needs: ['war', 'trade', 'labour'], accident: 0.5, requires: [['copper_working'], ['kiln']], resources: [['tin'], ['copper']],
+    name: 'Bronze', domain: 'materials', kind: 'discovery', difficulty: 38, impact: 4, spread: 'craft', keep: 'practice', skill: 'crafting', scale: 150, needs: ['war', 'trade', 'labour'], relieves: ['tools'], accident: 0.5, requires: [['copper_working'], ['kiln']], resources: [['tin'], ['copper']],
     description: 'Copper alloyed with tin is harder than either and takes a lasting edge.',
     origin: 'melted a little tin ore in with the copper and cast a blade that no longer bent', effects: { craft: 1.2, attack: 1.25, mine: 1.12, build: 1.05 },
   },
   iron_smelting: {
-    name: 'Iron smelting', domain: 'materials', kind: 'discovery', difficulty: 44, impact: 4, spread: 'craft', keep: 'practice', skill: 'crafting', scale: 300, needs: ['war', 'labour', 'trade'], requires: [['kiln'], ['copper_working', 'bronze', 'mining']], resources: [['iron']],
+    name: 'Iron smelting', domain: 'materials', kind: 'discovery', difficulty: 44, impact: 4, spread: 'craft', keep: 'practice', skill: 'crafting', scale: 300, needs: ['war', 'labour', 'trade'], relieves: ['copper', 'tin', 'tools'], requires: [['kiln'], ['copper_working', 'bronze', 'mining']], resources: [['iron']],
     description: 'Iron ore is common, so iron puts metal tools into ordinary hands.',
     origin: 'packed red ore and charcoal into a tall furnace, blew air for a day and hammered iron from the slag', effects: { craft: 1.25, farm: 1.12, mine: 1.25, attack: 1.25, defense: 1.1, build: 1.08, pollution: 0.02 },
   },
   steel: {
-    name: 'Steel', domain: 'materials', kind: 'discovery', difficulty: 52, impact: 3, spread: 'craft', keep: 'practice', skill: 'crafting', scale: 400, needs: ['war', 'labour'], accident: 0.3, requires: [['iron_smelting'], ['kiln'], ['watermill', 'windmill', 'masonry', 'coal_mining']], resources: [['iron']],
+    name: 'Steel', domain: 'materials', kind: 'discovery', difficulty: 52, impact: 3, spread: 'craft', keep: 'practice', skill: 'crafting', scale: 400, needs: ['war', 'labour'], relieves: ['iron', 'tools'], accident: 0.3, requires: [['iron_smelting'], ['kiln'], ['watermill', 'windmill', 'masonry', 'coal_mining']], resources: [['iron']],
     description: 'Iron with a measured trace of carbon is tough enough for swords, springs and rails.',
     origin: 'kept iron sealed in charcoal at white heat for days, then quenched a bar that rang and held its edge', effects: { craft: 1.2, attack: 1.2, build: 1.2, mine: 1.1, farm: 1.05, housing: 1.08 },
   },
@@ -225,17 +227,17 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'raked a clear, smooth lump out of the kiln ash and set out to make another', effects: { warmth: 1.05, housing: 1.05, trade: 1.05 },
   },
   brickmaking: {
-    name: 'Brickmaking', domain: 'construction', kind: 'invention', difficulty: 26, impact: 2, spread: 'craft', keep: 'practice', skill: 'building', scale: 100, needs: ['crowding', 'cold'], requires: [['shelter'], ['pottery', 'agriculture']], resources: [['clay']],
+    name: 'Brickmaking', domain: 'construction', kind: 'invention', difficulty: 26, impact: 2, spread: 'craft', keep: 'practice', skill: 'building', scale: 100, needs: ['crowding', 'cold'], relieves: ['wood', 'stone'], requires: [['shelter'], ['pottery', 'agriculture']], resources: [['clay']],
     description: 'Moulded blocks of clay build walls and towns where timber and stone are scarce.',
     origin: 'pressed wet clay and straw into a wooden frame and stacked the dried blocks into a wall', effects: { build: 1.2, housing: 1.2, warmth: 1.08 },
   },
   masonry: {
-    name: 'Masonry', domain: 'construction', kind: 'invention', difficulty: 30, impact: 2, spread: 'craft', keep: 'practice', skill: 'building', scale: 100, needs: ['war', 'faith', 'crowding'], requires: [['stone_tools'], ['shelter', 'burial_rites'], ['hafting', 'copper_working']], resources: [['stone', 'flint']],
+    name: 'Masonry', domain: 'construction', kind: 'invention', difficulty: 30, impact: 2, spread: 'craft', keep: 'practice', skill: 'building', scale: 100, needs: ['war', 'faith', 'crowding'], relieves: ['wood'], requires: [['stone_tools'], ['shelter', 'burial_rites'], ['hafting', 'copper_working']], resources: [['stone', 'flint']],
     description: 'Dressed stone fitted without gaps stands for centuries.',
     origin: 'dressed the faces of two stones until they met without a gap', effects: { build: 1.25, housing: 1.12, defense: 1.12 },
   },
   concrete: {
-    name: 'Concrete', domain: 'construction', kind: 'discovery', difficulty: 46, impact: 2, spread: 'craft', keep: 'practice', skill: 'building', scale: 300, needs: ['crowding', 'order'], accident: 0.3, requires: [['kiln'], ['masonry', 'brickmaking']], resources: [['stone', 'clay']],
+    name: 'Concrete', domain: 'construction', kind: 'discovery', difficulty: 46, impact: 2, spread: 'craft', keep: 'practice', skill: 'building', scale: 300, needs: ['crowding', 'order'], relieves: ['stone', 'wood'], accident: 0.3, requires: [['kiln'], ['masonry', 'brickmaking']], resources: [['stone', 'clay']],
     description: 'Burnt lime, sand and rubble pour into any form and set like rock.',
     origin: 'mixed burnt lime with ash and gravel and could not break it once it had dried', effects: { build: 1.3, housing: 1.2, sanitation: 1.05 },
   },
@@ -480,7 +482,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'weighed everything before and after burning and showed that nothing had been lost', effects: { research: 1.08, medicine: 1.1, craft: 1.1, farm: 1.05 },
   },
   steam_engine: {
-    name: 'Steam engine', noun: 'the steam engine', domain: 'energy', kind: 'invention', difficulty: 66, impact: 5, spread: 'learned', keep: 'either', skill: 'engineering', needs: ['labour', 'trade'], requires: [['mechanics'], ['steel', 'iron_smelting'], ['coal_mining', 'scientific_method', 'chemistry']], resources: [['coal', 'wood']], scale: 1200,
+    name: 'Steam engine', noun: 'the steam engine', domain: 'energy', kind: 'invention', difficulty: 66, impact: 5, spread: 'learned', keep: 'either', skill: 'engineering', needs: ['labour', 'trade'], relieves: ['energy'], requires: [['mechanics'], ['steel', 'iron_smelting'], ['coal_mining', 'scientific_method', 'chemistry']], resources: [['coal', 'wood']], scale: 1200,
     description: 'Boiling water does the work of hundreds of arms wherever there is fuel.',
     origin: 'let steam push a piston, cooled it to pull the piston back and pumped a flooded shaft dry', effects: { industry: 0.15, craft: 1.4, mine: 1.5, sea_travel: 0.2, pollution: 0.12, fish: 1.15 },
   },
@@ -490,12 +492,12 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'measured the heat going into an engine and the work coming out and proved a limit no design could pass', effects: { research: 1.05, craft: 1.05 },
   },
   machine_tools: {
-    name: 'Machine tools', domain: 'industry', kind: 'invention', difficulty: 66, impact: 3, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['labour', 'war'], requires: [['mechanics'], ['steel', 'iron_smelting'], ['steam_engine', 'watermill', 'windmill']], scale: 1000,
+    name: 'Machine tools', domain: 'industry', kind: 'invention', difficulty: 66, impact: 3, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['labour', 'war'], relieves: ['machines'], requires: [['mechanics'], ['steel', 'iron_smelting'], ['steam_engine', 'watermill', 'windmill']], scale: 1000,
     description: 'Lathes and mills that cut metal precisely make parts that fit any copy of a machine.',
     origin: 'built a lathe with a guided cutter and turned two screws that fitted the same nut', effects: { industry: 0.1, craft: 1.45, mine: 1.15, build: 1.1 },
   },
   factories: {
-    name: 'Factories', domain: 'industry', kind: 'invention', difficulty: 66, impact: 5, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['trade', 'labour', 'crowding'], requires: [['machine_tools'], ['steam_engine', 'watermill', 'electricity'], ['banking', 'bureaucracy', 'currency']], scale: 1500,
+    name: 'Factories', domain: 'industry', kind: 'invention', difficulty: 66, impact: 5, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['trade', 'labour', 'crowding'], relieves: ['tools', 'cloth'], requires: [['machine_tools'], ['steam_engine', 'watermill', 'electricity'], ['banking', 'bureaucracy', 'currency']], scale: 1500,
     description: 'Powered machines under one roof with divided labour multiply what each worker makes.',
     origin: 'put a hall full of machines on one drive shaft, gave each worker one task and undersold the workshops nearby', effects: { industry: 0.25, craft: 1.9, pollution: 0.2, trade: 1.1 },
   },
@@ -505,7 +507,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'set an engine on rails and hauled a train of loaded wagons to the next town', effects: { land_travel: 2, trade: 1.35, industry: 0.05, communication: 1.2 },
   },
   coal_mining: {
-    name: 'Coal mining', domain: 'energy', kind: 'invention', difficulty: 48, impact: 2, spread: 'craft', keep: 'practice', skill: 'mining', needs: ['cold', 'labour'], requires: [['mining'], ['iron_smelting', 'brickmaking', 'kiln']], resources: [['coal']],
+    name: 'Coal mining', domain: 'energy', kind: 'invention', difficulty: 48, impact: 2, spread: 'craft', keep: 'practice', skill: 'mining', needs: ['cold', 'labour'], relieves: ['wood'], requires: [['mining'], ['iron_smelting', 'brickmaking', 'kiln']], resources: [['coal']],
     description: 'Coal dug at depth gives more heat than the forests can.',
     origin: 'burned the black stone from a cliff, then sank a shaft to follow the seam', effects: { mine: 1.2, warmth: 1.1, industry: 0.04, pollution: 0.05 },
   },
@@ -535,12 +537,12 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'drew a spark in one room and saw a loop of wire answer in another with nothing between them', effects: { communication: 1.5, leisure: 1.12, sea_travel: 0.05, defense: 1.08 },
   },
   combustion_engine: {
-    name: 'Combustion engine', noun: 'the combustion engine', domain: 'energy', kind: 'invention', difficulty: 71, impact: 4, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['labour', 'distance', 'war'], requires: [['mechanics'], ['thermodynamics', 'steam_engine'], ['machine_tools'], ['oil_refining', 'coal_mining']], resources: [['oil', 'coal']], scale: 1500,
+    name: 'Combustion engine', noun: 'the combustion engine', domain: 'energy', kind: 'invention', difficulty: 71, impact: 4, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['labour', 'distance', 'war'], relieves: ['energy', 'coal'], requires: [['mechanics'], ['thermodynamics', 'steam_engine'], ['machine_tools'], ['oil_refining', 'coal_mining']], resources: [['oil', 'coal']], scale: 1500,
     description: 'Fuel burned inside the cylinder packs great power into a small machine.',
     origin: 'fired a mist of fuel inside the cylinder itself and ran an engine without a boiler', effects: { industry: 0.08, craft: 1.1, farm: 1.35, mine: 1.2, build: 1.2, sea_travel: 0.1, pollution: 0.14 },
   },
   oil_refining: {
-    name: 'Oil refining', domain: 'industry', kind: 'invention', difficulty: 70, impact: 3, spread: 'learned', keep: 'either', skill: 'engineering', needs: ['labour', 'trade'], requires: [['chemistry'], ['steam_engine', 'coal_mining', 'glassmaking']], resources: [['oil']], scale: 1200,
+    name: 'Oil refining', domain: 'industry', kind: 'invention', difficulty: 70, impact: 3, spread: 'learned', keep: 'either', skill: 'engineering', needs: ['labour', 'trade'], relieves: ['energy', 'coal'], requires: [['chemistry'], ['steam_engine', 'coal_mining', 'glassmaking']], resources: [['oil']], scale: 1200,
     description: 'Distilling crude oil gives lamp fuel, motor fuel and raw material for chemistry.',
     origin: 'heated rock oil in a still and drew off fuels one after another as the temperature rose', effects: { industry: 0.05, pollution: 0.1, trade: 1.05 },
   },
@@ -565,7 +567,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'compressed a gas, let it expand through a coil and made ice in midsummer', effects: { storage: 1.7, medicine: 1.05, fish: 1.15, leisure: 1.05 },
   },
   plastics: {
-    name: 'Plastics', domain: 'materials', kind: 'invention', difficulty: 74, impact: 3, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['trade', 'labour'], accident: 0.5, requires: [['chemistry'], ['oil_refining', 'coal_mining'], ['factories', 'electricity']], resources: [['oil', 'coal']], scale: 1500,
+    name: 'Plastics', domain: 'materials', kind: 'invention', difficulty: 74, impact: 3, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['trade', 'labour'], relieves: ['copper', 'iron'], accident: 0.5, requires: [['chemistry'], ['oil_refining', 'coal_mining'], ['factories', 'electricity']], resources: [['oil', 'coal']], scale: 1500,
     description: 'Long-chain molecules mould into cheap, light, lasting goods.',
     origin: 'could not scrape a hardened resin out of the flask and realised that it could be moulded', effects: { industry: 0.03, craft: 1.2, storage: 1.1, pollution: 0.08 },
   },
@@ -586,17 +588,17 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'fired particles at a thin metal foil and found that a few came straight back', effects: { research: 1.06 },
   },
   nuclear_power: {
-    name: 'Nuclear power', domain: 'energy', kind: 'invention', difficulty: 84, impact: 5, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['war', 'labour', 'crowding'], requires: [['atomic_physics'], ['electricity'], ['machine_tools', 'factories']], resources: [['uranium']], scale: 2200,
+    name: 'Nuclear power', domain: 'energy', kind: 'invention', difficulty: 84, impact: 5, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['war', 'labour', 'crowding'], relieves: ['energy', 'coal', 'oil'], requires: [['atomic_physics'], ['electricity'], ['machine_tools', 'factories']], resources: [['uranium']], scale: 2200,
     description: 'A controlled chain reaction gives steady power, and an uncontrolled one a terrible weapon.',
     origin: 'stacked uranium and graphite until the counters showed a reaction that kept itself going', effects: { industry: 0.05, craft: 1.1, attack: 1.4, pollution: -0.12 },
   },
   solar_power: {
-    name: 'Solar power', domain: 'energy', kind: 'invention', difficulty: 82, impact: 3, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['labour', 'crowding', 'curiosity'], requires: [['electronics', 'atomic_physics'], ['electricity']], scale: 1800,
+    name: 'Solar power', domain: 'energy', kind: 'invention', difficulty: 82, impact: 3, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['labour', 'crowding', 'curiosity'], relieves: ['energy', 'coal', 'oil'], requires: [['electronics', 'atomic_physics'], ['electricity']], scale: 1800,
     description: 'Treated crystals turn sunlight straight into current with nothing to burn.',
     origin: 'shone a lamp on a treated crystal and saw the meter move with no battery attached', effects: { craft: 1.05, pollution: -0.2, industry: 0.02 },
   },
   fusion_power: {
-    name: 'Fusion power', domain: 'energy', kind: 'invention', difficulty: 95, impact: 5, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['labour', 'crowding', 'curiosity'], requires: [['atomic_physics'], ['computing'], ['nuclear_power', 'refrigeration'], ['artificial_intelligence', 'robotics', 'automation']], scale: 3500,
+    name: 'Fusion power', domain: 'energy', kind: 'invention', difficulty: 95, impact: 5, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['labour', 'crowding', 'curiosity'], relieves: ['energy', 'uranium'], requires: [['atomic_physics'], ['computing'], ['nuclear_power', 'refrigeration'], ['artificial_intelligence', 'robotics', 'automation']], scale: 3500,
     description: 'Fused hydrogen releases the energy of a star without its waste lasting for ages.',
     origin: 'held a hydrogen plasma long enough for it to give back more energy than the magnets used', effects: { craft: 1.3, industry: 0.05, pollution: -0.3, housing: 1.1, mine: 1.15 },
   },

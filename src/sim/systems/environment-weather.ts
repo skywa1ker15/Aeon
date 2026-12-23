@@ -10,7 +10,7 @@ import { amplificationAt, climateGrid, spreadWeather, type ClimateGrid } from '.
 export const CO2_REFERENCE = 280
 /** Share of the half-yearly swing felt in northern spring, summer, autumn, winter. Seasons lag the sun a little. */
 const SEASON_PHASE = [-0.15, 1, 0.15, -1] as const
-/** Share of pollution left after a season: rain and soil life clear about a seventh of it a year. */
+/** Share of pollution left after a season, on land and in water: rain, currents and soil life clear about a seventh of it a year. */
 const POLLUTION_KEPT = 0.963
 /** Short-lived cooling per W/m2 of volcanic dimming, C. */
 const AEROSOL_COOLING = 0.22
@@ -120,7 +120,7 @@ const growthAt = (t: number): number => (t <= 2 ? 0 : t < 15 ? (t - 2) / 13 : 1)
 /** Water the sun could evaporate in a year, mm (Turc). Written out here because it runs twice per land cell and season. */
 const evaporation = (t: number): number => (t > -9 ? 300 + 25 * t + 0.05 * t * t * t : 60)
 
-/** The season's weather everywhere, and the fast answer of soil moisture and plants to it. Over water only temperature and rain are kept. */
+/** The season's weather everywhere, and the fast answer of soil moisture and plants to it. Over water only temperature, rain and pollution are kept. */
 export function runWeather(ctx: SimContext): void {
   const { w } = ctx, p = w.planet, cg = climateGrid(p.grid)
   weatherFields(ctx, cg)
@@ -141,7 +141,11 @@ export function runWeather(ctx: SimContext): void {
     const luck = 1 + (normal < 850 ? 0.54 - 0.00035 * normal : 0.2425) * (weather[a + 2]! + weather[b + 2]!) * 0.5
     const mm = normal * 0.125 * (1 + wetSeason[c]! * phase) * (weather[a + 1]! + weather[b + 1]!) * (luck > 0.05 ? luck : 0.05)
     rain[c] = mm
-    if (water[c] !== WATER_NONE) continue
+    if (water[c] !== WATER_NONE) {
+      const dirt = pollution[c]!
+      if (dirt > 0) pollution[c] = dirt > 0.001 ? dirt * POLLUTION_KEPT : 0
+      continue
+    }
 
     // Snow lies from about 1 C down and is complete by -7 C if enough falls.
     const t = t100 * 0.01, old = snow[c]!

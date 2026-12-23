@@ -3,7 +3,7 @@
  * Once a year each settlement is surveyed: skills nobody holds any more are dropped, the young are taught, scribes write,
  * neighbours and trade partners are copied, and someone may find something new. Settlements take turns, a quarter each season.
  */
-import { CULTURE_AXES, MODS, N_TECHS, OCCUPATIONS, TECH_INDEX, TECH_WORDS } from '../constants.ts'
+import { CULTURE_AXES, GOODS, MODS, N_TECHS, OCCUPATIONS, TECH_INDEX, TECH_WORDS } from '../constants.ts'
 import type { Tech } from '../constants.ts'
 import { bitCount, bitEach, bitHas, bitSet } from '../core/bitset.ts'
 import { rateToChance } from '../core/dmath.ts'
@@ -16,7 +16,7 @@ import { apprentice, idleSkills, keepRecords, readable, schooling, teach, UPKEEP
 import { refreshMods } from './techmods.ts'
 import { adopt, announce, capital, introduce, listed, newToPeople, pickInventor, placeName, recordFind, recordLoss } from './techrecord.ts'
 import {
-  ADULT, attempts, axisOf, DIFFICULTY, discoveryRate, gifts, GRASP, offersOf, prepared, pressures, strongest, supplied, survey, winterOf,
+  ADULT, attempts, axisOf, DIFFICULTY, discoveryRate, gifts, GRASP, offersOf, prepared, pressures, scarcity, strongest, supplied, survey, winterOf,
 } from './techrules.ts'
 import type { Search, Setting, Survey } from './techrules.ts'
 import { exchange, linksOf, lookAround, societyOf, spy } from './techspread.ts'
@@ -125,22 +125,24 @@ function discover(ctx: SimContext, x: Surroundings, s: Settlement, v: Survey, li
   const options: number[] = [], rates: number[] = []
   let total = 0
   bitEach(can, (t) => {
-    const r = discoveryRate(t, level[strongest(t, level)], q)
+    const r = discoveryRate(t, Math.max(level[strongest(t, level)], scarcity(s, t).level), q)
     options.push(t); rates.push(r); total += r
   })
   if (!rng.chance(rateToChance(total, 1))) return
   const tech = options[rng.weighted(rates)], d = TECH_DEFS[tech]
   const row = pickInventor(ctx, v.rows, tech, rng)
   if (row < 0) return
-  const need = strongest(tech, level), { meant, luck } = attempts(tech, level[need], q)
+  const need = strongest(tech, level), short = scarcity(s, tech), wanting = short.level > level[need]
+  const { meant, luck } = attempts(tech, wanting ? short.level : level[need], q)
   const accident = rng.chance(luck / (luck + meant))
   // A pressure too weak to notice explains nothing; then it was the person.
   const drive: Pressure = level[need] < 0.15 ? 'curiosity' : PRESSURES[need]
-  const why = motive(ctx, x, s, v, at, drive, row)
+  const good = wanting ? GOODS[short.good].replace('_', ' ') : ''
+  const why = wanting ? { cause: `${capital(good)} cost ${s.price[short.good].toFixed(1)} times ${good.endsWith('s') ? 'their' : 'its'} usual worth in ${placeName(s)}`, causes: [] } : motive(ctx, x, s, v, at, drive, row)
   const groundwork = d.requires.map((g) => g.filter((t) => hasTech(s, t)).sort((a, b) => DIFFICULTY[TECH_INDEX[b]] - DIFFICULTY[TECH_INDEX[a]])[0]).filter((t) => t !== undefined)
   const basis = groundwork.length ? `. The people there already had ${listed(groundwork.map((t) => nounOf(TECH_DEFS[TECH_INDEX[t]])))}` : ''
   recordFind(ctx, s, tech, {
-    row, by: accident ? 'by accident' : BY[drive], cause: accident ? `A lucky accident, followed up by someone who noticed. ${why.cause}${basis}` : `${why.cause}${basis}`,
+    row, by: accident ? 'by accident' : wanting ? `for want of ${good}` : BY[drive], cause: accident ? `A lucky accident, followed up by someone who noticed. ${why.cause}${basis}` : `${why.cause}${basis}`,
     causes: [...why.causes, ...groundwork.map((t) => w.tech.first[TECH_INDEX[t]]?.eventId ?? 0)], text: `${introduce(w, row)} of ${placeName(s)}, ${d.origin}.`,
   }, rng)
 }

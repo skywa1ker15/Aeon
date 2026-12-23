@@ -1,17 +1,20 @@
 /**
  * Workbench for the whole 3D view: node scripts/shot.mjs "src/web/dev/worldView.html?quality=high" out.png
- * Options: veil=0..1 (the cloud between orbit and ground, alone), state=URL (an encoded world, as saved by the runner), at=largest|ID (settlement to stand in), quality, hour, level (grid), size, surface=1 (start on the ground), years (real engine), reduced=1.
+ * Options: veil=0..1 (the cloud between orbit and ground, alone), state=URL (an encoded world, as saved by the runner), at=largest|ID (settlement to stand in), quality, hour, level (grid), size, surface=1 (start on the ground), years (real engine), reduced=1, layers=temperature|rain|biome|vegetation (that map, with its controls beside it).
  * window.__STORE__ exposes the store so a test can fly, select and follow.
  */
 import { createRoot } from 'react-dom/client'
 import '../ui/tokens.css'
 import '../app.css'
+import '../ui/kit.css'
+import '../shell/shell.css'
 import { bareWorld } from '../../../tests/helpers.ts'
 import { actions, getState, setState } from '../state/store.ts'
 import type { AppState } from '../state/store.ts'
 import type { World } from '../../sim/types.ts'
 import * as THREE from 'three'
 import { CloudVeil } from '../three/view/veil.ts'
+import { LayerControls } from '../shell/Menus.tsx'
 import { WorldCanvas } from '../three/WorldCanvas.tsx'
 import { currentView } from '../three/WorldView.ts'
 
@@ -61,9 +64,10 @@ function home() {
 }
 actions.setWorld(world, 'live')
 setState({ quality: (q.get('quality') as AppState['quality']) ?? 'high', hour: num('hour', 10), reducedMotion: q.has('reduced') })
+if (q.has('layers')) actions.overlay({ climate: q.get('layers') as AppState['overlays']['climate'] })
 if (q.has('surface')) setState({ camera: { level: 'surface', cell: num('cell', home().cell) } })
 Object.assign(glob, { __STORE__: { getState, setState, actions }, __VIEW__: currentView })
-createRoot(document.getElementById('root')!).render(<div style={{ position: 'fixed', inset: 0 }}><WorldCanvas /></div>)
+createRoot(document.getElementById('root')!).render(<div style={{ position: 'fixed', inset: 0 }}><WorldCanvas />{q.has('layers') && <div className="sh-pop-panel" style={{ right: 12, top: 12 }}><LayerControls /></div>}</div>)
 const wait = setInterval(() => {
   if (!glob['__SCENE_READY__']) return
   clearInterval(wait)

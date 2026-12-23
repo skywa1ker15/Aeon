@@ -1,7 +1,7 @@
 /** Who controls which land. Influence spreads from every settlement over terrain and the nearest reach wins. */
-import type { Civ, HistoricalEvent, Planet, Settlement, SimContext } from '../../types.ts'
+import type { Civ, HistoricalEvent, Planet, Settlement, SimContext, World } from '../../types.ts'
 import type { Biome, CivKind, SettlementKind } from '../../constants.ts'
-import { BIOMES } from '../../constants.ts'
+import { BIOMES, TICKS_PER_YEAR } from '../../constants.ts'
 import { MAX_NEIGHBORS } from '../../core/grid.ts'
 import { cellAreaKm2, cellSizeKm } from '../../core/geo.ts'
 import { fmt, headcount, members, mod, plural, polity, recentCause } from './shared.ts'
@@ -63,45 +63,82 @@ function heapPop(h: number[]): number {
   return top
 }
 
+/** Civs bound by a border settlement, each with the partners whose side of the line it has sworn to respect. */
+function swornBorders(w: World): Map<number, Set<number>> {
+  const out = new Map<number, Set<number>>()
+  for (const t of w.treaties) {
+    if (t.kind !== 'border' || t.endedTick >= 0 || !t.members.every((id) => (w.civs.get(id)?.endedTick ?? 0) < 0)) continue
+    for (const a of t.members) for (const b of t.members) {
+      if (a === b) continue
+      const partners = out.get(a)
+      if (partners) partners.add(b)
+      else out.set(a, new Set([b]))
+    }
+  }
+  return out
+}
+
 /**
  * The only writer of planet.owner. A multi-source Dijkstra in which every settlement spends its own
  * reach: a cell goes to whoever has used the smaller share of it. Settled independents hold their
  * own fields against their neighbours but are not owners; open water is crossed, never owned.
+ * Civs with a border settlement do not enter the land the other held before, however far they reach:
+ * what the partner can no longer fill stays its own as long as the treaty is all that keeps the other side out.
  */
 export function recomputeTerritory(ctx: SimContext): void {
   const { w } = ctx
   const p = w.planet
   const { neighbors, count } = p.grid
   const cellKm = cellSizeKm(p)
-  const sources = ctx.settlements().filter((s) => s.civId > 0 || !s.mobile)
+  const earlier = p.owner.slice(), borders = swornBorders(w)
+  /** Partner by treaty on whose land a settlement stands, or 0. */
+  const host = (s: Settlement): number => (borders.get(s.civId)?.has(earlier[s.cell]!) ? earlier[s.cell]! : 0)
+  // A band camping on a partner's land is a guest there and claims none of it.
+  const sources = ctx.settlements().filter((s) => (s.civId > 0 || !s.mobile) && !(s.mobile && host(s)))
+  const sworn = sources.map((s) => borders.get(s.civId))
+  // A town that has changed hands brings its land along, so the old line does not bind it the first time.
+  const ceded = sources.map((s) => (w.tick - (s.arrivedTick ?? s.foundedTick) > TICKS_PER_YEAR ? host(s) : 0))
   const reach = sources.map((s) => reachKm(s, w.civs.get(s.civId)) / cellKm)
   const sea = sources.map((s) => mod(s, 'sea_travel'))
   const spent = new Float32Array(count).fill(2)
   const taken = new Uint8Array(count)
   const cells = new Map<number, number>()
-  const frontier: number[] = []
+  const frontier: number[] = [], barred: number[] = []
   p.owner.fill(0)
   p.ownerStale = false
   sources.forEach((s, i) => { spent[s.cell] = 0; heapPush(frontier, pack(0, i, s.cell)) })
-  while (frontier.length > 0) {
-    const entry = heapPop(frontier), cell = entry % CELLS
-    if (taken[cell]) continue
-    const i = Math.floor(entry / CELLS) % SOURCES
-    taken[cell] = 1
-    const civId = sources[i]!.civId
-    if (civId && p.water[cell] === 0) {
-      p.owner[cell] = civId
-      cells.set(civId, (cells.get(civId) ?? 0) + 1)
-    }
-    for (let k = 0; k < MAX_NEIGHBORS; k++) {
-      const n = neighbors[cell * MAX_NEIGHBORS + k]!
-      if (n < 0 || taken[n]) continue
-      const next = spent[cell]! + stepCost(p, cell, n, sea[i]!) / reach[i]!
-      if (next > 1 || next >= spent[n]!) continue
-      spent[n] = next
-      heapPush(frontier, pack(next, i, n))
+  /** Empties the frontier. `kept` = over land a treaty holds for the partner, which stays the partner's. */
+  const spread = (kept: boolean): void => {
+    while (frontier.length > 0) {
+      const entry = heapPop(frontier), cell = entry % CELLS
+      if (taken[cell]) continue
+      const i = Math.floor(entry / CELLS) % SOURCES
+      taken[cell] = 1
+      const civId = kept ? earlier[cell]! : sources[i]!.civId
+      if (civId && p.water[cell] === 0) {
+        p.owner[cell] = civId
+        cells.set(civId, (cells.get(civId) ?? 0) + 1)
+      }
+      for (let k = 0; k < MAX_NEIGHBORS; k++) {
+        const n = neighbors[cell * MAX_NEIGHBORS + k]!
+        if (n < 0 || taken[n] || (kept && earlier[n] !== civId)) continue
+        const next = spent[cell]! + stepCost(p, cell, n, sea[i]!) / reach[i]!
+        if (next > 1 || next >= spent[n]!) continue
+        if (!kept && sworn[i]?.has(earlier[n]!) && earlier[n] !== ceded[i]) { barred.push(n, next, i); continue }
+        spent[n] = next
+        heapPush(frontier, pack(next, i, n))
+      }
     }
   }
+  spread(false)
+  // Land that only the treaty kept a civ out of, and that nobody else took, still belongs to its partner.
+  for (let b = 0; b < barred.length; b += 3) {
+    const n = barred[b]!, share = barred[b + 1]!
+    if (taken[n] || share >= spent[n]!) continue
+    spent[n] = share
+    heapPush(frontier, pack(share, barred[b + 2]!, n))
+  }
+  spread(true)
   const cellArea = cellAreaKm2(p)
   for (const civ of ctx.civs()) {
     const before = civ.area

@@ -449,18 +449,20 @@ function stateFaiths(ctx: SimContext): void {
     const state = official(c)
     const now = w.religions.get(c.religionId)
     const held = shares.find((x) => x.id > 0 && x.id === c.religionId)?.share ?? 0
-    // Without a law, a faith speaks for a state only while a good part of its people hold it.
-    if (!state && (!top || top.share < COMMON_FAITH) && held < COMMON_FAITH - 0.05) { partWays(ctx, c, now, held, shares); continue }
+    // A faith written into a peace stays that of the state as long as the terms bind it.
+    const forced = c.imposed?.religionId === c.religionId && now?.endedTick === -1 && ctx.tick < c.imposed.untilTick + 40, bound = forced && ctx.tick < c.imposed!.untilTick
+    // Without a law or such terms, a faith speaks for a state only while a good part of its people hold it.
+    if (!state && !bound && (!top || top.share < COMMON_FAITH) && held < COMMON_FAITH - 0.05) { partWays(ctx, c, now, held, shares); continue }
     if (!top) continue
     const lost = !now || now.endedTick >= 0 || held === 0
     // A law binds the state to its faith until most of the people have left it.
-    if (top.id !== c.religionId && (lost || top.share > held * (state ? 2 : 1.25))) {
+    if (!bound && top.id !== c.religionId && (lost || top.share > held * (state ? 2 : 1.25))) {
       const next = w.religions.must(top.id)
       c.religionId = top.id
       if (state) ctx.emit({
         type: 'conversion', importance: 3, civs: [c.id], settlements: [c.capitalId], people: [c.leaderId], cell: w.settlements.get(c.capitalId)?.cell ?? -1, key: `faith:state:${c.id}`, keyYears: 20,
         title: `${c.name} adopted ${faith(next)}`, description: `The state religion of ${c.name} is now ${faith(next)}, followed by ${Math.round(top.share * 100)}% of its people.${now ? ` ${cap(faith(now))} is down to ${Math.round(held * 100)}%.` : ''}`,
-        cause: now ? `Most people had already left ${faith(now)}, and the law required a common faith` : 'The law required a common faith, and this one had the most followers', causes: [next.eventId ?? 0], data: { religionId: next.id },
+        cause: forced && now ? `The peace that had forced ${faith(now)} on ${c.name} no longer bound it, and far more of its people followed ${faith(next)}` : now ? `Most people had already left ${faith(now)}, and the law required a common faith` : 'The law required a common faith, and this one had the most followers', causes: [next.eventId ?? 0], data: { religionId: next.id },
       })
     }
     const r = w.religions.must(c.religionId)

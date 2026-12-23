@@ -14,7 +14,8 @@ describe(`${YEARS} years`, () => {
     const ids = new Set<number>()
     const born = new Map<number, number>()
     let lastTick = 0
-    const speeds: number[] = []
+    const speeds: number[] = [], struggles: Record<string, number> = {}
+    let civYears = 0
     for (let y = 0; y < YEARS; y += 100) {
       const t = performance.now()
       advance(w, 400, {
@@ -22,6 +23,7 @@ describe(`${YEARS} years`, () => {
           for (const e of x.history.pending) {
             if (ids.has(e.id)) throw new Error(`duplicate event ${e.id}`)
             ids.add(e.id)
+            if (['coup', 'revolution', 'rebellion'].includes(e.type) || (e.type === 'government_change' && e.data['to'] === 'anarchy')) struggles[e.type] = (struggles[e.type] ?? 0) + 1
             if (e.tick < lastTick) throw new Error(`event ${e.id} is out of order`)
             lastTick = e.tick
           }
@@ -31,6 +33,7 @@ describe(`${YEARS} years`, () => {
             if (m !== undefined && m >= d.born) throw new Error(`person ${d.id} is older than their mother`)
             born.set(d.id, d.born)
           }
+          civYears += x.civs.filter((c) => c.endedTick < 0).length / 4
           x.history.pending.length = 0
           x.history.pendingDead.length = 0
         },
@@ -54,7 +57,14 @@ describe(`${YEARS} years`, () => {
       if (y % 500 === 400) w = decodeWorld(encodeWorld(w))
       if (w.people.count === 0) break
     }
-    console.log(seed, 'population', w.people.count, 'civs ever', w.civs.size, 'techs', w.tech.first.filter(Boolean).length, 'ms per tick', speeds.map((s) => s.toFixed(1)).join(' '))
+    // Nobody has to interfere for governments to be challenged and to fall.
+    const deeds = Object.values(struggles).reduce((n, x) => n + x, 0), per1000 = (1000 * deeds) / civYears
+    if (civYears > 4000) {
+      expect(per1000, `struggles for power per 1,000 civ-years: ${JSON.stringify(struggles)}`).toBeGreaterThan(0.4)
+      expect(per1000).toBeLessThan(15)
+      expect(Object.keys(struggles).length).toBeGreaterThan(1)
+    }
+    console.log(seed, 'struggles', JSON.stringify(struggles), 'per 1,000 civ-years', per1000.toFixed(1), 'population', w.people.count, 'civs ever', w.civs.size, 'techs', w.tech.first.filter(Boolean).length, 'ms per tick', speeds.map((s) => s.toFixed(1)).join(' '))
     expect(w.people.count).toBeGreaterThan(0)
   })
 })

@@ -1,6 +1,7 @@
 import type { World } from '../../sim/types.ts'
 import type { TerrainField } from './types.ts'
 import { WATER_LAKE, WATER_NONE } from '../../sim/constants.ts'
+import { armiesAt } from './surface/armyCamp.ts'
 import { coreFor, DRY, type TerrainCore } from './surface/terrainCore.ts'
 import { buildEcology, ECO, ECO_N, macroAt, V_SCALE, type NearCell } from './surface/terrainMacro.ts'
 import { clamp, patchAt, smooth } from './surface/terrainNoise.ts'
@@ -25,7 +26,9 @@ export function createTerrainField(world: World, cell: number): StageField {
   const core = coreFor(world, cell), { geo } = core
   const eco = buildEcology(world, core.cells, geo.datum), p = world.planet
   const s = world.settlements.get(p.settlementAt[cell]!)
-  const clearing = s && s.endedTick < 0 ? 26 + Math.sqrt(s.population) * 5.5 : 0
+  // Whoever lives or camps here fells the trees around them.
+  const people = (s && s.endedTick < 0 ? s.population : 0) + armiesAt(world, cell).reduce((n, a) => n + a.soldiers.length, 0)
+  const clearing = people > 0 ? 26 + Math.sqrt(people) * 5.5 : 0
   const at = (x: number, z: number, c: number): number => macroAt(eco, x, z, ECO_N, c)
   const heightAt = (x: number, z: number): number => core.heightAt(x, z)
   const waterAt = (x: number, z: number): number => {

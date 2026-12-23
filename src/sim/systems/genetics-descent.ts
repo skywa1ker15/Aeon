@@ -23,8 +23,8 @@ export const movedIn = (stocks: readonly Stock[], x: Pool, t: number): number =>
 export interface Elders { n: number; kids: number; kidSquares: number; value: Float64Array; square: Float64Array; product: Float64Array }
 export interface Reading { all: Pool; spread: Float64Array; peoples: Map<number, Pool>; places: Map<number, Pool>; mt: Map<number, Set<number>>; y: Map<number, Set<number>>; elders: Elders }
 
-const MENOPAUSE = 45 * 4, CHILD_END = 15 * 4
-/** Share of the count of lost children that is kept from one reading to the next: a memory of about a century. */
+const MENOPAUSE = 45 * 4, EARLY = 30 * 4
+/** Share of the count of early deaths that is kept from one reading to the next: a memory of about a century. */
 const KEPT = 0.95
 /** Years between the births of parents and children, on average. */
 export const GENERATION = 27
@@ -118,7 +118,7 @@ function stockFor(ctx: SimContext, stocks: Stock[], living: Float64Array, taken:
   return last
 }
 
-/** Every season: notes how the children who died before they could have any of their own differed from their people. Returns how many of all those present died this season. */
+/** Every season: notes how those who died before 30, with most of their children still to come, differed from their people. Returns how many of all those present died this season. */
 export function countLost(ctx: SimContext, mem: Memory | undefined): number {
   const { w, tick } = ctx, p = w.people
   const lost = mem?.lost, stocks = mem?.stocks
@@ -126,18 +126,18 @@ export function countLost(ctx: SimContext, mem: Memory | undefined): number {
   const v = new Float32Array(LOCI), off = new Float64Array(N_TRAITS)
   for (let row = p.dead.indexOf(1); row >= 0 && row < p.count; row = p.dead.indexOf(1, row + 1)) {
     dead++
-    if (!lost || !stocks || tick - p.bornTick[row]! >= CHILD_END) continue
+    if (!lost || !stocks || tick - p.bornTick[row]! >= EARLY) continue
     geneticValues(p.genome, row * GENOME_BYTES, v)
     const usual = mem.peoples?.find((x) => x.cultureId === p.culture[row])
     if (!usual || !standOut(w, stocks, row, v, usual.moved, off)) continue
-    lost.children++
+    lost.young++
     for (let t = 0; t < N_TRAITS; t++) lost.excess[t]! += off[t]!
   }
   return dead
 }
 export function fadeLost(mem: Memory): void {
-  const lost = (mem.lost ??= { children: 0, births: 0, excess: new Float32Array(N_TRAITS) })
-  lost.children *= KEPT
+  const lost = (mem.lost ??= { young: 0, births: 0, excess: new Float32Array(N_TRAITS) })
+  lost.young *= KEPT
   lost.births *= KEPT
   for (let t = 0; t < N_TRAITS; t++) lost.excess[t]! *= KEPT
 }

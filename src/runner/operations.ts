@@ -2,12 +2,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { TICKS_PER_YEAR } from '../sim/constants.ts'
-import type { InterventionLine, RunRecord, WorldManifest } from '../sim/persist/layout.ts'
+import type { RunRecord, WorldManifest } from '../sim/persist/layout.ts'
 import type { HistoricalEvent, PersonRecord } from '../sim/types.ts'
 import { advanced, applyEnvelope, createWorldIn, randomSeed, type Envelope, type NewWorld } from './commands.ts'
 import type { Engine } from './engine.ts'
 import { recoverStaging, replaceFile, sha256, Transaction, unpack, writeDurable } from './files.ts'
-import { appendInterventions, blockOf, blockPath, mergeIntoBlocks, readBlock, readHighlights, thinHighlights, wasApplied, writeHighlights, type BlockKind } from './history.ts'
+import { appendInterventions, ARCHIVE_FILES, blockOf, blockPath, mergeIntoBlocks, readArchive, readBlock, readHighlights, readInterventions, thinHighlights, wasApplied, writeHighlights, type BlockKind } from './history.ts'
 import { acquireLock } from './lock.ts'
 import {
   adoptWorld, commit, count, findSnapshot, indexEntry, logAction, newWorldId, openWorld, owe, parse, readIndex, readManifest, readRuns, RefusedError, restoreSnapshot, runsWith, setAside, shiftClock, span, stageWorld, takeSnapshot, yearOf,
@@ -175,17 +175,6 @@ export const compact = (env: Env, force?: Level): Promise<Outcome> => operate(en
 // ───────────────────────── bundles
 const allOf = <T extends { id: number }>(s: Session, o: OpenWorld, kind: BlockKind): T[] => o.manifest[kind].blocks.flatMap((b) => readBlock<T>(s.tx, o.dir, kind, b))
 
-/** The owner log as it stands. Lines that cannot be read are reported and left out. */
-function readLog(s: Session, o: OpenWorld): InterventionLine[] {
-  const lines = (s.tx.read(`${o.dir}/interventions.jsonl`)?.toString('utf8') ?? '').split('\n').filter((l) => l.trim())
-  const read = lines.map((l) => parse<InterventionLine>(Buffer.from(l)))
-  const bad = read.flatMap((l, i) => (l ? [] : [i + 1]))
-  if (bad.length > 0) {
-    s.recovered = true
-    s.problems.push(`Line ${bad.slice(0, 10).join(', ')}${bad.length > 10 ? ' and others' : ''} of interventions.jsonl cannot be read and is not in the export`)
-  }
-  return read.filter((l) => l !== null)
-}
 export interface Exported {
   bytes: number
   name: string
@@ -204,7 +193,7 @@ export async function exportWorld(env: Env, file: string): Promise<Exported> {
   const { run } = await operate(env, 'export', 'manual', async (s) => {
     const o = openWorld(s, chosen(env, s))
     const events = allOf<HistoricalEvent>(s, o, 'events'), people = allOf<PersonRecord>(s, o, 'people')
-    const bytes = await s.engine.packBundle({ world: o.w, events, people, log: readLog(s, o), exportedAt: s.now.toISOString() })
+    const bytes = await s.engine.packBundle({ world: o.w, events, people, log: readInterventions(s.tx, o.dir).lines, exportedAt: s.now.toISOString() })
     writeDurable(path.resolve(file), bytes)
     out = { bytes: bytes.length, name: o.w.meta.name, tick: o.w.tick, expectedTick: o.manifest.tick, complete: !s.recovered, lost: (o.manifest.lost ?? []).map(describeLoss) }
     return []
@@ -279,6 +268,7 @@ export async function verify(env: Env, deep = false): Promise<VerifyReport> {
           if (f.file === m.current.file) {
             if (w.meta.id !== entry.id) fail(`${f.file} holds world "${w.meta.id}"`)
             if (w.history.nextEventId !== m.events.nextId) fail(`the next event is ${w.history.nextEventId}, the manifest says ${m.events.nextId}`)
+            if (w.interventions.length > 0 && !tx.exists(`${dir}/interventions.jsonl`)) fail('interventions.jsonl is missing')
             for (const p of engine.validate(w)) (isCritical(p) ? report.errors : report.warnings).push(`${entry.id}: ${p}`)
           }
         } catch (e) { fail(`${f.file} cannot be read: ${(e as Error).message}`) }
@@ -286,7 +276,13 @@ export async function verify(env: Env, deep = false): Promise<VerifyReport> {
       const attempt = (read: () => string | null): void => { try { const fault = read(); if (fault) fail(fault) } catch (e) { fail((e as Error).message) } }
       for (const f of ['runs.json', 'runner.json']) attempt(() => (parse(tx.read(`${dir}/${f}`)) ? null : `${f} is ${tx.exists(`${dir}/${f}`) ? 'unreadable' : 'missing'}`))
       attempt(() => { readHighlights(tx, dir); return null })
-      for (const x of m.snapshots) if (x.past?.folder && !tx.exists(`${dir}/${x.past.folder}/events.json.gz`)) fail(`${x.past.folder}, the history of snapshot "${x.label}", is missing`)
+      const { bad } = readInterventions(tx, dir)
+      if (bad.length > 0) fail(`${bad.length} line(s) of interventions.jsonl cannot be read, the first is line ${bad[0]}`)
+      for (const folder of new Set(m.snapshots.map((x) => x.past?.folder))) {
+        if (!folder) continue
+        for (const f of ARCHIVE_FILES) if (!tx.exists(`${dir}/${folder}/${f}`)) fail(`${folder}/${f} is missing`)
+        if (deep) attempt(() => { readArchive(tx, dir, folder); return null })
+      }
       report.lost.push(...(m.lost ?? []).map((x) => `${entry.id}: ${describeLoss(x)}`))
       for (const kind of ['events', 'people'] as const) {
         const blocks = m[kind].blocks

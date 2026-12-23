@@ -30,6 +30,7 @@ export function LifeTab({ w, rev, s, kin }: { w: World; rev: number; s: Subject;
     return personBiography(w, who, own, kin.records()).split('\n\n').filter((p) => !/^What s?he remember/.test(p)).map((p) => p.replace(/in year -(\d+)/g, '$1 years before the record begins'))
   }, [w, s, own, kin])
   const n = s.now
+  const aboard = w.exploration?.space?.find((x) => x.station?.crew.includes(s.id))?.station
   const place = (id: number) => { const p = w.settlements.get(id); return p ? <EntityLink to={{ kind: 'settlement', id }}>{p.name}</EntityLink> : null }
   const civ = w.civs.get(s.civ), faith = w.religions.get(s.religion), tongue = w.languages.get(s.language), culture = w.cultures.get(s.culture)
   const people = civ ? <><EntityLink to={{ kind: 'civ', id: civ.id }}>{civ.name}</EntityLink>{culture && culture.name !== civ.name && <>, of <EntityLink to={{ kind: 'culture', id: culture.id }}>{culture.name}</EntityLink> culture</>}</>
@@ -44,7 +45,7 @@ export function LifeTab({ w, rev, s, kin }: { w: World; rev: number; s: Subject;
       <Section title={n ? `This ${SEASONS[((w.tick % 4) + 4) % 4]}` : 'The end'}>
         {n ? <>
           <p className="pp-lead">{s.given} {say.doing(n.action)}{n.army > 0 && w.armies.get(n.army) ? ` with ${w.armies.get(n.army)!.name}` : ''}.</p>
-          <Rows rows={[['Work', say.occupation(s.occupation)], ['Home', place(s.settlement)], ...shared, ['Standing', say.standing(n.status)], ['Wealth', wealth(w, s)]]} />
+          <Rows rows={[['Work', say.occupation(s.occupation)], ['Home', place(s.settlement)], ['Aboard', aboard ? `${aboard.name}, a station in orbit, since ${say.yearText(aboard.crewSince)}` : null], ...shared, ['Standing', say.standing(n.status)], ['Wealth', wealth(w, s)]]} />
           <div className="pp-goal"><p>{say.Their(s)} aim is to {say.goal(n.goal)}.</p><Gauge label="Progress" value={n.goalProgress} words={say.progress(n.goalProgress)} /></div>
         </> : <>
           <p className="pp-lead">{s.given} {say.deathWords(s.cause)}{w.settlements.has(s.settlement) && <> in {place(s.settlement)}</>} in {say.yearText(s.died)}. {s.deathEvent > 0 && events.some((e) => e.id === s.deathEvent) && <EntityLink to={{ kind: 'event', id: s.deathEvent }}>See how it happened</EntityLink>}</p>

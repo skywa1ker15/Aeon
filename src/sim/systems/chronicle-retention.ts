@@ -61,10 +61,10 @@ export function forgetTheOld(ctx: SimContext): void {
   const { settlements, civs } = w
   const living = { settlements: ctx.settlements(), civs: ctx.civs() }
 
-  // Wars first: a war that is remembered keeps its sides in the record. One between peoples that both still live is never forgotten, since the next one is counted from it.
+  // Wars first: a war that is remembered keeps its sides in the record. Peoples that both still live number their wars, so theirs stay five times as long.
   const over = (id: number): boolean => (civs.get(id)?.endedTick ?? 0) >= 0
   forget(w, w.wars, MAX_ENDED.wars, (x) => x.endTick, (x) => x.casualties.attackers + x.casualties.defenders + x.casualties.civilians, () =>
-    new Set([...w.wars.filter((x: War) => !x.attackers.every(over) && !x.defenders.every(over)).map((x) => x.id), ...w.armies.all().map((a) => a.warId), ...w.relations.all().map((r) => r.atWar)]))
+    new Set([...w.wars.filter((x: War) => w.tick - x.endTick <= 5 * WHOLE_TICKS && !x.attackers.every(over) && !x.defenders.every(over)).map((x) => x.id), ...w.armies.all().map((a) => a.warId), ...w.relations.all().map((r) => r.atWar)]))
 
   const peak = (c: Civ): number => Math.max(c.population, ...c.series.population)
   forget(w, civs, MAX_ENDED.civs, (x) => x.endedTick, peak, () => {

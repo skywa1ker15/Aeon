@@ -52,19 +52,19 @@ A system may read anything but writes only its own columns. Shared writes go thr
 | climate.record: the weather of the last year and its normals, and how full the rivers run | disasters (`observe`). `planet.river` is the normal discharge; read what a river carries now with `riverFlow` |
 | species.pop, species.domesticatedTick, region.habitat, region.grazed (what wild herds take from the plants) | ecology; economy removes game through `harvestGame` |
 | needs, occupation, action, goal, skills, relationships, stress, settlement.labor | behaviour (others may call `remember`, `relate`, nudge stress) |
-| stock, price, produced, consumed, treasury, wealth, foodSecurity, trade, deposits, needs.food | economy (`addStock`, `takeStock` for others) |
+| stock, price, produced, consumed, treasury, wealth, foodSecurity, trade, deposits, needs.food, civ.strain (the economic part of a crisis) | economy (`addStock`, `takeStock`, `sendStock` for others) |
 | infection, immune, diseases, sanitation | health |
 | births, ageing, spouse, health regeneration, natural death | lifecycle |
-| genome, traits | genetics (`conceive`, `express`) |
+| genome, traits, ancestry | genetics (`conceive`, `express`); `spawnPerson` halves ancestry between the parents. Apart from mutation and owner commands, genes change only through who is born, who dies and who moves |
 | knowledge, known, recorded, mods, tech | technology |
 | settlement kind, buildings, housing, unrest, migration | settlements |
 | civs, civId, territory, capital, civ.kind | civilization |
-| government, leaders, laws, factions, institutions, legitimacy | politics |
-| relations, treaties | diplomacy |
+| government, leaders, laws, factions, institutions, legitimacy, civ.crisis, exile | politics (`changeGovernment`, `installLeader`, `banish` for others; read who decides with `rulerOf`, which names the regent of a child) |
+| relations, treaties, civ.touch and civ.isolated (last tie to another people, and being cut off) | diplomacy (`adjustOpinion`, `signTreaty`, and `bringWord` for a spy's report) |
 | wars, armies, person.army, occupierId, besiegedBy | warfare |
 | cultures / languages / religions / ideologies and the matching person column | culture / language / religion / ideology |
-| maps | exploration |
-| stats, eras, civ.series, settlement.series, landmarks thinning, keys pruning | chronicle |
+| maps (known cells, peoples met, deposits known), expeditions, space programmes | exploration (`reveal`, `shareMap`, `noteDeposit` for others) |
+| stats, eras, civ.series, settlement.series, landmarks thinning, keys pruning, removal of what ended more than 200 years ago once a table holds too much of it | chronicle |
 
 Labour flow: behaviour chooses each person's `action` and `occupation` from needs, personality, skills, knowledge and prices, then sums skill-weighted effort into `settlement.labor[occupation]`. Economy turns labour, land, tools and `mods` into goods, feeds people and writes `needs.food`. Lifecycle and health turn unmet needs into illness, infertility and death.
 
@@ -79,6 +79,8 @@ drought → less `rain`/`moisture` → lower yields → `foodSecurity` below 1 �
 - Agriculture first appears somewhere between year 300 and 1,800, writing usually 800 to 3,000, industry rarely before 2,500, computing rarely before 3,500. Worlds differ widely, and some never get there.
 - First polity (tribe or chiefdom) typically year 200 to 1,000; states later. Usually 3 to 25 living civs once settled.
 - Population is held near `config.maxPopulation` by a documented workload governor (rising density stress and falling fertility), not by deleting people.
+- Famine is regional: droughts, failed rains, pests, sieges and overcrowding starve some places while others eat. Over a long history before industrial farming hunger causes roughly 0.5 to 4 percent of all deaths. Even a drought over nearly everybody must leave most people alive.
+- Struggles for power (coups, revolutions, risings, claims fought out, governments that stop working) come from lost wars, hunger, theft, new dues, unpaid soldiers and disputed successions: about 1 to 6 per 1,000 civ-years, fewest where people are fed and trust their rulers. No form of government is out of reach and none is a step toward another.
 - Extinction of humanity is possible but should happen in fewer than 5 percent of default worlds.
 - Speed: at least 60 simulated years per second at 3,000 people on one CI core (about 4 ms per tick), 15+ at 9,000.
 - Event volume: excluding births, deaths and marriages, 1 to 8 events per simulated year on average. Use `key` to prevent repeats.

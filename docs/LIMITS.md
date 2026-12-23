@@ -46,12 +46,19 @@ percent. What is given up, in this order:
 2. Separate events for births and deaths of the distant past. The people themselves keep their records with
    both dates.
 3. Events of merely local importance, after some thousands of years, sooner at the higher levels.
-4. Details of ordinary people who died long ago. At first their name, life and family stay. Only when the data
-   is over budget are whole records of ordinary people removed, starting with the oldest and never from the
-   last 1,000 years.
+4. Details of ordinary people who died long ago: their traits, skills and memories. Their name, dates, family,
+   home, work and cause of death stay, packed so tightly that a million of them take about 17 MB. Family trees
+   therefore stay complete.
+5. At the *critical* level, the archives of undone years (see
+   [OPERATIONS.md](OPERATIONS.md#going-back-in-time)).
+6. Only when all that is not enough and the data is over budget, whole records of ordinary people, starting with
+   the oldest and never from the last 1,000 years. With as many people as a world can have and the normal pace,
+   this may begin after one to two years of real time, when more than 100,000 years have been simulated.
 
-Named snapshots, notable events and people who mattered (leaders, founders, inventors and others who became
-known) are never removed. The summary of each run says what was condensed.
+An event that led to a notable one is never removed, however small it was, and neither is one the world still
+refers to, such as the origin of a disease. Named snapshots, notable events and people who mattered (leaders,
+founders, inventors and others who became known) are never removed either. The summary of each run says what was
+condensed.
 
 Named snapshots count towards the budget, and so does every extra world. If the level stays critical, delete
 some of them.

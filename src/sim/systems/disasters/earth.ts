@@ -148,13 +148,15 @@ export function eruptAfterUnrest(ctx: SimContext, payload: Record<string, unknow
   startEruption(ctx, payload['cell'] as number, payload['severity'] as number, { cause: payload['cause'] as string, causes: warning > 0 ? [warning] : [], imposed: false }, 0.6)
 }
 
+/** How far from the vent ash falls thick enough to matter, km. */
+export const ashReach = (severity: number): number => 50 + 300 * severity * severity
 export function startEruption(ctx: SimContext, at: number, severity: number, o: Origin, caught = 1): Hazard {
   const { w } = ctx, p = w.planet
   let v = p.volcanoes.find((x) => x.cell === at) ?? p.volcanoes.find((x) => distanceKm(p, x.cell, at) < 1.6 * cellSizeKm(p))
   if (!v) p.volcanoes.push(v = { cell: at, name: '', vigor: Math.max(0.3, severity), lastEruptionTick: ctx.tick })
   const from = v.cell, km = cellSizeKm(p)
   // Ash drifts with the wind, so its centre lies downwind of the vent.
-  const reach = 50 + 300 * severity * severity
+  const reach = ashReach(severity)
   let middle = from
   for (let i = 0; i < Math.round((reach * 0.35) / km); i++) middle = stepToward(p, middle, prevailingWind(p, middle))
   const cells = cellsWithin(p.grid, middle, Math.max(1, ringsFor(p, reach, 14)))

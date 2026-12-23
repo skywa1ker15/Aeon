@@ -11,7 +11,7 @@ import type { Polity } from './polity.ts'
 
 const OCC = (o: (typeof OCCUPATIONS)[number]): number => OCCUPATIONS.indexOf(o)
 const SOLDIER = OCC('soldier'), PRIEST = OCC('priest'), SCHOLAR = OCC('scholar'), ENGINEER = OCC('engineer'), TRADER = OCC('trader')
-const EMPATHY = PERSONALITY.indexOf('empathy'), AMBITION = PERSONALITY.indexOf('ambition'), AGGRESSION = PERSONALITY.indexOf('aggression')
+const EMPATHY = PERSONALITY.indexOf('empathy'), AMBITION = PERSONALITY.indexOf('ambition'), AGGRESSION = PERSONALITY.indexOf('aggression'), RISK = PERSONALITY.indexOf('risk_tolerance')
 
 /** A cause people organise around. `text` is what a faction stores as its aim. */
 interface Aim {
@@ -22,18 +22,20 @@ interface Aim {
   axes: Partial<Record<IdeologyAxis, number>>
   /** Governments it would set up, preferred first. Empty = content with the present form. */
   kinds: GovernmentKind[]
+  /** The law it really fights for, where the form of government is only a means. */
+  prize?: Law
   laws: Law[]
   /** 0..1 strength of the condition that calls for such a group, and the condition in words. */
   pull(p: Polity, ctx: SimContext): number
   why(p: Polity): string
   /** -0.3..0.6: how far this person's own situation argues for the aim. */
-  interest(w: World, r: number, p: Polity): number
+  interest(w: World, r: number, p: Polity, f?: Faction): number
 }
 const authority = (p: Polity): number => FORMS[p.civ.government.kind].authority
 
 const AIMS: readonly Aim[] = [
   {
-    text: 'share out land and wealth', concept: 'equal', group: 'League', axes: { equality: 1, market: -0.5 }, kinds: ['republic', 'democracy', 'tribal_council'], laws: ['land_reform', 'abolition', 'welfare', 'labour_rights', 'public_health'],
+    text: 'share out land and wealth', concept: 'equal', group: 'League', axes: { equality: 1, market: -0.5 }, kinds: ['republic', 'democracy', 'tribal_council'], prize: 'land_reform', laws: ['land_reform', 'abolition', 'welfare', 'labour_rights', 'public_health'],
     pull: (p) => 1.6 * (p.inequality - 0.35) + 0.5 * p.unrest, why: (p) => `Wealth was held by few (inequality ${p.inequality.toFixed(2)})`,
     interest: (w, r, p) => clamp(0.45 - (0.45 * w.people.wealth[r]!) / (p.meanWealth + 0.01), -0.3, 0.45) + 0.2 * w.people.stress[r]!,
   },
@@ -84,12 +86,25 @@ const AIMS: readonly Aim[] = [
 ]
 const CLAIM_PREFIX = 'put '
 const claimText = (name: string): string => `${CLAIM_PREFIX}${name} in power`
-/** Followers of a rejected claimant: they ask for a person, not a programme. */
+/** True for a parent, child, brother, sister, husband or wife. */
+function closeKin(w: World, a: number, b: number): boolean {
+  const { id, mother, father, spouse } = w.people
+  return mother[a] === id[b] || father[a] === id[b] || mother[b] === id[a] || father[b] === id[a] || spouse[a] === id[b] || (mother[a]! > 0 && mother[a] === mother[b]) || (father[a]! > 0 && father[a] === father[b])
+}
+/** Followers of a rejected claimant: they ask for a person, not a programme. Neighbours and kin come first, then the bold who dislike whoever rules. */
 const CLAIM: Aim = {
   text: '', concept: 'house', group: 'Party', axes: {}, kinds: [], laws: [], pull: () => 0, why: () => '',
-  interest: (w, r, p) => 0.15 + 0.3 * w.people.stress[r]! + 0.35 * (0.5 - p.civ.government.legitimacy),
+  interest: (w, r, p, f) => {
+    const { people } = w, head = f ? people.row(f.leaderId) : -1
+    const ties = head < 0 ? 0 : (closeKin(w, r, head) ? 0.45 : 0) + (people.settlement[r] === people.settlement[head] ? 0.18 : 0) + 0.25 * (people.status[head]! - 0.4)
+    return 0.1 + ties + 0.3 * people.stress[r]! + 0.5 * (0.6 - p.civ.government.legitimacy) + 0.25 * (people.personality[r * N_PERSONALITY + RISK]! / 255 - 0.5) - people.affinity(r, p.civ.leaderId) / 300
+  },
 }
 export const aimOf = (f: Faction): Aim => AIMS.find((a) => a.text === f.aim) ?? CLAIM
+const decreed = (civ: Civ, law: Law): boolean => civ.laws.some((l) => l.law === law)
+/** True when the state already gives a movement of this kind what it was founded for. */
+const metBy = (civ: Civ, aim: Aim): boolean => (aim.prize ? decreed(civ, aim.prize) : aim.kinds.length > 0 ? aim.kinds[0] === civ.government.kind : aim.laws.length > 0 && aim.laws.every((l) => decreed(civ, l)))
+export const isMet = (civ: Civ, f: Faction): boolean => metBy(civ, aimOf(f))
 export const isClaim = (f: Faction): boolean => f.aim.startsWith(CLAIM_PREFIX) && aimOf(f) === CLAIM
 
 /** 0..0.45: support behind a law from factions that ask for it; those in power count double. */
@@ -114,7 +129,7 @@ export function measureOpinion(w: World, p: Polity, factions: readonly Faction[]
     let best = calm - 0.25 * people.stress[r]!, choice = -1
     for (let i = 0; i < factions.length; i++) {
       const f = factions[i]!
-      const x = aims[i]!.interest(w, r, p) + (idea ? creed[i]! * closeness[i]!.get(idea)! : 0) + people.affinity(r, f.leaderId) / 200 + (people.id[r] === f.leaderId ? 2 : 0)
+      const x = aims[i]!.interest(w, r, p, f) + (idea ? creed[i]! * closeness[i]!.get(idea)! : 0) + people.affinity(r, f.leaderId) / 200 + (people.id[r] === f.leaderId ? 2 : 0)
       if (x > best) { best = x; choice = i }
     }
     if (choice >= 0) { counts[choice]!++; backs[k] = choice }
@@ -141,6 +156,15 @@ const leaderScore = (w: World, r: number): number => 0.5 * w.people.status[r]! +
 /** Faction ids are the founding tick, moved on when two form in one season. */
 const nextId = (civ: Civ, tick: number): number => civ.factions.reduce((n, f) => Math.max(n, f.id + 1), tick)
 
+const claimantOf = (f: Faction): string => f.aim.slice(CLAIM_PREFIX.length, -' in power'.length)
+/** Id of the event with which a claim to the seat of power was first raised, 0 when it is no longer on record. */
+export const claimEvent = (ctx: SimContext, civ: Civ, f: Faction): number =>
+  ctx.w.history.recent.findLast((e) => e.type === 'faction' && e.civs[0] === civ.id && e.data['claimantId'] === f.leaderId)?.id ?? 0
+/** Notes how a claim ended on the event that opened it. */
+export function closeClaim(ctx: SimContext, civ: Civ, f: Faction, text: string): void {
+  const opened = claimEvent(ctx, civ, f)
+  if (opened) ctx.consequence(opened, text)
+}
 /** Followers of a claimant who lost a disputed succession. */
 export function rallyClaimant(ctx: SimContext, civ: Civ, row: number): Faction {
   const p = ctx.w.people
@@ -162,17 +186,20 @@ export function tendFactions(ctx: SimContext, p: Polity): void {
       f.support = counts[i]! / Math.max(1, p.adults.length)
       const home = people.isAlive(f.leaderId) ? w.settlements.get(people.settlement[people.row(f.leaderId)]!)?.civId : 0
       if (home !== civ.id) {
-        const heir = isClaim(f) ? undefined : topRows(p.adults.filter((_, k) => backs[k] === i), 1, (r) => leaderScore(w, r))[0]
+        if (isClaim(f)) {
+          closeClaim(ctx, civ, f, home ? `${claimantOf(f)} left for another people and the claim was dropped` : `${claimantOf(f)} died and the claim died too`)
+          gone.push(f)
+          return
+        }
+        const heir = topRows(p.adults.filter((_, k) => backs[k] === i), 1, (r) => leaderScore(w, r))[0]
         if (!heir) { gone.push(f); return }
         f.leaderId = people.id[heir.row]!
       }
       const inPower = f.leaderId === civ.leaderId
       const anger = clamp01(0.1 + 0.45 * (1 - g.legitimacy) + 0.35 * p.unrest + 0.2 * p.crisis + (civ.laws.some((l) => l.law === 'censorship') ? 0.12 : 0) + (isClaim(f) ? 0.15 : 0) - (inPower ? 0.5 : 0) - 0.15 * (1 - FORMS[g.kind].authority))
       f.radical += (anger - f.radical) * 0.3
-      const aim = aimOf(f)
-      const served = inPower && isClaim(f)
-      const won = aim.kinds.length > 0 ? aim.kinds[0] === g.kind : aim.laws.length > 0 && aim.laws.every((l) => civ.laws.some((x) => x.law === l))
-      if (served || (f.support < 0.02 && ctx.tick - f.id > 20) || (won && f.support < 0.1 && !inPower)) gone.push(f)
+      const served = inPower && isClaim(f), won = isMet(civ, f)
+      if (served || (!isClaim(f) && f.support < 0.02 && ctx.tick - f.id > 20) || (won && f.support < 0.1 && !inPower)) gone.push(f)
       if (won) content.push(f)
     })
     if (gone.length) {
@@ -196,7 +223,7 @@ function foundFaction(ctx: SimContext, p: Polity): void {
   const rng = ctx.rng(`politics:faction:${civ.id}`)
   let aim: Aim | undefined, pull = 0.22
   for (const a of AIMS) {
-    if (civ.factions.some((f) => f.aim === a.text) || a.kinds[0] === civ.government.kind) continue
+    if (civ.factions.some((f) => f.aim === a.text) || metBy(civ, a)) continue
     const x = a.pull(p, ctx) + rng.next() * 0.12
     if (x > pull) { pull = x; aim = a }
   }

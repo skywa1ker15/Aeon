@@ -9,15 +9,16 @@ import type { Lens } from './lens.tsx'
 
 const amount = (v: number): string => (v >= 10 ? whole(v) : v.toFixed(1))
 const goodName = (i: number): string => humanize(GOODS[i] ?? 'unknown')
+const ENERGY = GOODS.indexOf('energy')
 
-interface GoodRow { good: number; /** Compared with the normal worth of this good: 1 = normal. */ price: number; made: number; used: number; stock: number; /** Seasons the store lasts at this season's use; null when nothing is used. */ lasts: number | null }
+interface GoodRow { good: number; /** Compared with the normal worth of this good: 1 = normal. */ price: number; made: number; used: number; stock: number; /** Seasons the store lasts at this season's use; null when nothing is used, and for energy, which nobody can store. */ lasts: number | null }
 /** Every good that is stored, made or used in scope. The price is the average paid, weighted by residents. */
 function goods({ places }: Lens): GoodRow[] {
   const people = places.reduce((n, s) => n + s.population, 0)
   return Array.from({ length: N_GOODS }, (_, good) => {
     let price = 0, made = 0, used = 0, stock = 0
     for (const s of places) { price += s.price[good]! * s.population; made += s.produced[good]!; used += s.consumed[good]!; stock += s.stock[good]! }
-    return { good, price: people ? price / people : 0, made, used, stock, lasts: used > 0 ? stock / used : null }
+    return { good, price: people ? price / people : 0, made, used, stock, lasts: used > 0 && good !== ENERGY ? stock / used : null }
   }).filter((g) => g.made + g.used + g.stock > 0.005).sort((a, b) => (a.lasts ?? 1e9) - (b.lasts ?? 1e9) || b.used - a.used)
 }
 
@@ -59,7 +60,7 @@ function Goods() {
               <tr key={r.good} className={cx(r === g && 'ms-on')}>
                 <td><button type="button" className="k-link" aria-pressed={r === g} onClick={() => setPicked(r.good)}>{goodName(r.good)}</button></td>
                 <td className="ms-num">{cost(r.price * VALUE[r.good]!)}</td><td className="ms-num ms-wide">{share(r.price, 1)}</td><td className="ms-num ms-wide">{amount(r.made)}</td><td className="ms-num ms-wide">{amount(r.used)}</td><td className="ms-num">{amount(r.stock)}</td>
-                <td>{r.lasts === null ? <span className="ms-faint">Not used this season</span> : <span className="ms-lasts"><i><b style={{ width: `${Math.min(1, r.lasts / 8) * 100}%`, background: r.lasts < 1 ? 'var(--bad)' : undefined }} /></i>{r.lasts > 40 ? 'over 10 years' : `${r.lasts.toFixed(1)} seasons`}</span>}</td>
+                <td>{r.lasts === null ? <span className="ms-faint">{r.used > 0 ? 'Used as it is made' : 'Not used this season'}</span> : <span className="ms-lasts"><i><b style={{ width: `${Math.min(1, r.lasts / 8) * 100}%`, background: r.lasts < 1 ? 'var(--bad)' : undefined }} /></i>{r.lasts > 40 ? 'over 10 years' : `${r.lasts.toFixed(1)} seasons`}</span>}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -119,10 +120,11 @@ export function Economy() {
         {scope === WORLD && civs.length > 0 && <Block title="Output by civilization" span={7} say="Value produced last year.">
           <Bars items={[...civs].sort((a, b) => b.output - a.output).slice(0, 10).map((c) => ({ key: c.id, label: <CivLink id={c.id} />, value: c.output }))} format={amount} />
         </Block>}
-        <Block title="Currencies" span={scope === WORLD && civs.length > 0 ? 5 : 12}>
+        <Block title="Currencies" span={scope === WORLD && civs.length > 0 ? 5 : 12} say={money.some((c) => c.currency!.level !== undefined) ? 'Price level: what goods that cost 100 when the coinage began cost now.' : undefined}>
           {money.length ? <Table caption="Currencies" unit="currencies" rows={money} keyOf={(c) => c.id} cols={[
             { head: 'Money', cell: (c) => capital(c.currency!.name) }, { head: 'Used by', cell: (c) => <CivLink id={c.id} /> },
             { head: 'Since', num: true, wide: true, cell: (c) => yearOf(c.currency!.sinceTick) }, { head: 'Inflation', num: true, cell: (c) => `${(c.currency!.inflation * 100).toFixed(1)}%` },
+            { head: 'Price level', num: true, cell: (c) => (c.currency!.level === undefined ? 'Not recorded' : whole(100 * c.currency!.level)) },
           ]} /> : <Empty>No one uses money yet. Goods are bartered.</Empty>}
         </Block>
       </div>

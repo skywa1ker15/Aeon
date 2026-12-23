@@ -60,7 +60,7 @@ export interface Recipe {
   labour: number
   /** Water power: output is capped by the river. */
   river?: boolean
-  /** Local pollution per 1,000 units made. */
+  /** Pollution per 1,000 units made, in cells fouled to the worst level. */
   smoke?: number
 }
 const recipe = (out: Good, by: Recipe['by'], tech: Tech[], inputs: [Good, number][], labour: number, extra: { river?: boolean; smoke?: number } = {}): Recipe =>
@@ -98,7 +98,7 @@ export const RECIPES: readonly Recipe[] = [
   recipe('energy', 'engineer', ['fusion_power'], [], 0.002),
   recipe('energy', 'engineer', ['nuclear_power'], [['uranium', 0.002]], 0.004),
   recipe('energy', 'engineer', ['solar_power'], [], 0.008),
-  recipe('energy', 'engineer', ['combustion_engine', 'oil_refining'], [['oil', 0.35]], 0.01, { smoke: 0.02 }),
-  recipe('energy', 'engineer', ['steam_engine'], [['coal', 0.5]], 0.02, { smoke: 0.05 }),
+  recipe('energy', 'engineer', ['combustion_engine', 'oil_refining'], [['oil', 0.35]], 0.01, { smoke: 0.06 }),
+  recipe('energy', 'engineer', ['steam_engine'], [['coal', 0.5]], 0.02, { smoke: 0.12 }),
   recipe('energy', 'engineer', ['watermill'], [], 0.04, { river: true }),
 ]

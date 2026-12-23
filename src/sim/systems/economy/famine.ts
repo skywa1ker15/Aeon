@@ -30,7 +30,7 @@ export function blameHunger(t: Turn): { cause: string; causes: number[] } {
   const hazard = w.hazards.find((h) => h.startTick <= ctx.tick && h.cells.includes(c) && ['drought', 'blight', 'locusts', 'flood', 'eruption', 'coldwave', 'heatwave'].includes(h.kind))
   if (hazard) return { cause: `${hazard.name || `A ${hazard.kind}`} hit the land around ${s.name}, and ${income}`, causes: [hazard.eventId] }
   const usual = seasonalRain(w, c, ctx.tick)
-  if (usual > 40 && p.rain[c] < 0.5 * usual) return { cause: `Only ${p.rain[c]} mm of rain fell where ${Math.round(usual)} mm is usual in this season, and ${income}`, causes: [signal] }
+  if (usual > 40 && p.rain[c] < 0.7 * usual) return { cause: `Only ${p.rain[c]} mm of rain fell where ${Math.round(usual)} mm is usual in this season, and ${income}`, causes: [signal] }
   const hands = foodWorkers(s), fed = (s.accounts?.yields.reduce((a, b) => a + b, 0) ?? 0) / 4
   if (hands < 0.18 * t.people) {
     const heads = ctx.residents(s.id).filter((r) => FOOD_JOBS.has(w.people.occupation[r])).length
@@ -47,6 +47,23 @@ export function blameHunger(t: Turn): { cause: string; causes: number[] } {
   }
 }
 
+/** Price of food, against the usual worth, at which it is dear, and below which it counts as ordinary again. */
+const DEAR = 3.5, CHEAP = 2.5
+/** Scarcity shows at the market before it shows in graves: the first season of dear food in a town goes into the record. */
+function marketDay(t: Turn): void {
+  const { ctx, s } = t, books = s.accounts!, price = s.price[G.food]
+  if (books.dear) { if (price < CHEAP) books.dear = false; return }
+  if (price < DEAR) return
+  books.dear = true
+  if (books.famineId || s.mobile || t.people < 100) return
+  const { cause, causes } = blameHunger(t)
+  const id = ctx.emit({
+    type: 'market', importance: t.people >= 800 ? 2 : 1, title: `Food became dear in ${s.name}`, description: `Food cost ${price.toFixed(1)} times its usual worth at the market of ${s.name}. The stores held ${pct(s.stock[G.food] / Math.max(1, t.foodNeed))} of a season's food for its ${t.people} people.`,
+    cause, causes, cell: s.cell, settlements: [s.id], civs: [s.civId], data: { foodPrice: Math.round(100 * price) / 100, population: t.people }, key: `dear:${s.civId ? `civ${s.civId}` : s.id}`, keyYears: 15,
+  })
+  if (id && !ctx.signals.hardship.has(s.id)) ctx.signals.hardship.set(s.id, id)
+}
+
 /** Declares famines, keeps the hardship signal alive while they last, and records their end. */
 export function watchHunger(t: Turn, ration: number): void {
   const { ctx, w, s } = t, books = s.accounts!
@@ -57,6 +74,7 @@ export function watchHunger(t: Turn, ration: number): void {
     push.eventId ||= books.famineId || (ctx.signals.hardship.get(s.id) ?? 0)
     ctx.signals.pushFactors.set(s.id, push)
   }
+  marketDay(t)
   if (!books.famineId) {
     // A lean season is not a famine: hunger must be deep, or lasting.
     if (t.people < 12 || !((s.hungerSeasons >= 2 && ration < 0.62) || (s.hungerSeasons >= 3 && ration < 0.78) || (ration < 0.4 && s.foodSecurity < 0.6))) return

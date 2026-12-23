@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { BUILDINGS, OCCUPATIONS, SETTLEMENT_KINDS, TECH_INDEX } from '../../src/sim/constants.ts'
+import { BIOMES, BUILDINGS, OCCUPATIONS, SETTLEMENT_KINDS, TECH_INDEX } from '../../src/sim/constants.ts'
 import type { Tech } from '../../src/sim/constants.ts'
 import { bitSet } from '../../src/sim/core/bitset.ts'
 import { isLand } from '../../src/sim/core/geo.ts'
+import { cellsWithin, nearestCell } from '../../src/sim/core/grid.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import { capacity } from '../../src/sim/systems/settlements-buildings.ts'
+import { flee } from '../../src/sim/systems/settlements-migration.ts'
+import { roam } from '../../src/sim/systems/settlements-roaming.ts'
 import { holdOf } from '../../src/sim/systems/settlements-size.ts'
 import { createScratch } from '../../src/sim/systems/settlements-sites.ts'
 import { endSettlement, foundSettlement, moveSettlement, settlementsSystem, siteScore } from '../../src/sim/systems/settlements.ts'
@@ -117,6 +120,8 @@ describe('founding and ending', () => {
     expect(t.cell).toBe(a.cell)
     expect(t.buildings[b('well')]).toBe(1)
     expect(w.history.recent.at(-1)!.description).toContain(a.name)
+    // The event keeps the cell the settlers left, because the parent may move away later.
+    expect(w.history.recent.at(-1)!.data['fromCellId']).toBe(c.cell)
     endSettlement(later, a, 'again')
     expect(w.history.recent.filter((e) => e.type === 'settlement_abandoned').length).toBe(1)
   })
@@ -138,7 +143,95 @@ describe('founding and ending', () => {
   })
 })
 
+describe('mountains', () => {
+  const ALPINE = BIOMES.indexOf('alpine')
+  const raise = (w: World, cells: readonly number[]): void => { for (const c of cells) { w.planet.elevation[c] = 3600; w.planet.biome[c] = ALPINE } }
+  /** Cells a band passes on its way, one entry a season. */
+  const trek = (w: World, s: Settlement, goal: number): number[] => {
+    makeBand(s)
+    s.destCell = goal
+    const at: number[] = []
+    while (s.destCell >= 0 && at.length < 40) { w.tick++; const ctx = createContext(w); roam(ctx, createScratch(ctx), s); at.push(s.cell) }
+    expect(s.cell).toBe(goal)
+    return at
+  }
+  /** The cell `n` steps east of the first settlement. */
+  const eastOf = (w: World, s: Settlement, n: number): number => {
+    const g = w.planet.grid
+    let c = s.cell
+    for (let i = 0; i < n; i++) c = nearestCell(g, Math.cos(g.lat[c]!) * Math.cos(g.lon[c]! + 0.09), Math.sin(g.lat[s.cell]!), Math.cos(g.lat[c]!) * Math.sin(g.lon[c]! + 0.09), c)
+    return c
+  }
+
+  it('turn a band aside, and slow it down where there is no way round', () => {
+    const w = bareWorld({ size: 30 }), s = w.settlements.must(1), home = s.cell, goal = eastOf(w, s, 5)
+    const plain = trek(w, s, goal)
+    // A massif on the straight way: the band walks round its foot.
+    const round = bareWorld({ size: 30 }), massif = cellsWithin(round.planet.grid, plain[1]!, 1).filter((c) => c !== home && c !== goal)
+    raise(round, massif)
+    const aside = trek(round, round.settlements.must(1), goal)
+    expect(plain.some((c) => massif.includes(c))).toBe(true)
+    expect(aside.some((c) => massif.includes(c))).toBe(false)
+    // A closed ring of mountains has to be crossed, and that takes seasons.
+    const shut = bareWorld({ size: 30 }), inner = new Set(cellsWithin(shut.planet.grid, goal, 1))
+    raise(shut, cellsWithin(shut.planet.grid, goal, 2).filter((c) => !inner.has(c)))
+    expect(trek(shut, shut.settlements.must(1), goal).length).toBeGreaterThan(plain.length + 1)
+  })
+
+  it('put a better life on the other side out of reach of families on foot', () => {
+    const moves = (range: boolean): number => {
+      const w = known(bareWorld({ size: 90 })), [a, c] = [w.settlements.must(1), w.settlements.must(2)]
+      const near = cellsWithin(w.planet.grid, c.cell, 2).at(-1)!
+      moveSettlement(createContext(w), a, near)
+      if (range) raise(w, cellsWithin(w.planet.grid, c.cell, 1).filter((x) => x !== c.cell))
+      seasons(w, 60, () => { a.foodSecurity = 0.75; c.foodSecurity = 1.3; c.prosperity = 0.9; a.hungerSeasons = 0 })
+      return createContext(w).residents(c.id).filter((r) => w.people.birthSettlement[r] === a.id).length
+    }
+    expect(moves(false)).toBeGreaterThan(0)
+    expect(moves(true)).toBe(0)
+  })
+})
+
 describe('flight', () => {
+  it('leads into land nobody has seen when all that is known is bare, and not to good land nobody has seen', () => {
+    /** Where the first refugees made camp, -1 when nobody left. */
+    const run = (o: { seen: boolean; green: boolean }): number => {
+      const w = bareWorld({ size: 120 }), s = w.settlements.must(1), v = w.planet.vegetation
+      endSettlement(createContext(w), w.settlements.must(2), 'moved away')
+      for (const r of createContext(w).residents(2)) w.people.settlement[r] = 1
+      recount(w)
+      const near = cellsWithin(w.planet.grid, s.cell, 1)
+      v.fill(o.green ? 1 : 0)
+      w.planet.moisture.fill(o.green ? 0.8 : 0)
+      for (const c of near) v[c] = w.planet.moisture[c] = 0
+      for (const x of w.species) x.pop.fill(0)
+      const map = w.maps.must(s.mapId)
+      for (const c of o.seen ? w.planet.water.keys() : near) bitSet(map.cells, c)
+      for (let i = 0; i < 12 && alive(w).length === 1; i++) seasons(w, 1, (ctx) => { s.foodSecurity = 0.2; s.hungerSeasons++; ctx.signals.pushFactors.set(s.id, { hunger: 1, danger: 0.6, crowding: 0, oppression: 0, eventId: 0 }) })
+      return alive(w).find((x) => x.id !== s.id)?.cell ?? -1
+    }
+    expect(run({ seen: true, green: false })).toBe(-1)
+    expect(run({ seen: false, green: false })).toBeGreaterThan(-1)
+    // Good and bad land look the same until somebody has been there.
+    expect(run({ seen: false, green: true })).toBe(run({ seen: false, green: false }))
+  })
+
+  it('drives people away from a place without water, and says so', () => {
+    const left = (water: number): World => {
+      const w = known(bareWorld({ size: 120 })), [a, c] = [w.settlements.must(1), w.settlements.must(2)]
+      for (const n of w.planet.grid.neighbors.slice(c.cell * 6, c.cell * 6 + 6)) if (w.planet.settlementAt[n] === 0) { moveSettlement(createContext(w), a, n); break }
+      for (const s of [a, c]) { s.foodSecurity = 1.2; s.waterSecurity = 1.5 }
+      a.waterSecurity = water
+      for (let i = 0; i < 8; i++) { w.tick++; const now = createContext(w); flee(now, createScratch(now), a) }
+      recount(w)
+      return w
+    }
+    expect(left(1.2).settlements.must(1).population).toBe(120)
+    const dry = left(0.1)
+    expect(dry.settlements.must(1).population).toBeLessThan(120)
+    expect(dry.history.pending.find((e) => e.type === 'migration' || e.type === 'settlement_founded')!.cause).toMatch(/gave .* only 10 percent of the water it needed/)
+  })
+
   it('turns a famine into refugees whose event names the famine as its cause', () => {
     const w = known(bareWorld({ size: 120 }))
     const [a, c] = [w.settlements.must(1), w.settlements.must(2)]

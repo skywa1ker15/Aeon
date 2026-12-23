@@ -13,7 +13,16 @@ export type Know = Readonly<Record<(typeof ASKED)[number], boolean>> & { readonl
 
 /** Pure function of the bitset, cached because most places know the same things for decades. */
 const cache = new Map<string, Know>()
+/** The last answer for each bitset and what it held then, so that the key is written out only when something was learnt or lost. */
+const latest = new WeakMap<Uint32Array, { held: Uint32Array; know: Know }>()
 export function whatPeopleKnow(known: Uint32Array): Know {
+  const last = latest.get(known)
+  if (last && last.held.every((x, i) => x === known[i])) return last.know
+  const know = compile(known)
+  latest.set(known, { held: known.slice(), know })
+  return know
+}
+function compile(known: Uint32Array): Know {
   const key = known.join()
   const hit = cache.get(key)
   if (hit) return hit

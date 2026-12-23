@@ -49,7 +49,29 @@ test('opens a real person from the directory', async ({ page }) => {
   expect(bad).toEqual([])
 })
 
+test('flies down to a settlement and draws it', async ({ page }) => {
+  // Both scenes are drawn without a graphics card here, which takes minutes on a busy machine.
+  test.setTimeout(480_000)
+  const bad = watch(page)
+  await page.goto('./#v=peoples')
+  await page.getByRole('button', { name: /^Settlements\s*[\d,]+/ }).first().click({ timeout: 60_000 })
+  await page.getByRole('row').nth(1).getByRole('button').first().click()
+  await page.getByRole('button', { name: 'Show on planet' }).click()
+  await page.waitForFunction(() => {
+    const v = (window as unknown as { __AEON_VIEW__?: { level: string; moving: boolean } }).__AEON_VIEW__
+    return v?.level === 'surface' && !v.moving
+  }, null, { timeout: 400_000 })
+  const view = await page.evaluate(() => (window as unknown as { __AEON_VIEW__: { settlement: number; triangles: number; layers: Record<string, string> } }).__AEON_VIEW__)
+  expect(view.settlement).toBeGreaterThan(0)
+  expect(view.triangles).toBeGreaterThan(10_000)
+  expect(Object.keys(view.layers)).toEqual(expect.arrayContaining(['surfaceTerrain', 'surfaceBuildings', 'surfacePeople']))
+  for (const [name, state] of Object.entries(view.layers)) expect(state, name).toBe('ready')
+  expect(bad).toEqual([])
+})
+
 test('runs a private copy without touching the shared world', async ({ page }) => {
+  // Starting a private copy decodes a whole world and runs a season, which takes minutes on a loaded machine.
+  test.setTimeout(420_000)
   const bad = watch(page)
   await page.goto('./#v=measures')
   await page.getByRole('button', { name: 'Step' }).click({ timeout: 60_000 })

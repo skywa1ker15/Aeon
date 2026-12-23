@@ -1,13 +1,14 @@
 /** How wars end: the wish for peace, the terms, and what the victor really gets. */
-import { FLAG } from '../../constants.ts'
+import type { Good } from '../../constants.ts'
 import { clamp, clamp01 } from '../../core/dmath.ts'
 import type { Civ, Settlement, War } from '../../types.ts'
 import { endCiv, setOverlord, transferSettlement } from '../civilization.ts'
-import { adjustOpinion, relationOf, signTreaty } from '../diplomacy.ts'
+import { adjustOpinion, relationOf, signTreaty, treatyBetween } from '../diplomacy.ts'
+import { endTreaty } from '../diplomacy-treaties.ts'
 import { addStock, takeStock } from '../economy.ts'
-import { changeGovernment, grantDemands, installLeader } from '../politics.ts'
+import { banish, changeGovernment, grantDemands, installLeader } from '../politics.ts'
 import {
-  aliveCiv, armiesOf, axis, biggest, count, foe, followedByDiplomacy, GOOD, isInternal, km, lastBattleEvent, leaderTrait, listNames, living, peopleIn, placesOf, seatOf, sideIds, sideOf, The, the,
+  aliveCiv, armiesOf, axis, biggest, count, foe, followedByDiplomacy, GOOD, hasPrize, isInternal, km, lastBattleEvent, leaderTrait, listNames, living, peopleIn, placesOf, seatOf, sideIds, sideOf, The, the,
 } from './common.ts'
 import type { Side, Theatre } from './common.ts'
 import { disband, orderTo, homeOf, setState } from './armies.ts'
@@ -78,6 +79,7 @@ export function finish(t: Theatre, war: War, why: string, result: WarResult): vo
   // When a state falls apart in the middle of a war it was losing, its enemy has won.
   const outlasted = result === 'collapse' ? resultByScore(war) : result
   const winner = outlasted === 'attackers' ? a : outlasted === 'defenders' ? d : undefined
+  if (outlasted === 'attackers' || outlasted === 'defenders') war.victor = outlasted
   const terms = a && d ? drawTerms(t, war, a, d, result) : []
   const verdict = winner ? `${winner.name} won` : result === 'collapse' ? 'The war lapsed' : 'Neither side won'
   const toll = `It lasted ${count(years, 'year')} and killed ${count(c.attackers + c.defenders, 'fighter')} and ${count(c.civilians, 'townsperson', 'townspeople')}${sick[0] + sick[1] ? `; ${sick[0] + sick[1]} more soldiers died of hunger, cold and sickness` : ''}`
@@ -158,23 +160,83 @@ function drawTerms(t: Theatre, war: War, a: Civ, d: Civ, result: WarResult): Ter
   else if (goal === 'liberation') {
     if (d.overlordId && a.cultureId === d.cultureId) terms.push(freed(t, d, w.civs.must(d.overlordId), reason))
     annex(theirs.filter((s) => s.cultureId === a.cultureId).slice(0, 4))
-  } else if (goal === 'ideology' && loser.government.kind !== winner.government.kind) {
+  } else if (goal === 'religion') {
+    // Towns that already pray as the victor does go over to it; the rest of the country takes its faith as law.
+    annex(held.filter((s) => s.religionId === winner.religionId && winner.religionId > 0 && s.id !== loser.capitalId).slice(0, 4))
+    const faith = imposeFaith(t, loser, winner, reason)
+    if (faith) terms.push(faith)
+  } else if (goal === 'ideology') {
     const kind = winner.government.kind
-    terms.push({ text: `${loser.name} takes the form of government of ${winner.name}: ${kind.replace('_', ' ')}`, apply: (id) => changeGovernment(ctx, loser, kind, `${reason} was lost and ${the(winner)} imposed their own order`, [id]) })
+    if (loser.government.kind !== kind) terms.push({ text: `${loser.name} takes the form of government of ${winner.name}: ${kind.replace('_', ' ')}`, apply: (id) => changeGovernment(ctx, loser, kind, `${reason} was lost and ${the(winner)} imposed their own order`, [id]) })
+    const creed = imposeCreed(t, loser, winner, reason)
+    if (creed) terms.push(creed)
   } else if (goal === 'territory' || goal === 'resources' || goal === 'trade' || goal === 'conquest') {
-    const border = [...theirs].sort((x, y) => nearness(t, x, winner) - nearness(t, y, winner) || x.id - y.id)[0]
+    // Victors who came for ore ask first for places that have it.
+    const sought = (s: Settlement): boolean => attackersWon && hasPrize(w, war, s)
+    const nearest = [...theirs].sort((x, y) => nearness(t, x, winner) - nearness(t, y, winner) || x.id - y.id)
+    const lode = nearest.find((s) => sought(s) && s.id !== loser.capitalId), border = lode ?? nearest[0]
     // A people never signs away its last home in a limited war.
-    const take = held.length ? held.filter((s) => s.civId !== loser.id || s.id !== loser.capitalId || theirs.length === 1) : attackersWon && Math.abs(war.score) >= 50 && theirs.length > 1 && border && border.id !== loser.capitalId ? [border] : []
+    const take = held.filter((s) => s.civId !== loser.id || s.id !== loser.capitalId || theirs.length === 1).sort((x, y) => Number(sought(y)) - Number(sought(x)))
+    if (attackersWon && Math.abs(war.score) >= 50 && theirs.length > 1 && border && border.id !== loser.capitalId && (!held.length || (lode && !take.some(sought)))) take.unshift(border)
     annex(take.slice(0, goal === 'conquest' ? 99 : 3).filter((s) => theirs.length > 1 || s.civId !== loser.id))
   }
+  if (goal === 'trade' && !total) terms.push(openMarkets(t, loser, winner, reason))
   const free = !loser.overlordId && winner.overlordId !== loser.id && goal !== 'independence'
   // What the armies could not hold keeps its own rulers and pays tribute instead.
   const weak = attackersWon && loser.population < winner.population * 0.6 && (goal === 'conquest' || goal === 'religion' || goal === 'succession')
   // A people whose every home is held has nothing left to bargain with.
   if (free && (weak || total)) terms.push({ text: `${loser.name} accepts ${winner.name} as overlord`, apply: (id) => setOverlord(ctx, loser, winner.id, `${reason} ended in defeat for ${loser.name}`, [id]) })
-  const payment = goal === 'independence' ? null : reparations(t, winner, loser, clamp(Math.abs(war.score) / 250, 0.08, 0.35))
+  const payment = goal === 'independence' ? null : reparations(t, winner, loser, clamp(Math.abs(war.score) / 250, 0.08, 0.35), attackersWon ? war.prize : undefined)
   if (payment) terms.push(payment)
   return terms
+}
+/** Years a state must keep a faith or creed forced on it: as long as the truce of a decided war. */
+const IMPOSED_YEARS = 15
+/** The loser takes the victor's faith as that of the state. Its people follow or resist it over the years: see religion. */
+function imposeFaith(t: Theatre, loser: Civ, winner: Civ, reason: string): Term | null {
+  const { ctx, w } = t, faith = w.religions.get(winner.religionId)
+  if (!faith || faith.endedTick >= 0 || loser.religionId === faith.id) return null
+  return {
+    text: `${loser.name} takes ${faith.name} as the faith of the state`,
+    apply: (id) => {
+      const old = w.religions.get(loser.religionId)
+      loser.religionId = faith.id
+      loser.laws = [...loser.laws.filter((l) => l.law !== 'religious_freedom' && l.law !== 'state_religion'), { law: 'state_religion', sinceTick: ctx.tick }]
+      const eventId = ctx.emit({
+        type: 'conversion', importance: 3, title: `${loser.name} was made to adopt ${faith.name}`, description: `By the terms of the peace ${faith.name} is the official faith of ${loser.name}${old && old.id !== faith.id ? ` in place of ${old.name}` : ''} for at least ${IMPOSED_YEARS} years. What its ${loser.population} people believe is another matter.`,
+        cause: `${reason} was lost to ${winner.name}, which had fought for its faith`, causes: [id], cell: w.settlements.get(loser.capitalId)?.cell ?? -1, settlements: [loser.capitalId], civs: [loser.id, winner.id], people: [loser.leaderId], data: { religionId: faith.id },
+      })
+      loser.imposed = { religionId: faith.id, ideologyId: loser.imposed?.ideologyId ?? 0, untilTick: ctx.tick + IMPOSED_YEARS * 4, eventId }
+    },
+  }
+}
+/** The loser is ruled by the victor's idea of how people should live together, whatever its own people think. */
+function imposeCreed(t: Theatre, loser: Civ, winner: Civ, reason: string): Term | null {
+  const { ctx, w } = t, idea = w.ideologies.get(winner.ideologyId)
+  if (!idea || idea.endedTick >= 0 || loser.ideologyId === idea.id) return null
+  return {
+    text: `${loser.name} is to be ruled by ${idea.name}`,
+    apply: (id) => {
+      const old = w.ideologies.get(loser.ideologyId)
+      loser.ideologyId = idea.id
+      const eventId = ctx.emit({
+        type: 'ideology', importance: 3, title: `${loser.name} was made to take up ${idea.name}`, description: `By the terms of the peace the government of ${loser.name} rules by ${idea.name}${old ? ` instead of ${old.name}` : ''} for at least ${IMPOSED_YEARS} years. ${idea.summary}`,
+        cause: `${reason} was lost to ${winner.name}, which would not live beside another order`, causes: [id], cell: w.settlements.get(loser.capitalId)?.cell ?? -1, settlements: [loser.capitalId], civs: [loser.id, winner.id], people: [loser.leaderId], data: { ideologyId: idea.id },
+      })
+      loser.imposed = { religionId: loser.imposed?.religionId ?? 0, ideologyId: idea.id, untilTick: ctx.tick + IMPOSED_YEARS * 4, eventId }
+    },
+  }
+}
+/** Markets closed by an embargo open again, and traders of both sides may cross for as long as the truce holds. */
+function openMarkets(t: Theatre, loser: Civ, winner: Civ, reason: string): Term {
+  const { ctx, w } = t, ban = treatyBetween(w, loser.id, winner.id, 'embargo')
+  return {
+    text: `${ban ? `the ${ban.name} ends and ` : ''}traders of ${winner.name} may cross and sell freely in ${loser.name}`,
+    apply: (id) => {
+      if (ban) endTreaty(ctx, ban)
+      signTreaty(ctx, 'trade', [winner.id, loser.id], IMPOSED_YEARS, ['Traders of both sides may cross and sell freely'], `${reason} was fought over closed markets, and ${loser.name} lost it`, [id])
+    },
+  }
 }
 /** Places grouped by the civ whose troops hold them, or by `other` when nobody's do. */
 function byHolder(list: Settlement[], other: number): [number, Settlement[]][] {
@@ -210,26 +272,27 @@ const freed = (t: Theatre, vassal: Civ, lord: Civ, reason: string): Term => ({
   apply: (id) => { if (vassal.overlordId === lord.id) setOverlord(t.ctx, vassal, 0, `${reason} was won`, [id]) },
 })
 
-function reparations(t: Theatre, winner: Civ, loser: Civ, share: number): Term | null {
+/** What the loser hands over: a share of its coin, spare food, gold and herds, and twice that share of the ores the war was about. */
+function reparations(t: Theatre, winner: Civ, loser: Civ, share: number, prize: NonNullable<War['prize']> = []): Term | null {
   const { ctx, w } = t
   const from = placesOf(t, loser.id).filter((s) => s.population > 0), to = w.settlements.get(winner.capitalId)
   if (!to || !living(to) || from.length === 0) return null
   const coin = Math.max(0, loser.treasury) * share
   // Stores beyond one season of food can be spared; people are not starved to pay.
-  const dues = from.map((s) => ({ s, food: Math.max(0, s.stock[GOOD.food]! - s.population) * share, gold: s.stock[GOOD.gold]! * share, herd: s.stock[GOOD.livestock]! * share }))
-  const food = dues.reduce((n, x) => n + x.food, 0), gold = dues.reduce((n, x) => n + x.gold, 0), herd = dues.reduce((n, x) => n + x.herd, 0)
-  const parts = [coin >= 1 ? `${Math.round(coin)} in coin` : '', food >= 1 ? `${Math.round(food)} food` : '', gold >= 1 ? `${Math.round(gold)} gold` : '', herd >= 1 ? `${Math.round(herd)} livestock` : ''].filter(Boolean)
+  const due = (s: Settlement, g: Good): number => (g === 'food' ? Math.max(0, s.stock[GOOD.food]! - s.population) * share : s.stock[GOOD[g]]! * (prize.some((x) => x === g) ? 2 * share : share))
+  const goods: Good[] = [...prize, ...(['food', 'gold', 'livestock'] as const).filter((g) => !prize.some((x) => x === g))]
+  const dues = from.flatMap((s) => goods.map((g) => ({ s, g, amount: due(s, g) })))
+  const parts = [coin >= 1 ? `${Math.round(coin)} in coin` : '', ...goods.map((g) => {
+    const sum = dues.reduce((n, x) => n + (x.g === g ? x.amount : 0), 0)
+    return sum >= 1 ? `${Math.round(sum)} ${g.replace('_', ' ')}` : ''
+  })].filter(Boolean)
   if (parts.length === 0) return null
   return {
     text: `${loser.name} pays ${listNames(parts)} to ${winner.name}`,
     apply: () => {
       loser.treasury -= coin
       winner.treasury += coin
-      for (const x of dues) {
-        if (x.food > 0) addStock(ctx, to, 'food', takeStock(ctx, x.s, 'food', x.food))
-        if (x.gold > 0) addStock(ctx, to, 'gold', takeStock(ctx, x.s, 'gold', x.gold))
-        if (x.herd > 0) addStock(ctx, to, 'livestock', takeStock(ctx, x.s, 'livestock', x.herd))
-      }
+      for (const x of dues) if (x.amount > 0) addStock(ctx, to, x.g, takeStock(ctx, x.s, x.g, x.amount))
     },
   }
 }
@@ -256,10 +319,11 @@ function rebelsWin(t: Theatre, war: War, a: Civ, d: Civ, cede: (list: Settlement
     const kin = t.places.filter((s) => living(s) && s.civId === d.id && s.occupierId === a.id && s.id !== d.capitalId).slice(0, 4)
     return [freed(t, a, d, reason), ...(kin.length ? [cede(kin, a)] : [])]
   }
-  const kind = a.government.kind, leader = a.leaderId
+  const kind = a.government.kind, leader = a.leaderId, fallen = d.leaderId
   return [
     ...(kind !== d.government.kind ? [{ text: `${d.name} becomes a ${kind.replace('_', ' ')}`, apply: (id: number) => changeGovernment(ctx, d, kind, `The rebels won the ${war.name}`, [id]) }] : []),
     { text: `the rebel leader takes power in ${d.name}`, apply: (id) => { if (t.w.people.isAlive(leader)) installLeader(ctx, d, leader, `victory in the ${war.name}`, [id]) } },
+    ...(t.w.people.isAlive(fallen) ? [{ text: `${t.w.people.fullName(t.w.people.row(fallen))} is banished`, apply: (id: number) => { if (d.leaderId !== fallen) ctx.consequence(id, `${t.w.people.fullName(t.w.people.row(fallen))} ${banish(ctx, fallen, id)}`) } }] : []),
     handOver(t, placesOf(t, a.id), a, d, reason),
     dissolve(t, a, d, reason),
   ]
@@ -271,10 +335,10 @@ function rebelsLose(t: Theatre, war: War, a: Civ, d: Civ): Term[] {
   const leader = w.people.row(a.leaderId)
   const terms: Term[] = [handOver(t, placesOf(t, a.id), a, d, `The ${war.name} was lost`)]
   if (leader >= 0 && !w.people.dead[leader]) {
-    const name = w.people.fullName(leader)
+    const name = w.people.fullName(leader), outlaw = w.people.id[leader]!
     const death = ctx.rng(`war:justice:${war.id}`).chance(clamp(0.35 + 0.4 * axis(w, d.cultureId, 'hierarchy') - 0.5 * leaderTrait(w, d, 'empathy'), 0.05, 0.85))
     terms.push(death ? { text: `${name} is put to death`, apply: (id) => ctx.kill(leader, 'execution', { causes: [id], detail: `executed after the ${war.name}` }) }
-      : { text: `${name} is outlawed`, apply: () => { w.people.flags[leader]! |= FLAG.exile } })
+      : { text: `${name} is banished`, apply: (id) => ctx.consequence(id, `${name} ${banish(ctx, outlaw, id)}`) })
   }
   terms.push(dissolve(t, a, d, `The ${war.name}`))
   return terms

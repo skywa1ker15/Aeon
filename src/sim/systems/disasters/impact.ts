@@ -8,6 +8,7 @@ import type { Rng } from '../../core/rng.ts'
 import type { Hazard, Planet, Settlement, SimContext, World } from '../../types.ts'
 import { takeStock } from '../economy.ts'
 import { riverFlow } from '../environment-weather.ts'
+import { isAloft, satellitesOver } from '../exploration/orbit.ts'
 import { hasTech, refreshMods } from '../technology.ts'
 import { locate, people, percent, plural } from './words.ts'
 
@@ -54,10 +55,10 @@ const WALL = BUILDINGS.indexOf('wall'), WARMTH = MODS.indexOf('warmth'), MEDICIN
 const PERISHABLE: readonly Good[] = ['food', 'livestock', 'wood', 'cloth', 'books']
 const FOOD = GOODS.indexOf('food')
 
-/** Share of the harm that still gets through a settlement's defences against a kind of hazard. */
-export function exposure(s: Settlement, kind: HazardKind): number {
+/** Share of the harm that still gets through a settlement's defences against a kind of hazard. Satellites warn only while some are up. */
+export function exposure(w: World, s: Settlement, kind: HazardKind): number {
   let through = 1
-  for (const [tech, saved] of KINDS[kind].shields) if (hasTech(s, tech)) through *= 1 - saved
+  for (const [tech, saved] of KINDS[kind].shields) if (hasTech(s, tech) && (tech !== 'satellites' || satellitesOver(w, s) > 0)) through *= 1 - saved
   // Walls hold back rising water but not much else.
   if (s.buildings[WALL]! > 0 && (kind === 'flood' || kind === 'tsunami')) through *= 0.7
   if (kind === 'coldwave') through *= (1.3 - 0.6 * clamp01(s.housing)) / clamp(s.mods[WARMTH]!, 1, 3)
@@ -121,7 +122,7 @@ export function townsIn(w: World, cells: readonly number[], force: number | read
 
 function plan(ctx: SimContext, rng: Rng, kind: HazardKind, s: Settlement, force: number, caught: number): Hit {
   const k = KINDS[kind], p = ctx.w.people
-  const through = exposure(s, kind)
+  const through = exposure(ctx.w, s, kind)
   const hit: Hit = { s, force, dead: [], living: [], ruined: [], homes: 0, homeShare: 0 }
   // Healers save some of the injured.
   const healed = 1 + 0.15 * clamp(s.mods[MEDICINE]! - 1, 0, 6)
@@ -130,8 +131,8 @@ function plan(ctx: SimContext, rng: Rng, kind: HazardKind, s: Settlement, force:
   // Springs, rivers and wells keep people alive in a drought even when the crops fail.
   const safe = risk === 0 || (kind === 'drought' && hasWater(ctx.w, s))
   for (const r of ctx.residents(s.id)) {
-    // Soldiers in the field are not at home.
-    if (!safe && p.army[r] === 0 && rng.next() < Math.min(0.95, risk * frailty(ctx, r, kind, trait))) hit.dead.push(r)
+    // Soldiers in the field and the crew of a station are not at home.
+    if (!safe && p.army[r] === 0 && !isAloft(ctx.w, p.id[r]!) && rng.next() < Math.min(0.95, risk * frailty(ctx, r, kind, trait))) hit.dead.push(r)
     else hit.living.push(r)
   }
   if (k.ruin[1] > 0) {
@@ -228,7 +229,7 @@ function suffer(ctx: SimContext, rng: Rng, h: Hazard, x: Hit): void {
   for (const [b, lost] of x.ruined) s.buildings[b]! -= lost
   if (x.homeShare > 0) s.housing *= 1 - x.homeShare
   if (x.ruined.length > 0) refreshMods(ctx, s, s.civId > 0 ? w.civs.get(s.civId) : undefined)
-  if (k.stores > 0) spoil(ctx, h, s, k.stores * force * Math.min(1, exposure(s, h.kind)), PERISHABLE)
+  if (k.stores > 0) spoil(ctx, h, s, k.stores * force * Math.min(1, exposure(w, s, h.kind)), PERISHABLE)
   if (force < 0.12) return
   const grief = -Math.round(18 + 62 * force * (h.kind === 'drought' || k.lethality === 0 ? 0.6 : 1))
   for (const r of x.living) {

@@ -288,7 +288,7 @@ describe('owner commands', () => {
   })
   it('create a world of the size that was asked for, since a seed grows another planet at another size', async () => {
     for (const [size, level] of [['small', 4], ['medium', 5], ['full', 6]] as const) {
-      await submit(1, { kind: 'create_world', params: { name: `Size ${size}`, seed: 'x', size, activate: true } })
+      await submit(1, { kind: 'create_world', params: { name: `Size ${size}`, seed: size, size, activate: true } })
       expect([current().meta.name, current().config.gridLevel]).toEqual([`Size ${size}`, level])
     }
   })
@@ -417,6 +417,46 @@ describe('restoring', () => {
     await restore(env(15), endOfA.file)
     expectPast(a)
     await sound()
+  })
+  it('publishes the history of a timeline that was left for as long as a snapshot of it is kept', async () => {
+    const site = `${root}-site`
+    try {
+      for (const h of [3, 6, 9]) await cycle(h)
+      const end = manifest().events.nextId
+      await restore(env(9), '125')
+      const [left] = backups(), at = `${dir()}/${left!.past!.folder}`
+      publish(root, site)
+      const told = <T>(kind: string): T[] => unpackJson(fs.readFileSync(path.join(site, at, `${kind}.json.gz`)))
+      expect(told<HistoricalEvent>('events').filter((e) => e.id >= left!.past!.fromEventId)).toHaveLength(end - left!.past!.fromEventId)
+      expect(unpackPeople(unpackJson(fs.readFileSync(path.join(site, at, 'people.json.gz')))).every((p) => p.deathEvent >= left!.past!.fromEventId)).toBe(true)
+      for (const s of manifest().snapshots.filter((x) => x.past)) await submit(9, { kind: 'delete_snapshot', params: { snapshot: s.file } })
+      publish(root, site)
+      expect(walk(site).filter((f) => f.path.includes('archive'))).toEqual([])
+    } finally { fs.rmSync(site, { recursive: true, force: true }) }
+  })
+  it('is exact on any journey between the timelines', async () => {
+    for (const start of [2, 5]) {
+      let x = start * 7919, hour = 0
+      const roll = (n: number): number => { x = (x * 1103515245 + 12345) % 2 ** 31; return Math.floor((x / 2 ** 31) * n) }
+      const tell = (end = Infinity): string => JSON.stringify([blocks<HistoricalEvent>('events').filter((e) => e.id < end), blocks<PersonRecord>('people').filter((p) => p.deathEvent < end)])
+      /** What the files said when a snapshot was taken, by the checksum of the snapshot. */
+      const told = new Map<string, string>()
+      fs.rmSync(root, { recursive: true })
+      await init(env(0), { seed: 'river', name: 'Oru' })
+      for (let step = 0; step < 20; step++) {
+        for (const s of manifest().snapshots) if (!told.has(s.sha256)) told.set(s.sha256, tell(s.nextEventId))
+        const what = roll(10), known = manifest().snapshots
+        if (what < 3) await runCycle(env(hour += 0.72 * (1 + roll(3))))
+        else if (what < 5) await submit(hour, { kind: 'rain', params: { amount: roll(5) } }, { kind: 'save_snapshot', params: { label: `Rain ${step}` } })
+        else {
+          const target = known[roll(known.length)]!, left = tell()
+          expect((await restore(env(hour), target.file)).run.problems).toEqual([])
+          expect(tell(target.nextEventId) === told.get(target.sha256), `journey ${start}, step ${step}, to ${target.file}`).toBe(true)
+          for (const s of manifest().snapshots) if (!told.has(s.sha256)) told.set(s.sha256, left)
+        }
+      }
+      await sound()
+    }
   })
   it('says what cannot come back when the archive is gone, and never fills the gap with another timeline', async () => {
     for (const h of [3, 6, 9]) await cycle(h)
@@ -677,6 +717,32 @@ describe('damaged history', () => {
     expect(manifest().snapshots.length).toBeGreaterThan(snapshots.length)
     expect(kept().map((f) => path.basename(f).replace(/^\w+-/, '')).sort()).toEqual(['index.json', 'manifest.json', 'runner.json', 'runs.json'])
     await sound()
+  })
+  it('of the owner log takes out the broken lines and keeps the rest readable', async () => {
+    await submit(1, { kind: 'rain', params: { amount: 1 } }, { kind: 'rain', params: { amount: 2 } }, { kind: 'rain', params: { amount: 3 } })
+    const file = at('interventions.jsonl'), lines = fs.readFileSync(file, 'utf8').trim().split('\n')
+    // The second line is broken, and the last one has lost its end.
+    fs.writeFileSync(file, `${lines[0]}\n{"at":\n${lines[2]}`)
+    expect((await verify(env(1))).errors).toEqual([expect.stringContaining('interventions.jsonl cannot be read, the first is line 2')])
+    const { run } = await submit(1, { kind: 'rain', params: { amount: 4 } })
+    expect([run.status, run.problems]).toEqual(['recovered', [expect.stringMatching(/^Line 2 of interventions\.jsonl cannot be read and was taken out \(kept as quarantine/)]])
+    expect(ownerLog(path.basename(dir())).map((l) => l.params['amount'])).toEqual([1, 3, 4])
+    fs.rmSync(file)
+    expect((await verify(env(1))).errors).toEqual([expect.stringContaining('interventions.jsonl is missing')])
+    expect((await cycle(4)).run.problems.join()).toContain('the dates and notes of these 4 acts are lost')
+    expect((await cycle(7)).run.problems).toEqual([])
+    await sound()
+  })
+  it('never drops a world from the index without a word', async () => {
+    await submit(1, { kind: 'duplicate_world', params: { name: 'Twin' } })
+    const twin = index().worlds.find((w) => w.name === 'Twin')!.id
+    fs.writeFileSync(path.join(root, 'index.json'), '')
+    fs.writeFileSync(path.join(root, `worlds/${twin}/manifest.json`), '{}')
+    const { run } = await cycle(3)
+    expect(run.status).toBe('recovered')
+    expect(run.problems.join()).toContain(`The world ${twin} has no readable manifest either and is no longer listed. Its files under worlds/${twin} were left as they are`)
+    expect(index().worlds.map((w) => w.name)).toEqual(['Oru'])
+    expect(fs.existsSync(path.join(root, `worlds/${twin}/current.aeon.gz`))).toBe(true)
   })
   it('makes an export say that it is incomplete', async () => {
     for (const h of [3, 6]) await cycle(h)

@@ -39,6 +39,9 @@ export function exp(x: number): number {
   return ldexp(sum, k)
 }
 
+/** 1/23, 1/21 .. 1/1. */
+const ODD = Float64Array.from({ length: 12 }, (_, k) => 1 / (23 - 2 * k))
+
 export function log(x: number): number {
   if (x !== x || x < 0) return NaN
   if (x === 0) return -Infinity
@@ -53,7 +56,7 @@ export function log(x: number): number {
   const s = (m - 1) / (m + 1)
   const z = s * s
   let sum = 0
-  for (let i = 23; i >= 1; i -= 2) sum = sum * z + 1 / i
+  for (let k = 0; k < 12; k++) sum = sum * z + ODD[k]!
   return e * LN2_HI + (2 * s * sum + e * LN2_LO)
 }
 
@@ -104,7 +107,7 @@ export function atan(x: number): number {
   for (let i = 0; i < 2; i++) { x = x / (1 + Math.sqrt(1 + x * x)); k *= 2 }
   const z = x * x
   let sum = 0
-  for (let i = 21; i >= 1; i -= 2) sum = 1 / i - z * sum
+  for (let k = 1; k < 12; k++) sum = ODD[k]! - z * sum
   return k * x * sum
 }
 export function atan2(y: number, x: number): number {

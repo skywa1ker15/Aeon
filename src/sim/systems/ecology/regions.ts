@@ -10,7 +10,7 @@ import { riverShare, ruleForcing } from '../environment-weather.ts'
 export const TEMP = 0, SWING = 1
 /** Means over the region's own medium, 0..1. WOOD_REF is the forest cover the land remembers. */
 export const VEG = 2, WOOD = 3, WOOD_REF = 4, FARM = 5, DIRT = 6
-/** Share of cells with a stream or lake. */
+/** Share of cells with a stream or lake. Streams that run low count in part. */
 export const STREAM = 7
 /** Habitable area in km2 and most common biome (index in BIOMES). */
 export const AREA = 8, BIOME = 9
@@ -85,7 +85,7 @@ export function survey(w: World, r: Region, years: number, half: number, counts:
     const c = cells[k]!
     seen++
     const wet = medium[c]!
-    if (!water && (wet === WATER_LAKE || river[c]! * flow >= 1)) stream++
+    if (!water && (wet === WATER_LAKE || river[c]! >= 1)) stream += wet === WATER_LAKE ? 1 : Math.min(1, river[c]! * flow)
     if ((wet !== WATER_NONE) !== water) continue
     own++
     counts[biome[c]!]!++
@@ -94,6 +94,12 @@ export function survey(w: World, r: Region, years: number, half: number, counts:
     veg += vegetation[c]!
     wood += forest[c]!
     farm += farmed[c]!
+  }
+  // Waste gathers around a few river mouths, which a sample of the sea would miss or count many times over.
+  if (water && stride > 1) {
+    dirt = 0
+    for (let k = 0; k < cells.length; k++) dirt += pollution[cells[k]!]!
+    dirt *= own / cells.length
   }
   const n = Math.max(1, own), keep = partial ? 0.5 : 0
   const mix = (slot: number, x: number): void => { e[slot] = e[slot]! * keep + x * (1 - keep) }

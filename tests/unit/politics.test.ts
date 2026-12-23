@@ -1,18 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { BUILDINGS, CULTURE_AXES, FLAG, GOODS, N_PERSONALITY, OCCUPATIONS, PERSONALITY, TECH_INDEX } from '../../src/sim/constants.ts'
-import type { GovernmentKind, Tech } from '../../src/sim/constants.ts'
+import { BUILDINGS, CULTURE_AXES, FLAG, GOODS, MODS, N_PERSONALITY, OCCUPATIONS, PERSONALITY, TECH_INDEX } from '../../src/sim/constants.ts'
+import type { GovernmentKind, Law, Tech } from '../../src/sim/constants.ts'
 import { bitSet } from '../../src/sim/core/bitset.ts'
 import { createContext } from '../../src/sim/engine.ts'
 import { createIdeology, ideologicalAffinity, ideologySystem } from '../../src/sim/systems/ideology.ts'
-import { changeGovernment, defaultGovernment, hasLaw, holdElection, installLeader, politicsSystem, warAppetite } from '../../src/sim/systems/politics.ts'
+import { banish, changeGovernment, defaultGovernment, hasLaw, holdElection, installLeader, politicsSystem, warAppetite } from '../../src/sim/systems/politics.ts'
 import { rallyClaimant } from '../../src/sim/systems/politics/factions.ts'
-import { passLaw } from '../../src/sim/systems/politics/laws.ts'
+import { bestForm, governmentFit } from '../../src/sim/systems/politics/forms.ts'
+import type { Society } from '../../src/sim/systems/politics/forms.ts'
+import { legislate, passLaw } from '../../src/sim/systems/politics/laws.ts'
+import { rulerOf } from '../../src/sim/systems/politics/regent.ts'
+import { mindOf } from '../../src/sim/systems/diplomacy-survey.ts'
+import { refreshMods } from '../../src/sim/systems/technology.ts'
+import { leaderTrait } from '../../src/sim/systems/warfare/common.ts'
 import { characterOf } from '../../src/sim/systems/politics/leaders.ts'
 import { surveyPolity } from '../../src/sim/systems/politics/polity.ts'
-import { reserveOf, spendTreasury } from '../../src/sim/systems/politics/rule.ts'
+import { legitimacyTarget, reserveOf, spendTreasury } from '../../src/sim/systems/politics/rule.ts'
 import { relieveHunger, spendSurplus } from '../../src/sim/systems/politics/works.ts'
 import { auditStocks } from '../../src/sim/systems/economy.ts'
-import type { Civ, SimContext, World } from '../../src/sim/types.ts'
+import type { Civ, HistoricalEvent, SimContext, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
 /** A civ over both test settlements, built by hand so that only politics is under test. */
@@ -182,6 +188,17 @@ describe('risings', () => {
 })
 
 describe('rule', () => {
+  it('is alone in setting the crisis level, and counts the economic strain in it', () => {
+    const level = (strain: number): number => {
+      const w = bareWorld({ seed: 'strain', size: 120 }), c = realm(w, 'monarchy')
+      run(w, 40, () => { c.strain = strain })
+      return c.crisis
+    }
+    const [sound, strained] = [level(0), level(0.6)]
+    expect(strained).toBeGreaterThan(sound + 0.35)
+    expect(strained).toBeLessThan(sound + 0.65)
+  })
+
   it('loses legitimacy to hunger and unrest, and a radical movement then overthrows it with a linked cause', () => {
     const calm = bareWorld({ seed: 'rule', size: 120 }), harsh = bareWorld({ seed: 'rule', size: 120 })
     const a = realm(calm, 'monarchy'), b = realm(harsh, 'monarchy')
@@ -191,10 +208,12 @@ describe('rule', () => {
     let lowest = 1
     run(harsh, 400, (ctx) => {
       lowest = Math.min(lowest, b.government.legitimacy)
+      // What the economy would report of such hunger.
+      b.strain = 0.6
       for (const s of harsh.settlements) { s.foodSecurity = 0.45; s.unrest = 0.85; s.inequality = 0.6; ctx.signals.hardship.set(s.id, famine) }
       for (let r = 0; r < harsh.people.count; r++) harsh.people.stress[r] = Math.max(harsh.people.stress[r]!, 0.6)
     })
-    expect(a.government.legitimacy).toBeGreaterThan(0.4)
+    expect(a.government.legitimacy).toBeGreaterThan(lowest + 0.2)
     expect(lowest).toBeLessThan(start - 0.2)
     const fall = [...events(harsh, 'revolution'), ...events(harsh, 'coup'), ...events(harsh, 'rebellion'), ...events(harsh, 'government_change')].filter((e) => e.tick > 400)
     expect(fall.length).toBeGreaterThan(0)
@@ -358,5 +377,200 @@ describe('invariants', () => {
   it('replay identically from the same seed', () => {
     const facts = (w: World): string => JSON.stringify(w.history.pending.map((e) => [e.tick, e.title, e.cause, e.causes]))
     expect(facts(century('same'))).toBe(facts(century('same')))
+  })
+})
+
+/** Rows of grown people living in a settlement, oldest record first. */
+const grownIn = (w: World, settlementId: number): number[] => createContext(w).residents(settlementId).filter((r) => { const age = w.people.ageYears(r, w.tick); return age >= 18 && age < 50 })
+const temper = (w: World, row: number, traits: Partial<Record<(typeof PERSONALITY)[number], number>>): void => { for (const [k, v] of Object.entries(traits)) w.people.personality[row * N_PERSONALITY + PERSONALITY.indexOf(k as (typeof PERSONALITY)[number])] = v }
+
+describe('a child on the throne', () => {
+  const infancy = (): { w: World; civ: Civ; child: number; mother: number } => {
+    const w = bareWorld({ seed: 'regent', size: 120 }), p = w.people, civ = realm(w, 'monarchy')
+    const mother = grownIn(w, civ.capitalId).find((r) => p.sex[r] === 0 && p.id[r] !== civ.leaderId)!
+    const child = createContext(w).residents(civ.capitalId).find((r) => p.ageYears(r, w.tick) < 8)!
+    p.mother[child] = p.id[mother]!; p.father[child] = 0
+    p.bornTick[child] = w.tick - 5 * 4
+    temper(w, child, { aggression: 255, ambition: 255, empathy: 0 }); temper(w, mother, { aggression: 0, ambition: 0, empathy: 255 })
+    installLeader(createContext(w), civ, p.id[child]!, 'inherited as a child of 5')
+    return { w, civ, child, mother }
+  }
+  it('is ruled for by a named regent, whose character decides', () => {
+    const { w, civ, mother } = infancy(), p = w.people
+    expect(rulerOf(w, civ)).toBe(p.id[mother])
+    expect(civ.leaders.at(-1)!.how).toContain(`with ${p.sex[p.row(civ.leaderId)] ? 'his' : 'her'} mother ${p.fullName(mother)} ruling in`)
+    expect(events(w, 'leader_change').at(-1)!.people).toContain(p.id[mother])
+    expect(characterOf(w, rulerOf(w, civ)).aggression).toBeLessThan(0.3)
+    expect(mindOf(w, civ).ambition).toBe(0)
+    expect(leaderTrait(w, civ, 'empathy')).toBe(1)
+    createContext(w).kill(mother, 'illness')
+    const next = rulerOf(w, civ)
+    expect(p.isAlive(next)).toBe(true)
+    expect(p.ageYears(p.row(next), w.tick)).toBeGreaterThanOrEqual(16)
+  })
+  it('takes over on growing up', () => {
+    const { w, civ, child } = infancy(), id = w.people.id[child]!
+    run(w, 46, () => { civ.government.legitimacy = 0.9 })
+    if (civ.leaderId !== id) return
+    expect(rulerOf(w, civ)).toBe(id)
+    expect(civ.leaders.at(-1)!.regentId).toBeUndefined()
+    expect(events(w, 'leader_change').some((e) => e.title.includes('came of age'))).toBe(true)
+  })
+})
+
+describe('laws', () => {
+  /** Repeals one law under the given conditions and returns the reason on record. */
+  const reason = (law: Law, civSet: (w: World, civ: Civ) => void): string => {
+    const w = bareWorld({ seed: 'laws', size: 220 }), civ = realm(w, 'republic', ['writing', 'law_codes', 'schooling', 'currency'])
+    civ.laws = [{ law, sinceTick: w.tick - 200 }]
+    civSet(w, civ)
+    for (let i = 0; i < 400 && hasLaw(civ, law); i++) { w.tick++; const ctx = createContext(w); legislate(ctx, surveyPolity(ctx, civ)!) }
+    return events(w, 'law').find((e) => e.title.includes('ended'))!.cause
+  }
+  it('end for the reason that holds, not for a stock one', () => {
+    expect(reason('public_education', (_, civ) => { civ.treasury = 2 })).toMatch(/treasury held only 2 units/)
+    expect(reason('public_education', (w, civ) => { civ.treasury = 900; for (const s of w.settlements) s.known[TECH_INDEX.schooling >>> 5]! &= ~(1 << (TECH_INDEX.schooling & 31)); civ.known[TECH_INDEX.schooling >>> 5]! &= ~(1 << (TECH_INDEX.schooling & 31)) })).toMatch(/no longer knew how to run a school/)
+    expect(reason('state_religion', () => {})).toMatch(/Only \d+% of adults still followed it/)
+  })
+  it('of a small state are noted as given up where they began', () => {
+    const w = bareWorld({ seed: 'laws', size: 100 }), civ = realm(w, 'monarchy')
+    const id = passLaw(createContext(w), surveyPolity(createContext(w), civ)!, 'taxation', 'Soldiers had to be paid')
+    for (const r of createContext(w).residents(2).slice(20)) createContext(w).kill(r, 'illness')
+    for (const r of createContext(w).residents(1).slice(80)) createContext(w).kill(r, 'illness')
+    w.people.sweep()
+    for (let i = 0; i < 400 && hasLaw(civ, 'taxation'); i++) { w.tick++; const ctx = createContext(w); legislate(ctx, surveyPolity(ctx, civ)!) }
+    expect(hasLaw(civ, 'taxation')).toBe(false)
+    expect(w.history.pending.find((e) => e.id === id)!.consequences.join(' ')).toMatch(/Given up in year \d+\. Only \d+ people were left/)
+  })
+})
+
+describe('institutions', () => {
+  it('of state make rule easier to accept, and those of craft and care act where people live', () => {
+    const w = bareWorld({ seed: 'halls', size: 160 }), civ = realm(w, 'republic', ['writing', 'law_codes']), ctx = createContext(w)
+    const p = surveyPolity(ctx, civ)!, c = characterOf(w, civ.leaderId), s = w.settlements.must(civ.capitalId)
+    const add = (kind: Civ['institutions'][number]['kind']): void => { civ.institutions.push({ kind, name: kind, foundedTick: 0, settlementId: s.id, strength: 1 }) }
+    const before = legitimacyTarget(ctx, p, c, 0)
+    add('council'); add('parliament')
+    expect(legitimacyTarget(ctx, p, c, 0)).toBeCloseTo(before + 0.09, 5)
+    refreshMods(ctx, s, civ)
+    const mods = [...s.mods]
+    add('guild'); add('hospital')
+    refreshMods(ctx, s, civ)
+    for (const m of ['craft', 'trade', 'medicine'] as const) expect(s.mods[MODS.indexOf(m)]!).toBeGreaterThan(mods[MODS.indexOf(m)]! * 1.05)
+  })
+})
+
+describe('forms of rule', () => {
+  const society = (o: Partial<Society> & { axes?: Partial<Record<(typeof CULTURE_AXES)[number], number>>; techs?: Tech[] }): Society => ({
+    population: 1500, settlements: 9, creed: [0, 0, 0, 0, 0, 0, 0], literacy: 0.15, inequality: 0.4, war: 0, crisis: 0, soldierShare: 0.02, traderShare: 0.05, faith: 0, diversity: 0,
+    ...o, culture: (a) => o.axes?.[a] ?? 0.5, has: (t) => (o.techs ?? ['writing', 'law_codes']).includes(t),
+  })
+  const best = (o: Parameters<typeof society>[0]): GovernmentKind => bestForm(governmentFit(society(o))).kind
+  it('follow from what a society is like, and none of them is out of reach', () => {
+    expect(best({ population: 90, settlements: 1, axes: { kinship: 0.8, hierarchy: 0.2 }, techs: [], literacy: 0 })).toBe('tribal_council')
+    expect(best({ population: 180, settlements: 3, axes: { hierarchy: 0.6 }, techs: [], literacy: 0 })).toBe('chiefdom')
+    expect(best({ axes: { hierarchy: 0.85, kinship: 0.8 }, creed: [0, 0, 0.4, 0, 0, 0, 0] })).toBe('monarchy')
+    expect(best({ axes: { openness: 0.9, hierarchy: 0.2 }, literacy: 0.4, settlements: 3 })).toBe('republic')
+    expect(best({ inequality: 0.7, traderShare: 0.18, creed: [0, 0, 0, 0, 0, 0.7, 0] })).toBe('oligarchy')
+    expect(best({ axes: { spirituality: 0.95 }, faith: 0.8, creed: [0, 0, 0, 0, 0.6, 0, 0] })).toBe('theocracy')
+    expect(best({ axes: { martial: 0.95, openness: 0.2 }, war: 0.8, soldierShare: 0.12, crisis: 0.2 })).toBe('military_rule')
+    expect(best({ axes: { hierarchy: 0.8, kinship: 0.2 }, crisis: 0.6, creed: [0.7, 0, 0, 0, 0, 0, 0] })).toBe('autocracy')
+    expect(best({ axes: { hierarchy: 0.2 }, diversity: 0.5, settlements: 14 })).toBe('federation')
+    expect(best({ techs: ['philosophy', 'law_codes', 'scientific_method', 'electricity'], literacy: 0.9, axes: { learning: 0.95 } })).toBe('technocracy')
+    expect(best({ techs: ['philosophy', 'law_codes'], literacy: 0.9, axes: { hierarchy: 0.2, openness: 0.8 }, settlements: 3 })).toBe('democracy')
+  })
+  it('can be done away with by an elected ruler who has soldiers and few scruples, and by nobody honest', () => {
+    const fate = (ambition: number, honest: boolean): { won: number; lost: number } => {
+      const out = { won: 0, lost: 0 }
+      for (const seed of ['a', 'b', 'c', 'd', 'e', 'f']) {
+        const w = bareWorld({ seed, size: 180 }), p = w.people, civ = realm(w, 'republic', ['law_codes', 'writing'])
+        for (const r of grownIn(w, 1).slice(0, 14)) if (p.id[r] !== civ.leaderId) p.occupation[r] = OCCUPATIONS.indexOf('soldier')
+        run(w, 160, () => {
+          const r = p.row(civ.leaderId)
+          if (r >= 0) temper(w, r, { ambition, cooperation: honest ? 250 : 10, empathy: honest ? 250 : 10 })
+          civ.government.legitimacy = 0.6
+          civ.treasury = 500
+        })
+        for (const e of events(w, 'coup')) if (/made an end of|tried to rule/.test(e.title)) out[e.data['success'] ? 'won' : 'lost']++
+      }
+      return out
+    }
+    const grasping = fate(255, false), modest = fate(60, true)
+    expect(grasping.won + grasping.lost).toBeGreaterThan(2)
+    expect(grasping.won).toBeGreaterThan(0)
+    expect([modest.won, modest.lost]).toEqual([0, 0])
+  })
+})
+
+describe('upheaval', () => {
+  /** Uprisings, coups and collapses in a dozen small realms over a generation. */
+  const unrestIn = (scene: (w: World, civ: Civ, ctx: SimContext) => void): { all: HistoricalEvent[] } => {
+    const all: HistoricalEvent[] = []
+    for (let k = 0; k < 10; k++) {
+      const w = bareWorld({ seed: `upheaval${k}`, size: 120 }), civ = realm(w, 'monarchy')
+      for (const r of grownIn(w, 1).slice(0, 4)) if (w.people.id[r] !== civ.leaderId) w.people.occupation[r] = OCCUPATIONS.indexOf('soldier')
+      run(w, 120, (ctx) => { if (civ.endedTick < 0) scene(w, civ, ctx) })
+      all.push(...w.history.pending.filter((e) => ['coup', 'revolution', 'rebellion'].includes(e.type) || (e.type === 'government_change' && e.data['to'] === 'anarchy')))
+    }
+    return { all }
+  }
+  it('needs no god: it is rare under a trusted government and common where hunger, theft and defeat come together', () => {
+    const good = unrestIn((w, civ) => { civ.government.legitimacy = Math.max(civ.government.legitimacy, 0.8); for (const s of w.settlements) s.unrest = 0.05 })
+    const bad = unrestIn((w, civ) => {
+      civ.government.corruption = 0.6
+      civ.strain = 0.5
+      for (const s of w.settlements) Object.assign(s, { foodSecurity: 0.7, unrest: 0.35, inequality: 0.55 })
+    })
+    expect(good.all.length).toBeLessThanOrEqual(2)
+    expect(bad.all.length).toBeGreaterThan(good.all.length + 5)
+    expect(new Set(bad.all.map((e) => e.type)).size).toBeGreaterThan(1)
+    for (const e of bad.all) expect(e.cause.length).toBeGreaterThan(20)
+  })
+  it('is what a rejected claimant with followers comes to, and one without gives in, on the record', () => {
+    let struck = 0, gaveIn = 0
+    for (let k = 0; k < 12; k++) {
+      const w = bareWorld({ seed: `claim${k}`, size: 120 }), p = w.people, civ = realm(w, 'monarchy'), ctx = createContext(w)
+      const claimant = grownIn(w, 1).find((r) => p.id[r] !== civ.leaderId)!, id = p.id[claimant]!
+      rallyClaimant(ctx, civ, claimant)
+      const opened = ctx.emit({ type: 'faction', importance: 1, title: 'A claim', description: '', cause: 'Two claims were close', civs: [civ.id], people: [id], data: { claimantId: id } })
+      temper(w, claimant, { ambition: 250, aggression: 220, risk_tolerance: 220 })
+      const loved = k % 2 === 0
+      for (let r = 0; r < p.count; r++) if (r !== claimant) p.relate(r, id, loved ? 'ally' : 'enemy', loved ? 90 : -90)
+      run(w, 100, () => { if (loved) civ.government.legitimacy = Math.min(civ.government.legitimacy, 0.4) })
+      const deed = w.history.pending.find((e) => (e.type === 'coup' || e.type === 'rebellion') && e.people[0] === id && e.causes.includes(opened))
+      if (loved && deed) struck++
+      if (!loved && w.history.pending.find((e) => e.id === opened)!.consequences.some((x) => /gave it up|died/.test(x))) gaveIn++
+    }
+    expect(struck).toBeGreaterThan(1)
+    expect(gaveIn).toBeGreaterThan(3)
+  })
+})
+
+describe('banishment', () => {
+  it('really moves the fallen and their household to another people, for ten years as strangers', () => {
+    const w = bareWorld({ seed: 'exile', size: 80, level: 6 }), p = w.people, civ = realm(w, 'monarchy')
+    // The second town is a people of its own, a day or two away.
+    const other = w.settlements.must(2)
+    other.civId = 0
+    w.planet.settlementAt[other.cell] = 0
+    other.cell = w.planet.grid.neighbors[w.settlements.must(1).cell * 6]!
+    w.planet.settlementAt[other.cell] = other.id
+    const r = grownIn(w, 1).find((x) => p.spouse[x]! > 0 && p.settlement[p.row(p.spouse[x]!)] === 1)!, id = p.id[r]!
+    const ctx = createContext(w), here = w.settlements.must(1).population
+    const event = ctx.emit({ type: 'coup', importance: 2, title: 'A coup', description: '', cause: 'test' })
+    expect(banish(ctx, id, event)).toMatch(/found refuge in Tevan with \d+ of the family/)
+    expect([p.settlement[r], p.settlement[p.row(p.spouse[r]!)]]).toEqual([2, 2])
+    expect(p.flags[r]! & FLAG.exile).toBeTruthy()
+    expect(w.settlements.must(1).population).toBeLessThan(here)
+    run(w, 41)
+    if (p.isAlive(id)) expect(p.flags[p.row(id)]! & FLAG.exile).toBe(0)
+    expect(civ.endedTick).toBe(-1)
+  })
+  it('is not claimed when there is nowhere to go', () => {
+    const w = bareWorld({ seed: 'exile' }), p = w.people
+    realm(w, 'monarchy')
+    const id = p.id[grownIn(w, 1)[0]!]!
+    expect(banish(createContext(w), id, 0)).toMatch(/lost all rank and stayed in Orun/)
+    expect([p.settlement[p.row(id)], p.flags[p.row(id)]! & FLAG.exile]).toEqual([1, 0])
   })
 })

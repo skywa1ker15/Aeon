@@ -39,9 +39,9 @@ function grounds(w: World, cell: number, marine: boolean): Ground[] {
       if (land && !atSea) share = (CATCH_LAND * clamp(p.vegetation[c]! / Math.max(0.05, e?.[VEG] ?? p.vegetation[c]!), 0.2, 2) * (1 - 0.8 * p.farmed[c]!)) / region.cells.length
     } else if (atSea) {
       if (!land) share = (CATCH_SEA * boats) / region.cells.length
-    } else if (e && e[STREAM]! > 0 && (!land || riverFlow(w, c) >= 1)) {
+    } else if (e && e[STREAM]! > 0 && (!land || p.river[c]! >= 1)) {
       fresh = true
-      share = CATCH_FRESH / Math.max(1, e[STREAM]! * region.cells.length)
+      share = (CATCH_FRESH * (land ? Math.min(1, riverFlow(w, c)) : 1)) / Math.max(1, e[STREAM]! * region.cells.length)
     }
     if (share <= 0) continue
     let i = 0

@@ -12,6 +12,7 @@ import { knowsDeposit, mapOf } from './exploration.ts'
 import { templesWanted } from './religion.ts'
 import { people } from './settlements-records.ts'
 import { has } from './settlements-sites.ts'
+import type { Scratch } from './settlements-sites.ts'
 import { refreshMods } from './technology.ts'
 
 const at = <T extends string>(names: readonly T[], name: T): number => names.indexOf(name)
@@ -21,7 +22,7 @@ const M_BUILD = at(MODS, 'build'), M_HOUSING = at(MODS, 'housing')
 const SPIRIT = at(CULTURE_AXES, 'spirituality'), HIERARCHY = at(CULTURE_AXES, 'hierarchy'), CRAFT = at(CULTURE_AXES, 'craft_pride')
 
 /** What the builders know about their own place when they decide. */
-interface Site { w: World; s: Settlement; civ: Civ | undefined; pop: number; threatened: boolean; axes: Float32Array | undefined; ore?: boolean; routes?: number }
+interface Site { w: World; s: Settlement; civ: Civ | undefined; pop: number; threatened: boolean; axes: Float32Array | undefined; land?: Scratch; routes?: number }
 interface Plan {
   b: Building
   label: string
@@ -58,16 +59,7 @@ const unhoused = (x: Site): number => Math.min(2, templesWanted(x.w, x.s))
 const isCapital = (x: Site): boolean => x.civ?.capitalId === x.s.id
 /** Stone, clay and flint lie on the surface: they call for neither a mine nor a forge. */
 const DUG: ReadonlySet<string> = new Set(DEPOSIT_KINDS.filter((k) => k !== 'stone' && k !== 'clay' && k !== 'flint'))
-const oreNear = (x: Site): boolean => (x.ore ??= findOre(x))
-const findOre = (x: Site): boolean => {
-  const { grid } = x.w.planet, mapId = mapOf(x.w, x.s)
-  for (const d of x.w.planet.deposits) {
-    if (d.remaining <= 0 || !DUG.has(d.kind) || !knowsDeposit(x.w, mapId, d.id)) continue
-    if (d.cell === x.s.cell) return true
-    for (let k = 0; k < MAX_NEIGHBORS; k++) if (grid.neighbors[x.s.cell * MAX_NEIGHBORS + k] === d.cell) return true
-  }
-  return false
-}
+const oreNear = (x: Site): boolean => x.land?.ore(x.s.cell) ?? false
 
 const PLANS: readonly Plan[] = [
   { b: 'well', label: 'a well', tech: [['stone_tools']], labor: 4, cost: { stone: 3 }, min: 25, per: 90, life: 60, wish: (x) => (hasFreshWater(x.w.planet, x.s.cell) ? 0.7 : 2.4), why: (x) => `${x.pop} people shared too few places to draw clean water` },
@@ -181,7 +173,7 @@ function upkeepLabor(s: Settlement): number {
 const workforce = (s: Settlement): number => (s.labor[BUILDER]! + 0.5 * s.labor[LABORER]!) * clamp(s.mods[M_BUILD]!, 0.3, 8)
 
 /** One season of building in a settled place: upkeep, homes, then the public work in progress. */
-export function construct(ctx: SimContext, s: Settlement): void {
+export function construct(ctx: SimContext, land: Scratch, s: Settlement): void {
   const { w } = ctx
   const pop = s.population
   // Raising a hut is everybody's business: a few days from every pair of hands while people sleep in the open.
@@ -202,7 +194,7 @@ export function construct(ctx: SimContext, s: Settlement): void {
   work -= spent
   if (work < 0.05 || pop < 15) return
   if (!s.works) {
-    const plan = choosePlan({ w, s, civ: w.civs.get(s.civId), pop, threatened: threatened(w, s), axes: w.cultures.get(s.cultureId)?.axes })
+    const plan = choosePlan({ w, s, civ: w.civs.get(s.civId), pop, threatened: threatened(w, s), axes: w.cultures.get(s.cultureId)?.axes, land })
     if (!plan) return
     const extra = gatherLabor(w, s, plan.cost)
     payFor(ctx, s, plan.cost)

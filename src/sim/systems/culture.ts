@@ -122,7 +122,7 @@ function assimilate(ctx: SimContext, s: Settlement, rows: readonly number[], abs
     const own = p.culture[r]!, to = own !== main ? main : state
     if (to === 0 || to === own) continue
     const pressure = own === main ? 0.12 : (count.get(main)! || 0) / rows.length * (own === state ? 0.25 : 1)
-    const rate = (p.ageYears(r, w.tick) < 16 ? 0.05 : 0.007) * pressure * (0.4 + 1.2 * (w.cultures.get(own)?.axes[AXIS.openness] ?? 0.5)) * (1.3 - far(own, to)) * w.config.rates.culturalDrift
+    const rate = (p.ageYears(r, w.tick) < 16 ? 0.1 : 0.014) * pressure * (0.4 + 1.2 * (w.cultures.get(own)?.axes[AXIS.openness] ?? 0.5)) * (1.3 - far(own, to)) * w.config.rates.culturalDrift
     if (!rng.chance(rateToChance(rate, 1))) continue
     p.culture[r] = to
     absorbed.set(own, to)
@@ -289,7 +289,7 @@ function merge(ctx: SimContext, c: Culture, homes: readonly Settlement[], y: Yea
     const k = closeness(w, s, o) * Math.min(1, sharedRule(s, o))
     if (k > near) { near = k; into = d; at = s; by = o }
   }
-  if (!into || !at || !by || !ctx.rng(`culture:merge:${c.id}`).chance(rateToChance(0.03 * w.config.rates.culturalDrift, 1))) return false
+  if (!into || !at || !by || !ctx.rng(`culture:merge:${c.id}`).chance(rateToChance(0.01 * w.config.rates.culturalDrift, 1))) return false
   const p = w.people
   let people = 0
   for (let r = 0; r < p.count; r++) if (p.culture[r] === c.id) { p.culture[r] = into.id; people++ }

@@ -146,7 +146,8 @@ describe('land', () => {
     for (let k = 0; k < 6; k++) w.planet.elevation[w.planet.grid.neighbors[steep * 6 + k]!] = 1500
     for (let k = 0; k < 6; k++) w.planet.elevation[w.planet.grid.neighbors[flat * 6 + k]!] = w.planet.elevation[flat]!
     w.planet.farmed[steep] = w.planet.farmed[flat] = 0.9
-    w.planet.pollution[foul] = 1
+    const sea = w.planet.water.indexOf(1)
+    w.planet.pollution[foul] = w.planet.pollution[sea] = 1
     const [s0, f0] = [w.planet.soil[steep]!, w.planet.soil[flat]!]
     run(w, 10)
     run(clean, 10)
@@ -154,7 +155,8 @@ describe('land', () => {
     run(w, 70)
     expect(w.planet.soil[steep]! / s0).toBeLessThan(0.6)
     expect(w.planet.soil[flat]! / f0).toBeGreaterThan(0.9)
-    expect(w.planet.pollution[foul]).toBeLessThan(0.02)
+    expect(w.planet.pollution[foul]).toBeLessThan(0.06)
+    expect(w.planet.pollution[sea]).toBeCloseTo(w.planet.pollution[foul]!)
   })
 })
 

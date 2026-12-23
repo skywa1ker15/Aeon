@@ -11,8 +11,8 @@ import { warAppetite } from './politics.ts'
 import { religiousAffinity } from './religion.ts'
 import { declareWar, endWar } from './warfare.ts'
 import { eventsBehind, followWars } from './diplomacy-climate.ts'
-import { otherIn, sentence, treatiesBetween, treatyBetween, vividness } from './diplomacy-relations.ts'
-import { borderKm, dealings, pairFacts } from './diplomacy-survey.ts'
+import { otherIn, sentence, treatiesBetween, treatyBetween, vividness, wordOf } from './diplomacy-relations.ts'
+import { borderKm, dealings, pairFacts, reckoning } from './diplomacy-survey.ts'
 import type { PairFacts, Survey } from './diplomacy-survey.ts'
 
 /** Ore each technique needs. */
@@ -30,14 +30,14 @@ export function coveted(w: World, sv: Survey, me: Civ, other: Civ): (DepositKind
   }).map(([, ore]) => ore)
 }
 
-export interface Motive { goal: WarGoal; weight: number; text: string; causes: number[] }
+export interface Motive { goal: WarGoal; weight: number; text: string; causes: number[]; /** Ores the war would be fought for. */ prize?: War['prize'] }
 
 /** Every reason `me` has to fight `other` right now, strongest first. Empty when there is nothing to fight over. */
 export function motives(ctx: SimContext, sv: Survey, me: Civ, other: Civ, rel: Relation, f: PairFacts): Motive[] {
   const { w } = ctx
   const mind = sv.minds.get(me.id)!
   const out: Motive[] = []
-  const add = (goal: WarGoal, weight: number, text: string, causes: number[] = []): void => { if (weight > 0.05) out.push({ goal, weight: Math.min(0.9, weight), text, causes }) }
+  const add = (goal: WarGoal, weight: number, text: string, causes: number[] = [], prize?: War['prize']): void => { if (weight > 0.05) out.push({ goal, weight: Math.min(0.9, weight), text, causes, ...(prize ? { prize } : {}) }) }
   const food = sv.food.get(me.id)!, hungry = sv.hungriest.get(me.id)
   const plight = sv.plight.get(me.id) ?? 0
   const hungerEvents = [...(plight ? [plight] : []), ...eventsBehind(rel, (m) => m.kind === 'hunger')]
@@ -55,7 +55,7 @@ export function motives(ctx: SimContext, sv: Survey, me: Civ, other: Civ, rel: R
     add('resources', 0.25 + (1 - food), `hunger in ${hungry.name}, where food covers ${Math.round(hungry.foodSecurity * 100)} percent of need while ${other.name} has more`, hungerEvents)
   }
   const ores = coveted(w, sv, me, other)
-  if (ores.length) add('resources', 0.3 + 0.1 * ores.length, `${me.name} has no ${ores.map((o) => o.replace('_', ' ')).join(' or ')} of its own and ${other.name} does`)
+  if (ores.length) add('resources', 0.3 + 0.1 * ores.length, `${me.name} has no ${ores.map((o) => o.replace('_', ' ')).join(' or ')} of its own and ${other.name} does`, [], ores)
   if (me.religionId && other.religionId) {
     const faith = religiousAffinity(w, me.religionId, other.religionId)
     const zeal = w.religions.get(me.religionId)?.zeal ?? 0
@@ -77,9 +77,9 @@ export function motives(ctx: SimContext, sv: Survey, me: Civ, other: Civ, rel: R
   const held = sv.towns.get(me.id)!.find((s) => s.occupierId === other.id)
   const kin = held ?? sv.towns.get(other.id)!.find((s) => s.cultureId === me.cultureId && other.cultureId !== me.cultureId && s.unrest > 0.5)
   if (kin) add('liberation', held ? 0.6 : 0.45, held ? `${other.name} still occupies ${kin.name}` : `the people of ${kin.name} share the customs of ${me.name} and are restless under ${other.name}`)
-  const ratio = sv.strength.get(me.id)! / Math.max(1, sv.strength.get(other.id)!)
+  const ratio = sv.strength.get(me.id)! / Math.max(1, sv.strength.get(other.id)! * reckoning(ctx, rel, me.id))
   if (ratio > 2 && me.kind !== 'tribe' && f.reach > 0.4) {
-    add('conquest', 0.1 + 0.35 * (mind.ambition + mind.expansion - 0.8) + Math.min(0.15, ratio / 40), `${me.name} can field ${ratio.toFixed(1)} times the strength of ${other.name}`)
+    add('conquest', 0.1 + 0.35 * (mind.ambition + mind.expansion - 0.8) + Math.min(0.15, ratio / 40), `${me.name} counts on ${ratio.toFixed(1)} times the strength of ${other.name}`)
   }
   return out.sort((x, y) => y.weight - x.weight)
 }
@@ -112,7 +112,7 @@ export function considerWar(ctx: SimContext, sv: Survey, me: Civ): War | null {
   const rels = dealings(sv, w, me.id)
   if (rels.some((r) => r.atWar)) return null
   const rested = recovery(ctx, me)
-  let best: { score: number; other: Civ; rel: Relation; why: Motive[]; ratio: number } | null = null
+  let best: { score: number; other: Civ; rel: Relation; why: Motive[]; guess: number } | null = null
   for (const rel of rels) {
     if (rel.tension < 45) continue
     const other = w.civs.must(otherIn(rel, me.id)), f = pairFacts(sv, w, rel.a, rel.b)
@@ -120,12 +120,14 @@ export function considerWar(ctx: SimContext, sv: Survey, me: Civ): War | null {
     const why = motives(ctx, sv, me, other, rel, f)
     if (!why.length) continue
     const drive = 1 - why.reduce((calm, m) => calm * (1 - m.weight), 1)
-    const ratio = backing(w, sv, me, other, true) / Math.max(1, backing(w, sv, other, me))
+    // The odds are weighed with the strength the other side is believed to have.
+    const guess = reckoning(ctx, rel, me.id)
+    const ratio = backing(w, sv, me, other, true) / Math.max(1, backing(w, sv, other, me) * guess)
     const odds = clamp01((ratio - 1 + 0.5 * sv.minds.get(me.id)!.risk) / 0.9)
     const pacts = treatiesBetween(w, me.id, other.id)
     const oath = pacts.some((t) => t.kind === 'peace') ? 0.12 : pacts.some((t) => t.kind === 'non_aggression') ? 0.25 : pacts.some((t) => t.kind === 'border') ? 0.6 : 1
     const score = clamp01((rel.tension - 40) / 38) * drive * odds * oath
-    if (score > (best?.score ?? 0)) best = { score, other, rel, why, ratio }
+    if (score > (best?.score ?? 0)) best = { score, other, rel, why, guess }
   }
   if (!best) return null
   const yearly =  best.score * clamp01((will - 0.12) / 0.45) * rested * rested * w.config.rates.conflict
@@ -136,7 +138,11 @@ export function considerWar(ctx: SimContext, sv: Survey, me: Civ): War | null {
   const sore = (best.rel.memories ?? []).filter((m) => m.eventId === grudges[0] || m.opinion <= -8).sort((x, y) => x.opinion * vividness(x, ctx.tick) - y.opinion * vividness(y, ctx.tick))[0]
   const reasons = top.map((m) => m.text)
   if (sore && !reasons.some((x) => x.includes(sore.reason))) reasons.push(sore.reason)
-  const war = declareWar(ctx, me.id, best.other.id, top[0]!.goal, 'interstate', sentence(reasons.join('; ')), [...new Set([...top.flatMap((m) => m.causes), ...grudges])].filter((id) => id > 0))
+  const goal = top[0]!.goal, report = wordOf(best.rel, me.id, ctx.tick) > 0.25 ? best.rel.intel!.find((x) => x.by === me.id)!.eventId : 0
+  if (best.guess < 0.8) reasons.push(`${me.name} took ${best.other.name} to be weaker than it was`)
+  else if (report) reasons.push(`a spy had reported on the forces of ${best.other.name}`)
+  const war = declareWar(ctx, me.id, best.other.id, goal, 'interstate', sentence(reasons.join('; ')), [...new Set([...top.flatMap((m) => m.causes), ...grudges, report])].filter((id) => id > 0),
+    top.filter((m) => m.goal === goal).flatMap((m) => m.prize ?? []))
   if (war) followWars(ctx)
   return war
 }

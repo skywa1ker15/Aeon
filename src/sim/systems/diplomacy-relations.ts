@@ -1,5 +1,5 @@
 /** The relation table: lookup, first contact, and the memories two peoples keep about each other. */
-import { clamp } from '../core/dmath.ts'
+import { clamp, clamp01 } from '../core/dmath.ts'
 import type { EntityTable } from '../core/table.ts'
 import type { Civ, Relation, SimContext, Treaty, World } from '../types.ts'
 
@@ -109,6 +109,18 @@ export function rememberBetween(ctx: SimContext, rel: Relation, m: Omit<Relation
     if (force < least) { least = force; faintest = i }
   }
   list.splice(faintest, 1)
+}
+
+/** Ticks (12 years) until a spy's count of the other side's forces is worth nothing. */
+const WORD_TICKS = 48
+/** 1 a spy has just come home .. 0 no word, or word too old to go by: how well one side knows the forces of the other. */
+export const wordOf = (rel: Relation | undefined, by: number, tick: number): number => {
+  const word = rel?.intel?.find((x) => x.by === by)
+  return word ? clamp01(1 - (tick - word.tick) / WORD_TICKS) : 0
+}
+/** A spy of `by` has come home from the other side of the relation. `eventId` is the event that tells of it. */
+export function bringWord(rel: Relation, by: number, tick: number, eventId: number): void {
+  rel.intel = [...(rel.intel ?? []).filter((x) => x.by !== by), { by, tick, eventId }]
 }
 
 /** Drops memories nobody alive would hold any more. */

@@ -563,8 +563,17 @@ export class WorldView {
   /** The view a place opens with: the whole settlement, or the followed person at a few steps' distance. */
   private framing(): { x: number; z: number; distance: number; pitch: number } {
     if (this.followedPerson(getState())) return { x: point.x, z: point.z, distance: 17, pitch: 0.2 }
-    const l = this.place?.layout
-    return l ? { x: l.center.x, z: l.center.z, distance: THREE.MathUtils.clamp(l.radius * 1.3, 48, 720), pitch: 0.19 } : { x: 0, z: 0, distance: 260, pitch: 0.17 }
+    const l = this.place?.layout, x = l?.center.x ?? 0, z = l?.center.z ?? 0, distance = l ? THREE.MathUtils.clamp(l.radius * 1.3, 48, 720) : 260
+    return { x, z, distance, pitch: this.overWoods(x, z, distance, l ? 0.19 : 0.17) }
+  }
+  /** Raises a view that would otherwise look at a clearing through the crowns of the trees around it. */
+  private overWoods(x: number, z: number, distance: number, pitch: number): number {
+    const field = this.place?.field
+    let woods = 0
+    // The ground on the side the eye will be on; an arrival turns the view a little.
+    for (let i = 0; field && i < 15; i++) { const a = this.local.yaw - 0.3 + (i % 5) * 0.3, r = distance * (0.62 + 0.18 * Math.floor(i / 5)); woods += field.sample(x + Math.sin(a) * r, z + Math.cos(a) * r).forest / 15 }
+    // Tall trees reach some 32 metres; the line of sight clears them from two thirds of the way out.
+    return woods < 0.1 ? pitch : Math.max(pitch, Math.min(0.75, Math.asin(Math.min(1, 33 / (0.68 * distance)))))
   }
   /** Lets the clock run on during a flight when the destination lies in the dark. */
   private seekDaylight(cell: number): void {

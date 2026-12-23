@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { FLOOD, FLOOD_GLSL } from './flood.ts'
+import { FLOOD } from './flood.ts'
 import { HALF, LEVEL_N, STEPS } from './terrainCore.ts'
 import { MACRO_N, MACRO_STEP, V_SCALE } from './terrainMacro.ts'
 import { DETAIL } from './terrainTextures.ts'
@@ -275,16 +275,6 @@ if (depth > 0.) {
 N = normalize(N + bump * flatten);
 N = normalize(mix(N, vec3(0., 1., 0.), puddle));
 if (puddle > 0.) { float fr = .02 + .98 * pow(1. - max(dot(N, V), 0.), 5.); gGlow += skyColour(reflect(-V, N)) * fr * puddle; shine = mix(shine, .08, puddle); albedo *= 1. - .45 * puddle; }
-// A flood: brown water over the low ground, ruffled by the wind, with the ground just showing where it is shallow.
-float over = uFlood.w > 0. ? floodDepth(vW) + (pf.r - .5) * .3 : 0.;
-if (over > .02) {
-  float k = smoothstep(.02, .2, over);
-  vec4 r1 = det(${DETAIL.water}, (P - uWind * uTime * .5) / 9., dx / 9., dy / 9.), r2 = det(${DETAIL.water}, (Q - uWind.yx * uTime * .3) / 31., dx / 31., dy / 31.);
-  vec3 W = normalize(vec3((r1.gb + r2.gb) * .14, 1.).xzy);
-  float fr = .02 + .98 * pow(1. - max(dot(W, V), 0.), 5.);
-  albedo = mix(albedo, mix(albedo * .6, vec3(.15, .105, .06), clamp(.45 + over * .9, 0., .96)), k);
-  N = normalize(mix(N, W, k)); gGlow = mix(gGlow, skyColour(reflect(-V, W)) * fr, k); shine = mix(shine, .12, k); gAO = mix(gAO, 1., k);
-}
 diffuseColor.rgb = albedo; gRough = clamp(shine, .05, 1.); gN = N;
 `
 
@@ -353,18 +343,40 @@ gGlow = skyColour(R) * fr / max(alpha, .05) * (1. - foam) * mix(1., .55, ice);
 gAO = 1.;
 `
 
+/** Flood water: brown, ruffled by the wind, with the drowned ground showing through where it is shallow. */
+const FLOODED = /* glsl */ `
+if (vDeep < .01) discard;
+vec2 P = vW.xz, Q = mat2(.86, .51, -.51, .86) * P, dx = dFdx(P), dy = dFdy(P);
+float dist = length(vW - cameraPosition), grain = max(length(dx), length(dy));
+vec3 V = (cameraPosition - vW) / dist;
+vec4 a = det(${DETAIL.water}, (P - uWind * uTime * .5) / 9., dx / 9., dy / 9.), b = det(${DETAIL.water}, (Q - uWind.yx * uTime * .3) / 31., dx / 31., dy / 31.);
+vec3 N = normalize(vec3((a.g + b.g) * .16 / (1. + grain), 1., (a.b + b.b) * .16 / (1. + grain)));
+float fr = .02 + .98 * pow(1. - max(dot(N, V), 0.), 5.), silt = texture(uPatch, P / 71. - uWind * uTime * .003).r;
+diffuseColor.rgb = mix(vec3(.165, .118, .07), vec3(.115, .084, .05), silt);
+diffuseColor.a = clamp(max(mix(.5, .95, smoothstep(0., .9, vDeep)), fr), 0., 1.) * smoothstep(.01, .12, vDeep) * smoothstep(1., .72, length(P - uFlood.xy) / uFlood.w);
+gRough = .12; gN = N; gAO = 1.;
+vec3 R = reflect(-V, N); R.y = abs(R.y);
+gGlow = skyColour(R) * fr;
+`
+/** Laid out as a square of side 2 around the middle of the flood. */
+const FLOODED_VERTEX = /* glsl */ `
+vec2 at = uFlood.xy + position.xz * uFlood.w;
+vec3 transformed = vec3(at.x, uFlood.z, at.y);
+vDeep = uFlood.z - stage(at).x;
+vW = transformed;`
+
 /** Built-in lighting, fed with our own surface. `terrain` also gets the long shadows of hills. */
-export function stageMaterial(kind: 'ground' | 'water', uniforms: StageUniforms, low: boolean): THREE.MeshStandardMaterial {
+export function stageMaterial(kind: 'ground' | 'water' | 'flood', uniforms: StageUniforms, low: boolean): THREE.MeshStandardMaterial {
   const ground = kind === 'ground'
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, transparent: !ground, dithering: true })
   if (low) m.defines = { ...m.defines, STAGE_LOW: 1 }
   m.customProgramCacheKey = () => `aeon-${kind}-${low}`
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, uniforms, ground ? { uFlood: FLOOD } : {})
+    Object.assign(s.uniforms, uniforms, kind === 'flood' ? { uFlood: FLOOD } : {})
     const swap = (src: string, chunk: string, code: string): string => src.replace(`#include <${chunk}>`, code)
-    let v = s.vertexShader.replace('#include <common>', `#include <common>\n${VERTEX_HEAD}\n${ground ? 'uniform vec4 uSun; varying float vShade;' : 'uniform float uTime; uniform vec4 uSky; uniform vec2 uWind;'}`)
+    let v = s.vertexShader.replace('#include <common>', `#include <common>\n${VERTEX_HEAD}\n${ground ? 'uniform vec4 uSun; varying float vShade;' : 'uniform float uTime; uniform vec4 uSky, uFlood; uniform vec2 uWind; varying float vDeep;'}`)
     v = swap(v, 'beginnormal_vertex', 'vec3 objectNormal = vec3(0., 1., 0.);')
-    v = swap(v, 'begin_vertex', ground ? /* glsl */ `
+    v = swap(v, 'begin_vertex', kind === 'flood' ? FLOODED_VERTEX : ground ? /* glsl */ `
 vec2 at = stagePoint(), hw = stage(at);
 vec3 transformed = vec3(at.x, hw.x, at.y);
 float away = length(at - uEye.xy);
@@ -382,9 +394,9 @@ float level = sheet(at, aPatch.z / 32., hw.x), deep = clamp((level - hw.x) * .4 
 float ph = dot(at, uWind), swell = sin(ph * .11 - uTime * .9) * .6 + sin(ph * .067 + at.x * .05 - uTime * .63) * .8;
 vec3 transformed = vec3(at.x, level + swell * deep * .22 * uSky.w * step(length(at - uEye.xy), 1500.), at.y);
 vW = transformed;`)
-    let p = s.fragmentShader.replace('#include <common>', `#include <common>\n${FRAGMENT_HEAD}\n${ground ? 'uniform sampler2D uPlan; uniform vec4 uPlanRect; uniform vec3 uRock; uniform float uClear; uniform vec2 uWoods, uWind; varying float vShade;' + FLOOD_GLSL : 'uniform vec2 uWind;'}`)
+    let p = s.fragmentShader.replace('#include <common>', `#include <common>\n${FRAGMENT_HEAD}\n${ground ? 'uniform sampler2D uPlan; uniform vec4 uPlanRect; uniform vec3 uRock; uniform float uClear; uniform vec2 uWoods; varying float vShade;' : 'uniform vec2 uWind; uniform vec4 uFlood; varying float vDeep;'}`)
     p = p.replace('void main() {', 'void main() {\n  float gRough, gAO; vec3 gN, gGlow = vec3(0.);')
-    p = swap(p, 'map_fragment', ground ? GROUND : WATER)
+    p = swap(p, 'map_fragment', ground ? GROUND : kind === 'flood' ? FLOODED : WATER)
     p = swap(p, 'roughnessmap_fragment', 'float roughnessFactor = gRough;')
     p = swap(p, 'normal_fragment_begin', 'vec3 normal = normalize((viewMatrix * vec4(gN, 0.)).xyz); vec3 nonPerturbedNormal = normal;')
     p = swap(p, 'emissivemap_fragment', 'totalEmissiveRadiance += gGlow;')

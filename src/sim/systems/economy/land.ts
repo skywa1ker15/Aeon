@@ -3,7 +3,7 @@ import { clamp, clamp01, exp, log, pow } from '../../core/dmath.ts'
 import { ruggedness } from '../../core/geo.ts'
 import type { Planet, World } from '../../types.ts'
 import { gameAt, harvestGame } from '../ecology.ts'
-import { riverFlow } from '../environment-weather.ts'
+import { riverFlow, seasonalRain } from '../environment-weather.ts'
 import { G, M, O } from './goods.ts'
 import { gain, lose, use } from './stock.ts'
 import { handsForHire, isDry, make, type Season, type Turn } from './turn.ts'
@@ -122,11 +122,11 @@ export function gatherPlants(t: Turn, spare: number): void {
 }
 
 /** Ration below which people stop being choosy. */
-const DESPERATE = 0.75
+const DESPERATE = 0.6
 /** Bark, bitter roots, seaweed, snails and rodents: how much more there is to eat for people who cannot be choosy. */
-const FAMINE_FOOD = 1.7
+const FAMINE_FOOD = 1.4
 /** Worker-seasons that every person, weak, old or very young, puts into the search when there is nothing else. */
-const SEARCH = 0.3
+const SEARCH = 0.19
 /**
  * When the stores will not see people through the season, everybody goes out to look for something to eat. This does not depend
  * on the strength of the workers, so hunger cannot starve the very labour that would end it.
@@ -139,13 +139,20 @@ export function scrounge(t: Turn): void {
 /** Soil water that ditches add beside a river, fading once it carries less than the smallest stream on the map. */
 const irrigation = (w: World, c: number): number => (w.planet.river[c] > 0.5 ? 0.35 * Math.min(1, 2 * riverFlow(w, c)) : 0)
 
+/** Rain of the season against its normal from which a crop does well, and at which it withers in the field whatever the deeper soil still holds. */
+const RAIN_ENOUGH = 0.85, RAIN_TOO_LITTLE = 0.2
+/** 0..1 share of a rain-fed crop lost to a dry growing season. */
+const rainMissed = (w: World, c: number): number => clamp01((RAIN_ENOUGH - (w.planet.rain[c] + 20) / (seasonalRain(w, c, w.tick) + 20)) / (RAIN_ENOUGH - RAIN_TOO_LITTLE))
+
 /** 0..1 how well crops do in a cell this season. A river waters irrigated fields through a dry spell. */
 function cropGrowth(season: Season, c: number, irrigated: boolean): number {
   const w = season.ctx.w, p = w.planet, temp = p.temp[c] / 100
   const warmth = clamp01((temp - 2) / 14) * clamp01((44 - temp) / 11)
   if (warmth <= 0) return 0
   const wet = p.moisture[c] + (irrigated ? irrigation(w, c) : 0)
-  return p.soil[c] * warmth * clamp01((wet - 0.1) / 0.45) * w.rules.photosynthesis * (1 - 0.5 * p.pollution[c]) * (season.spoilt.get(c) ?? 1)
+  // A running ditch replaces most of the rain that failed.
+  const withered = Math.max(1 - (season.parched.get(c) ?? 1), rainMissed(w, c)) * (irrigated ? 1 - 2 * irrigation(w, c) : 1)
+  return p.soil[c] * warmth * clamp01((wet - 0.1) / 0.45) * w.rules.photosynthesis * (1 - 0.5 * p.pollution[c]) * (season.spoilt.get(c) ?? 1) * (1 - withered)
 }
 
 /** Land one unit of farm labour can work. Only tools and machines stretch it; better methods raise the yield of the land. */
@@ -230,7 +237,7 @@ export function herd(t: Turn): void {
   let grass = 0
   for (let i = 0; i < near.length; i++) {
     const c = near[i]
-    if (isDry(w, c)) grass += (i ? 0.6 : 1) * p.vegetation[c] * (1 - 0.8 * p.forest[c]) * (1 - p.farmed[c]) * (season.spoilt.get(c) ?? 1)
+    if (isDry(w, c)) grass += (i ? 0.6 : 1) * p.vegetation[c] * (1 - 0.8 * p.forest[c]) * (1 - p.farmed[c]) * (season.spoilt.get(c) ?? 1) * (season.parched.get(c) ?? 1)
   }
   // Farmers also keep animals on stubble and fodder.
   const pasture = grass * PASTURE + 0.6 * s.labor[O.farmer] * s.mods[M.herd] + 1

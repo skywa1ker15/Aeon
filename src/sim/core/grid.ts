@@ -105,21 +105,44 @@ export function eachNeighbor(g: Grid, cell: number, fn: (n: number) => void): vo
 
 /** Cells within `rings` steps of `cell` (including it), in breadth-first order. */
 export function cellsWithin(g: Grid, cell: number, rings: number, passable?: (c: number) => boolean): number[] {
-  const out = [cell]
-  const seen = new Set(out)
+  const out = [cell], { neighbors } = g
+  // The cells listed so far, in an open hash table that stays at most a quarter full: far quicker than a Set for the usual handful of rings.
+  let size = 128
+  while (size < 12 * rings * (rings + 1) + 4 && size < 4 * g.count) size *= 2
+  const seen: number[] = new Array<number>(size).fill(-1), mask = size - 1
+  seen[cell & mask] = cell
   let from = 0
-  for (let r = 0; r < rings; r++) {
+  for (let r = 0; r < rings && from < out.length; r++) {
     const to = out.length
     for (let i = from; i < to; i++) {
-      eachNeighbor(g, out[i]!, (n) => {
-        if (seen.has(n) || (passable && !passable(n))) return
-        seen.add(n)
+      const at = out[i]! * MAX_NEIGHBORS
+      for (let k = 0; k < MAX_NEIGHBORS; k++) {
+        const n = neighbors[at + k]!
+        if (n < 0) continue
+        let slot = n & mask
+        while (seen[slot] !== -1 && seen[slot] !== n) slot = (slot + 1) & mask
+        if (seen[slot] === n || (passable && !passable(n))) continue
+        seen[slot] = n
         out.push(n)
-      })
+      }
     }
     from = to
   }
   return out
+}
+
+const discs = new WeakMap<Grid, Map<number, readonly number[]>>()
+/** The same for up to three rings without obstacles, for callers that only read. A pure function of the grid, so it is cached: every settlement asks about its surroundings many times a year. */
+export function disc(g: Grid, cell: number, rings: number): readonly number[] {
+  let known = discs.get(g)
+  if (!known) discs.set(g, (known = new Map()))
+  const key = cell * 4 + rings
+  let cells = known.get(key)
+  if (!cells) {
+    if (known.size > 40_000) known.clear()
+    known.set(key, (cells = cellsWithin(g, cell, rings)))
+  }
+  return cells
 }
 
 /** Nearest cell to a unit direction. Greedy walk from `start`; exact on this convex mesh. */

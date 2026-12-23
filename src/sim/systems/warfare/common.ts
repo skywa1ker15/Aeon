@@ -1,10 +1,12 @@
 /** Shared vocabulary of the warfare system: indices, sides, lookups and wording. */
 import {
-  BUILDINGS, CULTURE_AXES, FLAG, GOODS, MODS, N_PERSONALITY, N_SKILLS, N_TRAITS, PERSONALITY, SKILLS, TRAITS,
+  ACTIONS, BUILDINGS, CULTURE_AXES, FLAG, GOALS, GOODS, MODS, N_PERSONALITY, N_SKILLS, N_TRAITS, OCCUPATIONS, PERSONALITY, SKILLS, TRAITS,
 } from '../../constants.ts'
 import type { Building, CultureAxis, DeathCause, Good, Law, Mod, PersonalityTrait } from '../../constants.ts'
 import { cellSizeKm, distanceKm, ruggedness } from '../../core/geo.ts'
 import type { Army, Civ, Settlement, SimContext, War, World } from '../../types.ts'
+import { depositsNear } from '../economy.ts'
+import { rulerOf } from '../politics/regent.ts'
 
 export const GOOD = Object.fromEntries(GOODS.map((g, i) => [g, i])) as Record<Good, number>
 export const MOD = Object.fromEntries(MODS.map((m, i) => [m, i])) as Record<Mod, number>
@@ -62,11 +64,16 @@ export const followedByDiplomacy = (war: War): boolean => war.kind === 'intersta
 export const axis = (w: World, cultureId: number, a: CultureAxis): number => w.cultures.get(cultureId)?.axes[AXIS[a]] ?? 0.5
 export const hasLaw = (civ: Civ, law: Law): boolean => civ.laws.some((l) => l.law === law)
 export const trait01 = (w: World, row: number, k: PersonalityTrait): number => w.people.personality[row * N_PERSONALITY + PERSON[k]]! / 255
-/** Leader's temperament, 0.5 when the seat is empty. */
+/** Temperament of whoever rules, the regent for a child; 0.5 when the seat is empty. */
 export function leaderTrait(w: World, civ: Civ, k: PersonalityTrait): number {
-  const r = w.people.row(civ.leaderId)
+  const r = w.people.row(rulerOf(w, civ))
   return r >= 0 && !w.people.dead[r] ? trait01(w, r, k) : 0.5
 }
+/** How well a standing army is kept up, 0 none .. 1: the strength of the institution that drills and pays it between wars. */
+export const standingArmy = (civ: Civ): number => civ.institutions.find((i) => i.kind === 'army')?.strength ?? 0
+/** True when the people of a place can reach a known deposit of an ore the war is fought for. */
+export const hasPrize = (w: World, war: War, s: Settlement): boolean =>
+  !!war.prize && depositsNear(w.planet, s.cell).some((d) => d.discovered && d.remaining > 0 && war.prize!.some((x) => x === d.kind))
 export const wallsOf = (s: Settlement): number => s.buildings[BUILDING.wall]!
 /** Defensive value of works around a place: 0 open .. 1 strong fortress. */
 export const fortification = (s: Settlement): number => Math.min(1, Math.min(wallsOf(s), 3) * 0.22 + Math.max(0, s.mods[MOD.defense]! - 1) * 0.2 * (wallsOf(s) > 0 ? 1 : 0.3))
@@ -82,6 +89,15 @@ export function canFight(w: World, row: number, oldest = 50): boolean {
   if (p.army[row] || p.health[row]! < 0.45 || p.dueTick[row]! >= 0 || p.flags[row]! & FLAG.captive) return false
   const age = p.ageYears(row, w.tick)
   return age >= 16 && age <= oldest
+}
+
+const SOLDIER = OCCUPATIONS.indexOf('soldier'), TRAIN = ACTIONS.indexOf('train'), FIGHT = ACTIONS.indexOf('fight'), FLEE = ACTIONS.indexOf('flee'), PROTECT_KIN = GOALS.indexOf('protect_kin')
+/** Up to `n` of `rows` who stand up when their home is attacked, first the able, the trained and the bold, and those set on protecting their kin. Who has chosen to flee is not there. */
+export function defenders(w: World, rows: readonly number[], n: number): number[] {
+  const p = w.people
+  const will = (r: number): number => fighterWorth(w, r) + (p.occupation[r] === SOLDIER ? 0.4 : 0) + (p.action[r] === TRAIN || p.action[r] === FIGHT ? 0.25 : 0) + (p.goal[r] === PROTECT_KIN ? 0.3 : 0)
+    + 0.35 * (trait01(w, r, 'aggression') + trait01(w, r, 'risk_tolerance') - 1) - 0.02 * Math.max(0, p.ageYears(r, w.tick) - 40)
+  return rows.filter((r) => p.action[r] !== FLEE && canFight(w, r, 58)).map((r) => ({ r, k: will(r) })).sort((a, b) => b.k - a.k || a.r - b.r).slice(0, Math.max(0, n)).map((x) => x.r)
 }
 
 export const km = (w: World, a: number, b: number): number => distanceKm(w.planet, a, b)

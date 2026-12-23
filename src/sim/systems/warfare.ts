@@ -14,7 +14,7 @@ import { clamp01 } from '../core/dmath.ts'
 import type { SimContext, System, War } from '../types.ts'
 import { disband, levyShare, march, roster, sendHome, sustain } from './warfare/armies.ts'
 import { wageWar, weigh } from './warfare/campaign.ts'
-import { activeWars, aliveCiv, canFight, fighterWorth, GOOD, hasLaw, isActive, living, MOD, openTheatre, placesOf, sideOf } from './warfare/common.ts'
+import { activeWars, aliveCiv, canFight, fighterWorth, GOOD, hasLaw, isActive, living, MOD, openTheatre, placesOf, sideOf, standingArmy } from './warfare/common.ts'
 import type { Theatre } from './warfare/common.ts'
 import { feelingOf, finish, negotiate, resultByScore } from './warfare/peace.ts'
 import type { WarResult } from './warfare/peace.ts'
@@ -92,7 +92,8 @@ function census(t: Theatre): void {
       strength += worth * force * arms
     }
     civ.soldiers = soldiers
-    civ.militaryStrength = Math.round(strength * 10) / 10
+    // Drill, pay and officers kept up between wars make the same people worth more in the field.
+    civ.militaryStrength = Math.round(strength * (1 + 0.2 * standingArmy(civ)) * 10) / 10
     if (!w.wars.find((x) => isActive(x) && sideOf(x, civ.id) >= 0)) civ.warWeariness = clamp01(civ.warWeariness - 0.05)
   }
 }

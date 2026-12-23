@@ -36,7 +36,7 @@ function meeting(w: World, s: Settlement, o: Settlement, reach: number): number 
   return c < 0.01 ? 0 : d < 0.3 ? c : c * passage(w, s, o)
 }
 /** Yearly drift of speech left to itself, where 1 makes a language of its own, and yearly pull of a dialect toward what it hears around it. */
-const INNOVATION = 0.0024, LEVELLING = 0.02
+const INNOVATION = 0.0028, LEVELLING = 0.02
 
 /** Counts residents by language and keeps settlement.languageId on the majority. */
 export function refreshMajority(ctx: SimContext, s: Settlement, rows: number[]): Map<number, number> {

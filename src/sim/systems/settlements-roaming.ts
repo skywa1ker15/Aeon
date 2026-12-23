@@ -1,14 +1,14 @@
 /** Life on the move: where bands go, when they settle, when groups split off and when the last few join others. */
 import { BUILDINGS, CULTURE_AXES, MODS } from '../constants.ts'
 import { clamp01, rateToChance } from '../core/dmath.ts'
-import { cellSizeKm, distanceKm, isCoastal, isLand } from '../core/geo.ts'
+import { cellSizeKm, distanceKm, isCoastal } from '../core/geo.ts'
 import { cellAngle, findPath, MAX_NEIGHBORS } from '../core/grid.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Settlement, SimContext } from '../types.ts'
 import { reveal, knows } from './exploration.ts'
 import { speechBarrier } from './language.ts'
 import { endSettlement, eventTitle, foundSettlement, kinGroup, kmText, moveSettlement, people, relocate, reuseRuin, ruinAt, shareStock, yearText } from './settlements-records.ts'
-import { bandValue, crossesSea, fishing, has, inContact, isFree, nearestFree, neighboursAt, reachKm, searchAround, seaRangeKm, siteScore, withinKm } from './settlements-sites.ts'
+import { bandValue, crossesSea, fishing, footing, has, inContact, isFree, nearestFree, neighboursAt, reachKm, searchAround, seaRangeKm, siteScore, walkKm, withinKm } from './settlements-sites.ts'
 import type { Scratch } from './settlements-sites.ts'
 import { squeeze } from './settlements-size.ts'
 import { refreshMods } from './technology.ts'
@@ -27,6 +27,8 @@ const LAND_HUNGER = 0.007, LANDLESS = 0.025
 const PIONEERS = 0.2
 /** Pioneers who cannot count on help from home go in larger groups. */
 const PIONEER_GROUP = 36
+/** Footing up to which a band crosses a cell in one stage. Passes, ice fields and deep snow take two or three. */
+const STAGE = 1.9
 
 /** One season of a band: walk toward a goal, step to a better neighbouring cell, or stay. */
 export function roam(ctx: SimContext, x: Scratch, s: Settlement): void {
@@ -68,8 +70,10 @@ function scout(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng, floor: numb
   const step = cellSizeKm(w.planet)
   const far = Math.max(4 * step, 0.9 * reachKm(w, s))
   const boats = seaRangeKm(s.known)
-  return searchAround(w, rng, s.cell, tries, 2 * step, far, floor, (c) => bandValue(w, x, s, c, knows(w, s.mapId, c)) - 0.06 * (distanceKm(w.planet, s.cell, c) / far),
-    (c) => boats > 0 || !crossesSea(w.planet, s.cell, c))
+  return searchAround(w, rng, s.cell, tries, 2 * step, far, floor, (c) => {
+    const way = walkKm(w, s, c)
+    return way > far ? 0 : bandValue(w, x, s, c, knows(w, s.mapId, c)) - 0.06 * (way / far)
+  }, (c) => boats > 0 || !crossesSea(w.planet, s.cell, c))
 }
 
 /** A free cell near the closest community this small band knows, so that its people can marry and share work. */
@@ -106,13 +110,29 @@ function setOut(ctx: SimContext, x: Scratch, s: Settlement, goal: number): void 
 export const troubleOf = (ctx: SimContext, s: Settlement): number =>
   ctx.signals.hardship.get(s.id) ?? ctx.signals.pushFactors.get(s.id)?.eventId ?? 0
 
-/** One stage toward destCell. Boats take people over water in one go. False when there is no way on. */
+/** One stage toward destCell by the easiest way over land: round a range or through its passes, slowly where there is no other. Boats take people over water in one go. False when there is no way on. */
 function stepToward(ctx: SimContext, s: Settlement): boolean {
   const { w } = ctx
   const p = w.planet
   const g = p.grid
   const goal = s.destCell
   if (!isFree(p, goal)) return false
+  const step = footing(w), way = findPath(g, s.cell, goal, step, 400)
+  const walk = (cell: number, effort: number): boolean => {
+    const spent = (s.march ?? 0) + 1
+    if (spent < Math.ceil(effort / STAGE)) { s.march = spent; return true }
+    s.march = 0
+    return moveSettlement(ctx, s, cell)
+  }
+  if (way) {
+    let effort = 0, at = s.cell
+    for (const c of way.path) {
+      effort += step(at, c)
+      if (isFree(p, c)) return walk(c, effort)
+      at = c
+    }
+  }
+  // No way over land that people here could find: on toward the goal as far as the shore, then by boat.
   let best = -1, bd = cellAngle(g, s.cell, goal)
   for (let k = 0; k < MAX_NEIGHBORS; k++) {
     const n = g.neighbors[s.cell * MAX_NEIGHBORS + k]!
@@ -120,10 +140,8 @@ function stepToward(ctx: SimContext, s: Settlement): boolean {
     const d = cellAngle(g, n, goal)
     if (d < bd) { bd = d; best = n }
   }
-  if (best >= 0) return moveSettlement(ctx, s, best)
-  const way = findPath(g, s.cell, goal, (_, c) => (isLand(p, c) ? 1 : Infinity), 300)
-  const stage = way?.path.find((c) => isFree(p, c))
-  if (stage !== undefined) return moveSettlement(ctx, s, stage)
+  if (best >= 0) return walk(best, step(s.cell, best))
+  s.march = 0
   const from = s.cell, km = distanceKm(p, from, goal)
   if (km > seaRangeKm(s.known) || !moveSettlement(ctx, s, goal)) return false
   const cause = troubleOf(ctx, s)
@@ -142,8 +160,9 @@ function nearestContact(ctx: SimContext, x: Scratch, s: Settlement, maxKm: numbe
   let best: Settlement | null = null, bd = maxKm
   for (const t of x.list) {
     if (t.id === s.id || t.endedTick >= 0 || !withinKm(w.planet, s.cell, t.cell, bd)) continue
-    const d = distanceKm(w.planet, s.cell, t.cell)
-    if (d < bd && inContact(w, s, t) && ok(t)) { bd = d; best = t }
+    if (!inContact(w, s, t) || !ok(t)) continue
+    const way = walkKm(w, s, t.cell)
+    if (way < bd) { bd = way; best = t }
   }
   return best
 }
@@ -277,7 +296,9 @@ export function colonySite(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng,
     if (!knows(w, s.mapId, c)) return 0
     const owner = p.owner[c]!
     if (owner !== 0 && owner !== s.civId) return 0
-    return siteScore(w, c, s.known) - toll * (distanceKm(p, s.cell, c) / maxKm) - Math.min(0.3, neighboursAt(w, c, 0) / 500) - 0.4 * x.danger(c) + (x.ruin(c) ? 0.05 : 0)
+    const way = walkKm(w, s, c)
+    if (way > maxKm) return 0
+    return siteScore(w, c, s.known) - toll * (way / maxKm) - Math.min(0.3, neighboursAt(w, c, 0) / 500) - 0.4 * x.danger(c) + (x.ruin(c) ? 0.05 : 0)
   }, (c) => distanceKm(p, s.cell, c) <= boats || !crossesSea(p, s.cell, c))
   const near = (): number => look(NEARBY * step, tries, 0.1)
   const far = (): number => look(Math.max(1.5 * reachKm(w, s), Math.min(boats, 900) * (isCoastal(p, s.cell) ? 1 : 0.6)), 2 * tries, 0.05)

@@ -125,6 +125,7 @@ export function contradictedFrom(tx: Transaction, dir: string, blocks: readonly 
 }
 
 // ───────────────────────── archives of abandoned timelines
+export const ARCHIVE_FILES = ['events.json.gz', 'people.json.gz']
 /** Null when the archive no longer exists or its events cannot be read. */
 export function readArchive(tx: Transaction, dir: string, folder: string): Past | null {
   if (!folder) return null
@@ -132,8 +133,9 @@ export function readArchive(tx: Transaction, dir: string, folder: string): Past 
   return events.length > 0 ? { events, people: readList<PersonRecord>(tx, `${dir}/${folder}/people.json.gz`, unpackPeople) } : null
 }
 export function writeArchive(tx: Transaction, dir: string, folder: string, past: Past): void {
-  if (past.events.length > 0) tx.write(`${dir}/${folder}/events.json.gz`, packJson(past.events))
-  if (past.people.length > 0) tx.write(`${dir}/${folder}/people.json.gz`, packJson(packPeople(past.people)))
+  // Both are written even when empty, so that a missing one can be told from an uneventful time.
+  tx.write(`${dir}/${folder}/events.json.gz`, packJson(past.events))
+  tx.write(`${dir}/${folder}/people.json.gz`, packJson(packPeople(past.people)))
 }
 /** One entry per id, ascending; entries of the second list win. */
 export const joined = <T extends Item>(a: readonly T[], b: readonly T[]): T[] => [...new Map([...a, ...b].map((x) => [x.id, x])).values()].sort((x, y) => x.id - y.id)
@@ -175,6 +177,17 @@ export function rebuildHighlights(tx: Transaction, dir: string, blocks: readonly
 /** Whether the log holds an act of this submission. Text typed by a person cannot look like the field: its quotes are escaped. */
 export const wasApplied = (tx: Transaction, dir: string, request: string): boolean =>
   (tx.read(`${dir}/interventions.jsonl`)?.toString('utf8') ?? '').includes(`"request":${JSON.stringify(request)}`)
+/** The lines of the owner log that can be read, and the numbers of those that cannot. */
+export function readInterventions(tx: Transaction, dir: string): { lines: InterventionLine[]; bad: number[]; whole: boolean } {
+  const text = tx.read(`${dir}/interventions.jsonl`)?.toString('utf8') ?? ''
+  const lines: InterventionLine[] = [], bad: number[] = []
+  text.split('\n').forEach((l, i) => {
+    if (!l.trim()) return
+    try { const line = JSON.parse(l) as InterventionLine | null; if (typeof line?.kind === 'string') { lines.push(line); return } } catch { /* counted below */ }
+    bad.push(i + 1)
+  })
+  return { lines, bad, whole: bad.length === 0 && (text === '' || text.endsWith('\n')) }
+}
 export function appendInterventions(tx: Transaction, dir: string, lines: readonly InterventionLine[]): void {
   if (lines.length === 0) return
   const file = `${dir}/interventions.jsonl`

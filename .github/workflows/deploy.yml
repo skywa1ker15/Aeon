@@ -27,7 +27,7 @@ jobs:
     name: Build
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     # A step that takes too long fails and is reported. A job that takes too long only counts as cancelled.
@@ -46,6 +46,10 @@ jobs:
         timeout-minutes: 8
       - run: npm run typecheck
         timeout-minutes: 5
+      # New code has to pass before anyone sees it. Runs that only bring new world data use code that has passed already.
+      - run: npm test
+        if: github.event_name == 'push'
+        timeout-minutes: 20
       - run: npx vite build
         timeout-minutes: 5
         env:

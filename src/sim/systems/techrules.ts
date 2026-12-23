@@ -59,6 +59,7 @@ TECH_DEFS.forEach((d, i) => { GROUP_AT[i + 1] = GROUP_AT[i] + d.requires.length 
 const resourceBit = (r: Resource): number => 1 << RESOURCES.indexOf(r)
 const OFFERS: number[][] = TECH_DEFS.map((d) => (d.resources ?? []).map((group) => group.reduce((m, r) => m | resourceBit(r), 0)))
 const NEEDS: number[][] = TECH_DEFS.map((d) => d.needs.map((n) => PRESSURES.indexOf(n)))
+const RELIEVES: number[][] = TECH_DEFS.map((d) => (d.relieves ?? []).map((g) => GOODS.indexOf(g)))
 export const SKILL_OF = Uint8Array.from(TECH_DEFS, (d) => SKILLS.indexOf(d.skill))
 export const DIFFICULTY = Float64Array.from(TECH_DEFS, (d) => d.difficulty)
 
@@ -256,6 +257,14 @@ export function strongest(tech: number, level: Float64Array): number {
   let best = NEEDS[tech][0]
   for (const n of NEEDS[tech]) if (level[n] > level[best]) best = n
   return best
+}
+/** Price, against the usual worth, from which a good counts as scarce. Prices end at 8. */
+const SCARCE = 1.5
+/** The dearest good here that a technology would supply or replace (-1 = none is scarce), and how hard its scarcity presses, 0..0.8. */
+export function scarcity(s: Settlement, tech: number): { good: number; level: number } {
+  let good = -1, price = SCARCE
+  for (const g of RELIEVES[tech]) if (s.price[g] > price) { price = s.price[g]; good = g }
+  return { good, level: (price - SCARCE) / 8 }
 }
 
 // ───────── pace

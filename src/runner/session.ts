@@ -8,7 +8,7 @@ import type { GodCommand, HistoricalEvent, Intervention, World } from '../sim/ty
 import type { Engine } from './engine.ts'
 import { pack, packJson, plainJson, prettyJson, sha256, Transaction, unpack, writeDurable } from './files.ts'
 import {
-  appendInterventions, blockOf, blockPath, blockSpan, contradictedFrom, cutHistory, dropBlock, joined, mergeIntoBlocks, NO_COMPACTION, readArchive, readHighlights, rebuildHighlights, thinHighlights, updateConsequences,
+  appendInterventions, ARCHIVE_FILES, blockOf, blockPath, blockSpan, contradictedFrom, cutHistory, dropBlock, joined, mergeIntoBlocks, NO_COMPACTION, readArchive, readHighlights, readInterventions, rebuildHighlights, thinHighlights, updateConsequences,
   writeArchive, writeBlock, writeHighlights, type BlockKind, type CompactionCursor, type Past,
 } from './history.ts'
 import { DEFAULT_BUDGET, manageStorage, type Level } from './storage.ts'
@@ -98,13 +98,15 @@ export function readIndex(tx: Transaction, problems: string[], s?: Session): Wor
   const bytes = tx.read('index.json')
   const index = parse<WorldIndex>(bytes)
   if (index?.schema === 1 && Array.isArray(index.worlds)) return index
-  const manifests = tx.list('worlds/').filter((f) => /^worlds\/[^/]+\/manifest\.json$/.test(f)).map((f) => parse<WorldManifest>(tx.read(f))).filter((m) => m !== null)
-  if (!bytes && tx.list('worlds/').length === 0) return { schema: 1, active: '', worlds: [] }
+  const files = tx.list('worlds/')
+  const manifests = files.filter((f) => /^worlds\/[^/]+\/manifest\.json$/.test(f)).map((f) => parse<WorldManifest>(tx.read(f))).filter((m) => m?.schema === 1 && typeof m.worldId === 'string') as WorldManifest[]
+  if (!bytes && files.length === 0) return { schema: 1, active: '', worlds: [] }
   if (manifests.length === 0) throw new Error(`index.json is ${bytes ? 'unreadable' : 'missing'} and no world manifest is left to rebuild it from`)
   manifests.sort((a, b) => (a.lastSuccessAt < b.lastSuccessAt ? 1 : -1))
   if (s) s.recovered = true
   const kept = s && bytes ? keptAs(quarantine(s, 'index', 'index.json', bytes)) : ''
   problems.push(`index.json was ${bytes ? 'unreadable' : 'missing'}${kept} and has been rebuilt from ${manifests.length} world manifest(s). ${manifests.length > 1 ? 'Which world was active and which were archived is not known: the one saved last is active, and none is archived' : 'Its world is active'}`)
+  for (const id of new Set(files.map((f) => f.split('/')[1]!))) if (!manifests.some((m) => m.worldId === id)) problems.push(`The world ${id} has no readable manifest either and is no longer listed. Its files under ${worldDir(id)} were left as they are`)
   return {
     schema: 1, active: manifests[0]!.worldId,
     worlds: manifests.map((m) => ({ id: m.worldId, name: m.name, seed: m.seed, tick: m.tick, population: m.population, updatedAt: m.lastSuccessAt, archived: false })),
@@ -152,7 +154,7 @@ function readOwn<T>(s: Session, m: WorldManifest, file: string, valid: (x: T) =>
   return null
 }
 
-/** Events of a lost block that other files still hold, latest version first in rank: snapshots taken in or right after its time, the highlights, and the world itself. */
+/** Events of a lost block that other files still hold: snapshots taken in or right after its time, the highlights, and the world itself. The later source has the more complete list of consequences. */
 function stillKnown(s: Session, o: OpenWorld, from: number, to: number): HistoricalEvent[] {
   const known = new Map<number, HistoricalEvent>()
   const note = (list: readonly HistoricalEvent[]): void => { for (const e of list) if (e.id >= from && e.id <= to) known.set(e.id, e) }
@@ -200,6 +202,17 @@ export function setAside(s: Session, rel: string, bytes: Buffer, reason: string)
   }
   s.problems.push(`${file} is damaged: ${reason}${kept}. What it held of an abandoned timeline is lost`)
   return []
+}
+/** The owner log is only ever added to, so a broken line would stay in it for good, and the website could not read the rest. */
+function mendLog(s: Session, o: OpenWorld): void {
+  const rel = `${o.dir}/interventions.jsonl`, bytes = s.tx.read(rel)
+  const { lines, bad, whole } = readInterventions(s.tx, o.dir)
+  if (whole && (bytes || o.w.interventions.length === 0)) return
+  s.tx.write(rel, Buffer.from(lines.map((l) => JSON.stringify(l) + '\n').join('')))
+  if (bytes && bad.length === 0) return
+  s.recovered = true
+  s.problems.push(bytes ? `${bad.length === 1 ? 'Line' : 'Lines'} ${bad.slice(0, 10).join(', ')}${bad.length > 10 ? ' and more' : ''} of interventions.jsonl cannot be read and ${bad.length === 1 ? 'was' : 'were'} taken out${keptAs(quarantine(s, o.id, 'interventions.jsonl', bytes))}`
+    : `interventions.jsonl is missing. What the owner did is still known to the world, but the dates and notes of these ${count(o.w.interventions.length)} acts are lost`)
 }
 function remakeHighlights(s: Session, o: OpenWorld, reason: string): void {
   s.recovered = true
@@ -301,6 +314,7 @@ export function openWorld(s: Session, id: string): OpenWorld {
       for (const block of manifest[kind].blocks.filter((b) => !s.tx.exists(blockPath(dir, kind, b)))) loseBlock(s, o, kind, block, 'is missing')
     }
     if (o.w.history.landmarks.length > 0 && !s.tx.exists(`${dir}/highlights.json.gz`)) remakeHighlights(s, o, 'was missing')
+    mendLog(s, o)
     if (faults.length > 0 || older) {
       s.recovered = true
       s.problems.push(...faults, `Continued from ${c.what.charAt(0).toLowerCase()}${c.what.slice(1)} at year ${count(yearOf(o.w.tick))}`)
@@ -421,7 +435,14 @@ function switchHistory(s: Session, o: OpenWorld, to: World, why: 'recovery' | 'r
   if (fork < next && home.events.length === 0) {
     const reason = clash !== null ? 'the files held the events of another timeline and nothing says where these are' : past?.folder ? `their archive ${past.folder} is missing or damaged` : 'their archive was deleted to save space'
     m.lost.push({ kind: 'events', from: fork, to: next - 1, foundAt: s.now.toISOString(), reason })
+    s.recovered = true
     s.problems.push(`Events ${count(fork)} to ${count(next - 1)} of this timeline and the records of those who died in that time are lost: ${reason}`)
+  }
+  if (back && past && !tx.exists(`${dir}/${past.folder}/people.json.gz`)) {
+    const reason = `${past.folder}/people.json.gz is missing or damaged`
+    m.lost.push({ kind: 'people', from: 1, to: to.people.nextId - 1, foundAt: s.now.toISOString(), reason: `${reason}, which held those who died after event ${count(fork)}` })
+    s.recovered = true
+    s.problems.push(`The records of those who died in the years that came back are lost: ${reason}`)
   }
   if (m.lost.length === 0) delete m.lost
 

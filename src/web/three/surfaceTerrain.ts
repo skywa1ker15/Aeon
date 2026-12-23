@@ -38,7 +38,7 @@ export function createSurfaceTerrain(): SurfaceLayer {
   const canvas = document.createElement('canvas')
   const planTexture = new THREE.CanvasTexture(canvas)
   planTexture.flipY = false; planTexture.anisotropy = 4; planTexture.colorSpace = THREE.NoColorSpace
-  let camera: THREE.PerspectiveCamera, scene: THREE.Scene, u: StageUniforms, land: THREE.Mesh, water: THREE.Mesh
+  let camera: THREE.PerspectiveCamera, scene: THREE.Scene, u: StageUniforms, land: THREE.Mesh, water: THREE.Mesh, deluge: THREE.Mesh
   let place: Place | null = null, field: StageField | null = null, core: TerrainCore | null = null, plan: SettlementLayout | null | undefined
   let work: Generator<void> | null = null, ecoGoal: Float32Array | null = null, ecoLeft = 0, seenRev = -1, wet = 0, fresh = 0, moved = true
   const lastEye = new THREE.Vector3(Infinity), lastView = new THREE.Matrix4(), ground = new THREE.Color()
@@ -66,12 +66,15 @@ export function createSurfaceTerrain(): SurfaceLayer {
     const low = ctx.quality === 'low'
     land = new THREE.Mesh(landGeo, stageMaterial('ground', u, low))
     water = new THREE.Mesh(waterGeo, stageMaterial('water', u, low))
-    land.receiveShadow = water.receiveShadow = true
-    land.frustumCulled = water.frustumCulled = false
-    water.renderOrder = 1
-    land.visible = water.visible = false
-    land.name = 'ground'; water.name = 'water'
-    scene.add(land, water)
+    deluge = new THREE.Mesh(new THREE.PlaneGeometry(2, 2, 128, 128).rotateX(-Math.PI / 2), stageMaterial('flood', u, low))
+    land.receiveShadow = water.receiveShadow = deluge.receiveShadow = true
+    land.frustumCulled = water.frustumCulled = deluge.frustumCulled = false
+    water.renderOrder = 1; deluge.renderOrder = 2
+    land.visible = water.visible = deluge.visible = false
+    land.name = 'ground'; water.name = 'water'; deluge.name = 'flood'
+    // Its corners are moved by the shader, so a ray cannot meet it.
+    deluge.raycast = () => {}
+    scene.add(land, water, deluge)
   }
 
   // ───────── shape of the land
@@ -231,6 +234,7 @@ export function createSurfaceTerrain(): SurfaceLayer {
       f.z += (goal - f.z) * Math.min(1, dt * (flooded ? 0.5 : 0.25))
       if (!flooded && f.z < crest.z - 2.9) f.set(0, 0, 0, 0)
     }
+    deluge.visible = FLOOD.value.w > 0
     seasons(ctx)
     light(ctx)
     camera.updateMatrixWorld()
@@ -267,9 +271,9 @@ export function createSurfaceTerrain(): SurfaceLayer {
   }
 
   function dispose(): void {
-    scene.remove(land, water)
-    landGeo.dispose(); waterGeo.dispose()
-    ;(land.material as THREE.Material).dispose(); (water.material as THREE.Material).dispose()
+    scene.remove(land, water, deluge)
+    landGeo.dispose(); waterGeo.dispose(); deluge.geometry.dispose()
+    for (const m of [land, water, deluge]) (m.material as THREE.Material).dispose()
     for (const t of [u.uHeight, u.uNormal, u.uWater, u.uEco, u.uPatch, u.uDetail, u.uPlan]) t.value.dispose()
     work = null; core = null; field = null; place = null
     FLOOD.value.set(0, 0, 0, 0)

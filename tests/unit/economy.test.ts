@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { GOODS, N_GOODS, N_NEEDS, OCCUPATIONS, TECH_INDEX } from '../../src/sim/constants.ts'
-import type { Good, Occupation, Tech } from '../../src/sim/constants.ts'
+import type { Good, HazardKind, Occupation, Tech } from '../../src/sim/constants.ts'
 import { bitSet } from '../../src/sim/core/bitset.ts'
 import { cellsWithin, findPath } from '../../src/sim/core/grid.ts'
 import { createContext } from '../../src/sim/engine.ts'
+import { along, prevailingWind } from '../../src/sim/systems/disasters/weather.ts'
 import { gameAt } from '../../src/sim/systems/ecology.ts'
+import { foul } from '../../src/sim/systems/economy/smoke.ts'
+import { lookAround, survey } from '../../src/sim/systems/behaviour/survey.ts'
 import { addStock, auditStocks, carriage, economySystem, expectedFish, expectedGame, gini, takeStock } from '../../src/sim/systems/economy.ts'
 import { observe } from '../../src/sim/systems/disasters/weather.ts'
 import type { Civ, Settlement, World } from '../../src/sim/types.ts'
@@ -146,7 +149,7 @@ describe('economy', () => {
       const cell = cellsWithin(w.planet.grid, s.cell, 1).find((c) => c !== s.cell && w.planet.water[c] === 0)!
       for (const c of cellsWithin(w.planet.grid, s.cell, 1)) w.planet.forest[c] = 0.92
       if (sacredTo) w.religions.must(sacredTo).sacredCells = [{ cell, name: 'Oru Grove', why: 'x' }]
-      run(w, 60, FARMERS, () => { if (foodSecurity < 1) s.foodSecurity = foodSecurity })
+      run(w, 60, FARMERS, () => { s.foodSecurity = foodSecurity < 1 ? foodSecurity : Math.max(s.foodSecurity, 1) })
       return w.planet.forest[cell]!
     }
     expect(grove(1)).toBeCloseTo(0.92, 6)
@@ -161,11 +164,16 @@ describe('economy', () => {
     run(w, 60, FARMERS)
     const before = { price: s.price[0]!, security: s.foodSecurity }
     expect(before.security).toBeGreaterThan(0.95)
+    w.history.keys = {}
     const drought = createContext(w).emit({ type: 'drought', importance: 2, title: 'Drought in the north', description: 'No rain fell.', cause: 'A dry spell', cell: s.cell })
     w.hazards.create((id) => ({ id, kind: 'drought', cell: s.cell, cells: cellsWithin(w.planet.grid, s.cell, 3), startTick: w.tick, endTick: w.tick + 40, severity: 0.8, eventId: drought, name: 'The Long Drought' }))
     w.planet.moisture.fill(0.16)
     run(w, 10, FARMERS)
     const famine = events(w, 'famine').find((e) => e.settlements[0] === s.id)!
+    const dear = events(w, 'market').find((e) => e.settlements[0] === s.id && e.id > drought)!
+    expect(dear.causes).toContain(drought)
+    expect(dear.description).toMatch(/Food cost \d+\.\d times its usual worth/)
+    expect(dear.tick).toBeLessThanOrEqual(famine.tick)
     expect(famine.causes).toContain(drought)
     expect(famine.cause).toContain('Long Drought')
     expect(s.price[0]).toBeGreaterThan(before.price * 1.5)
@@ -281,7 +289,15 @@ describe('economy', () => {
     c.treasury = 0
     run(w, 12, { ...FARMERS, trader: 0.04 }, () => { c.treasury = 0 })
     expect(c.currency!.inflation).toBeGreaterThan(0.2)
+    expect(c.currency!.level).toBeGreaterThan(1.3)
+    expect(events(w, 'currency').at(-1)!.data['priceLevel']).toBeGreaterThan(100)
     expect(events(w, 'currency').at(-1)!.cause).toContain('250 soldiers')
+    // Once the soldiers are paid, coin that has lost nearly all its worth is replaced.
+    c.soldiers = 0
+    c.currency!.level = 1200
+    run(w, 40, { ...FARMERS, trader: 0.04 })
+    expect(c.currency!.level).toBeLessThan(5)
+    expect(events(w, 'currency').at(-1)!.title).toContain('anew')
   })
 
   it('keeps the books sound in a year when full granaries leave nobody earning anything', () => {
@@ -368,6 +384,136 @@ describe('economy', () => {
     const [x, y] = [make(), make()]
     for (const id of [1, 2]) { expect([...x.settlements.must(id).stock]).toEqual([...y.settlements.must(id).stock]); expect([...x.settlements.must(id).price]).toEqual([...y.settlements.must(id).price]) }
     expect([...x.people.wealth.subarray(0, x.people.count)]).toEqual([...y.people.wealth.subarray(0, y.people.count)])
+  })
+
+  const FACTORY_TOWN: Tech[] = [...FARM, 'iron_smelting', 'mechanics', 'steam_engine', 'coal_mining', 'factories']
+  const HANDS: Labour = { farmer: 0.2, laborer: 0.2, crafter: 0.02, engineer: 0.03 }
+  /** Cloth made in a season by a town that has every material except those left out, and its energy price in the end. */
+  const mill = (without: Good[], hands: Labour = HANDS): { cloth: number; energy: number } => {
+    const w = world(300, FACTORY_TOWN), s = w.settlements.must(1)
+    let cloth = 0
+    run(w, 12, hands, () => {
+      cloth = s.produced[good('cloth')]!
+      s.stock.fill(400)
+      s.stock[good('cloth')] = s.stock[good('energy')] = 0
+      for (const g of without) s.stock[good(g)] = 0
+    })
+    return { cloth, energy: s.price[good('energy')]! }
+  }
+  it('drives factories with the energy made in the same season, and with machines', () => {
+    const running = mill([]), dark = mill(['coal']), bare = mill(['machines', 'iron'])
+    expect(running.cloth).toBeGreaterThan(dark.cloth * 1.4)
+    expect(running.cloth).toBeGreaterThan(bare.cloth * 1.4)
+    // Without either there is still what people make by hand.
+    expect(mill(['coal', 'machines', 'iron']).cloth).toBeGreaterThan(0)
+  })
+
+  it('prices energy by what the season supplied, although nothing of it is left over', () => {
+    expect(mill([]).energy).toBeLessThan(1.3)
+    expect(mill(['coal']).energy).toBeGreaterThan(5)
+  })
+
+  it('counts homes without electronics as poorer where people know them', () => {
+    const comfort = (stock: number): number => {
+      const w = world(60, [...FARM, 'electronics']), s = w.settlements.must(1)
+      run(w, 24, FARMERS, () => { s.stock[good('electronics')] = stock })
+      return s.prosperity
+    }
+    expect(comfort(60)).toBeGreaterThan(comfort(0) + 0.02)
+  })
+
+  it('leaves people cold in winter when the wood is gone', () => {
+    const winter = (wood: number, temp: number): { fuel: number; felt: number } => {
+      const w = world(60, FARM), s = w.settlements.must(1)
+      w.planet.temp.fill(temp)
+      w.planet.forest.fill(0)
+      s.stock[good('wood')] = wood
+      run(w, 1, FARMERS)
+      const ctx = createContext(w)
+      return { fuel: s.accounts!.cold!, felt: survey(lookAround(ctx), s, ctx.residents(s.id)).cold }
+    }
+    const warm = winter(500, -800), bare = winter(0, -800)
+    expect(warm.fuel).toBe(0)
+    expect(bare.fuel).toBeGreaterThan(0.5)
+    expect(bare.felt).toBeGreaterThan(warm.felt + 6)
+    expect(winter(0, 2200).fuel).toBe(0)
+  })
+
+  it('takes the harvest of fields under ash, fire and drought, but not of those below a mountain that only smokes', () => {
+    const harvest = (kind?: HazardKind, erupted = true, irrigated = false): number => {
+      const w = world(100, irrigated ? [...FARM, 'irrigation'] : FARM), s = w.settlements.must(1), cells = cellsWithin(w.planet.grid, s.cell, 2)
+      if (irrigated) w.planet.river[s.cell] = 5
+      run(w, 40, FARMERS)
+      if (kind) w.hazards.create((id) => ({ id, kind, cell: s.cell, cells, startTick: w.tick, endTick: w.tick + 4, severity: 1, eventId: 0, name: '' }))
+      if (kind === 'eruption') w.planet.volcanoes.push({ cell: s.cell, name: '', vigor: 1, lastEruptionTick: erupted ? w.tick : 0 })
+      run(w, 1, { farmer: 0.36 })
+      return s.produced[0]!
+    }
+    const usual = harvest()
+    expect(harvest('eruption')).toBeLessThan(usual * 0.6)
+    expect(harvest('eruption', false)).toBeCloseTo(usual)
+    expect(harvest('wildfire')).toBeLessThan(usual * 0.75)
+    expect(harvest('drought')).toBeLessThan(usual * 0.65)
+    expect(harvest('drought', true, true)).toBeGreaterThan(harvest(undefined, true, true) * 0.7)
+  })
+
+  it('spreads smoke downwind and carries waste down the river to the sea', () => {
+    const w = world(60, BAND), p = w.planet, home = w.settlements.must(1).cell, near = cellsWithin(p.grid, home, 1).slice(1)
+    const sea = p.water.indexOf(1), bay = cellsWithin(p.grid, sea, 2).filter((c) => p.water[c])
+    p.downstream[home] = near[0]!
+    p.downstream[near[0]!] = sea
+    foul(w, home, 0.4)
+    expect(p.pollution[home]).toBeCloseTo(0.2)
+    const wind = prevailingWind(p, home), byWind = [...near.slice(1)].sort((a, b) => along(p, home, b, wind) - along(p, home, a, wind))
+    expect(p.pollution[byWind[0]!]).toBeGreaterThan(p.pollution[byWind.at(-1)!]! * 2)
+    expect(bay.reduce((n, c) => n + p.pollution[c]!, 0)).toBeCloseTo(0.09)
+    expect(p.pollution.reduce((a, b) => a + b, 0)).toBeCloseTo(0.4)
+    // Ground that is full hands the rest on.
+    foul(w, home, 6)
+    expect(p.pollution[home]).toBe(1)
+    expect(p.pollution[byWind[0]!]).toBeGreaterThan(0.8)
+    expect(Math.max(...p.pollution)).toBeLessThanOrEqual(1)
+  })
+
+  it('pays the taxes of an occupied town to the power that holds it', () => {
+    const paid = (held: boolean): [own: number, holder: number] => {
+      const w = world(150, FARM), [a, b] = [w.settlements.must(1), w.settlements.must(2)], own = civ(w, a), holder = civ(w, b)
+      b.population = 0
+      for (let r = 0; r < w.people.count; r++) if (w.people.settlement[r] === b.id) w.people.settlement[r] = 0
+      if (held) a.occupierId = holder.id
+      run(w, 4, FARMERS)
+      return [own.treasury, holder.treasury]
+    }
+    const [free, none] = paid(false), [lost, won] = paid(true)
+    expect(free).toBeGreaterThan(1)
+    expect(none).toBe(0)
+    expect(lost).toBe(0)
+    expect(won).toBeGreaterThan(free)
+  })
+
+  it('leaves the crisis of a state to politics and hands it the economic strain', () => {
+    const w = world(200, FARM), s = w.settlements.must(1), nation = civ(w, s, { crisis: 0.3 })
+    run(w, 40, FARMERS)
+    expect(nation.strain).toBeLessThan(0.1)
+    w.planet.moisture.fill(0.12)
+    run(w, 12, FARMERS)
+    expect(nation.strain).toBeGreaterThan(0.4)
+    expect(nation.crisis).toBe(0.3)
+  })
+
+  it('starves the poor of a crowded town in a long failure of the harvest, while a small camp gets by', () => {
+    const worst = (size: number, labour: Labour): number[] => {
+      const w = world(size, FARM), s = w.settlements.must(1)
+      w.cultures.must(s.cultureId).axes[1] = 0.9
+      run(w, 40, FARMERS)
+      w.planet.moisture.fill(0.14)
+      w.planet.vegetation.fill(0.4)
+      run(w, 6, labour, () => { w.planet.vegetation.fill(0.4) })
+      return createContext(w).residents(s.id).map((r) => w.people.needs[r * N_NEEDS]!)
+    }
+    const town = worst(300, FARMERS), camp = worst(20, FORAGERS)
+    expect(town.filter((x) => x < 110).length / town.length).toBeGreaterThan(0.3)
+    expect(camp.filter((x) => x < 110).length).toBe(0)
   })
 
   it('measures inequality as a Gini coefficient', () => {

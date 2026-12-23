@@ -1,7 +1,10 @@
 import { N_GOODS, N_OCCUPATIONS, WATER_NONE } from '../../constants.ts'
+import type { HazardKind } from '../../constants.ts'
 import { clamp, clamp01 } from '../../core/dmath.ts'
-import { cellsWithin, type Grid } from '../../core/grid.ts'
+import { distanceKm } from '../../core/geo.ts'
+import { disc } from '../../core/grid.ts'
 import type { Settlement, SimContext, World } from '../../types.ts'
+import { ashReach, isUnrest } from '../disasters/earth.ts'
 import { G, M, O, VALUE } from './goods.ts'
 import { whatPeopleKnow, type Know } from './know.ts'
 import { gain } from './stock.ts'
@@ -13,8 +16,10 @@ export interface Season {
   /** Wild plant food already taken from a cell, and the share of a cell's fields already worked. */
   gathered: Map<number, number>
   worked: Map<number, number>
-  /** Share of crops and pasture left standing in cells hit by blight, locusts or flood. */
+  /** Share of crops and pasture left standing in cells hit by blight, locusts, ash, flood, storm or fire. */
   spoilt: Map<number, number>
+  /** The same for rain-fed crops and pasture in a drought. */
+  parched: Map<number, number>
   /** Stock each place would like to hold: places x goods. */
   goals: Float64Array
   slot: Map<number, number>
@@ -55,28 +60,29 @@ export interface Turn {
   output: number
 }
 
-const reaches = new WeakMap<Grid, Map<number, readonly number[]>>()
-/** Cells within `rings`, nearest first. A pure function of the grid, so it is cached. */
-export function reach(g: Grid, cell: number, rings: number): readonly number[] {
-  let known = reaches.get(g)
-  if (!known) reaches.set(g, (known = new Map()))
-  const key = cell * 4 + rings
-  let cells = known.get(key)
-  if (!cells) known.set(key, (cells = cellsWithin(g, cell, rings)))
-  return cells
-}
+/** Cells within `rings`, nearest first. */
+export const reach = disc
+
+/** Share of crops and pasture that a hazard destroys at full strength while it lasts. A drought also dries out the soil; the share here is what withers because the rain fails while the crop is in flower. */
+const HARVEST_LOST: Partial<Record<HazardKind, number>> = { blight: 0.85, locusts: 0.8, eruption: 0.6, drought: 0.75, flood: 0.45, hurricane: 0.4, wildfire: 0.4 }
 
 export function openSeason(ctx: SimContext): Season {
   const { w } = ctx
   const places = ctx.settlements()
-  const spoilt = new Map<number, number>()
+  const spoilt = new Map<number, number>(), parched = new Map<number, number>()
   for (const h of w.hazards) {
-    const harm = h.kind === 'blight' ? 0.85 : h.kind === 'locusts' ? 0.8 : h.kind === 'flood' ? 0.45 : h.kind === 'hurricane' ? 0.4 : 0
-    if (!harm || h.startTick > ctx.tick || (h.endTick >= 0 && h.endTick < ctx.tick)) continue
-    for (const c of h.cells) spoilt.set(c, Math.min(spoilt.get(c) ?? 1, 1 - harm * clamp01(h.severity)))
+    const harm = HARVEST_LOST[h.kind] ?? 0
+    // A mountain that only smokes has dropped no ash yet.
+    if (!harm || h.startTick > ctx.tick || (h.endTick >= 0 && h.endTick < ctx.tick) || (h.kind === 'eruption' && isUnrest(w, h))) continue
+    for (const c of h.cells) {
+      // Ash lies thick near the vent and thins out with distance.
+      const depth = h.kind === 'eruption' ? clamp(1.2 - distanceKm(w.planet, c, h.cell) / ashReach(h.severity), 0.1, 1) : 1
+      const left = h.kind === 'drought' ? parched : spoilt
+      left.set(c, Math.min(left.get(c) ?? 1, 1 - harm * depth * clamp01(h.severity)))
+    }
   }
   return {
-    ctx, places, spoilt, gathered: new Map(), worked: new Map(), goals: new Float64Array(places.length * N_GOODS), slot: new Map(places.map((s, i) => [s.id, i])), leaders: new Map(),
+    ctx, places, spoilt, parched, gathered: new Map(), worked: new Map(), goals: new Float64Array(places.length * N_GOODS), slot: new Map(places.map((s, i) => [s.id, i])), leaders: new Map(),
     share: new Float64Array(8), earned: new Float64Array(N_OCCUPATIONS),
   }
 }

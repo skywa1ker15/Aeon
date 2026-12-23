@@ -12,7 +12,7 @@ import { learnFromLife, pursue, reflect } from './behaviour/minds.ts'
 import { troubleEvent } from './behaviour/notable.ts'
 import { lookAround, survey } from './behaviour/survey.ts'
 import type { Outlook, Survey } from './behaviour/survey.ts'
-import { chooseAction, grow, settleOccupation, work } from './behaviour/work.ts'
+import { chooseActions, grow, settleOccupations, work } from './behaviour/work.ts'
 
 function run(ctx: SimContext): void {
   const q = lookAround(ctx)
@@ -23,35 +23,31 @@ function run(ctx: SimContext): void {
   }
 }
 
+/** Everyone feels, then everyone finds their work, then all do it; last, a quarter of them live their yearly round with others. */
 function season(q: Outlook, v: Survey): void {
-  const { ctx } = q
-  const { tick } = ctx
-  const p = ctx.w.people
-  const rng = ctx.rng(`behaviour:${v.s.id}`)
-  const sum: Discontent = { hunger: 0, danger: 0 }
-  for (let i = 0; i < v.rows.length; i++) {
-    const r = v.rows[i]
-    const age = (tick - p.bornTick[r]) / 4
-    feel(q, v, r, age, sum)
-    if (age < v.adultAge) grow(q, v, r, age, rng)
-    else {
-      settleOccupation(q, v, r, age, rng)
-      p.action[r] = chooseAction(q, v, r, age, rng.u32())
-      work(q, v, r, age, p.action[r], rng)
-    }
-    if (age >= 4 && (p.id[r] & 3) === (tick & 3)) {
-      learnFromLife(q, r)
-      reflect(q, v, r, age, mingle(q, v, r, i, age, rng))
-      pursue(q, v, r, age, rng)
-    }
+  const { tick } = q.ctx, { rows } = v
+  const { bornTick, id } = q.ctx.w.people
+  const rng = q.ctx.rng(`behaviour:${v.s.id}`)
+  const sum = feel(q, v)
+  grow(q, v, rng)
+  settleOccupations(q, v, rng)
+  chooseActions(q, v, rng)
+  work(q, v, rng)
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]
+    if ((id[r] & 3) !== (tick & 3)) continue
+    const age = (tick - bornTick[r]) / 4
+    if (age < 4) continue
+    learnFromLife(q, r)
+    reflect(q, v, r, age, mingle(q, v, r, i, age, rng))
+    pursue(q, v, r, age, rng)
   }
   complain(q, v, sum)
 }
 
 /** Dissatisfaction becomes reasons to leave, which settlements turns into moves. */
-function complain(q: Outlook, v: Survey, sum: Discontent): void {
-  const n = v.rows.length
-  const hunger = sum.hunger / n, danger = sum.danger / n, crowding = 0.6 * v.crowding + 0.3 * q.density, oppression = v.oppression
+function complain(q: Outlook, v: Survey, { hunger, danger }: Discontent): void {
+  const crowding = 0.6 * v.crowding + 0.3 * q.density, oppression = v.oppression
   if (hunger + danger + crowding + oppression < 0.05) return
   const all = q.ctx.signals.pushFactors
   let push = all.get(v.s.id)

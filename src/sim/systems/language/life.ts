@@ -14,8 +14,10 @@ import { capitalise, wordDistance } from './phonology.ts'
 const SPLIT = 1
 /** Related languages closer than this are one language again. */
 const MERGE = 0.13
-/** Fewest speakers that can carry a language of their own at a split. */
-const MIN_SPEAKERS = 12
+/** Fewest speakers that can carry a language of their own at a split, and the share of the old one's speakers it takes. */
+const MIN_SPEAKERS = 12, MIN_SHARE = 0.08
+/** Yearly chance that speakers who can no longer follow the rest come to count their speech as a language. It takes generations. */
+const RECOGNISED = 0.02
 
 const years = (ticks: number): number => Math.floor(ticks / 4)
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
@@ -36,7 +38,7 @@ export function languageYear(ctx: SimContext, l: Language, scope: YearScope): vo
   const places = scope.settlements.filter((s) => s.languageId === l.id && s.population > 0)
   if (places.length) {
     keepStandard(w, l, places)
-    split(ctx, l, places)
+    split(ctx, l, places, rng)
   }
   const literacy = places.length ? places.reduce((x, s) => x + literacyOf(s, l) * s.population, 0) / places.reduce((x, s) => x + s.population, 0) : 0
   const drift = w.config.rates.culturalDrift * (0.8 + 60 / (100 + l.speakers))
@@ -53,7 +55,13 @@ function keepStandard(w: World, l: Language, places: Settlement[]): void {
   const present = places.find((s) => s.id === l.standardId)
   if (!present || present.population < 0.25 * biggest.population) {
     const base = l.dialects.find((d) => d.settlementId === biggest.id)?.divergence ?? 0
-    for (const d of l.dialects) d.divergence = Math.abs(d.divergence - base)
+    // Two dialects that both changed may have changed alike or each in its own way. The farther apart they are spoken, the less they share.
+    const at = new Map(places.map((s) => [s.id, s]))
+    for (const d of l.dialects) {
+      const s = at.get(d.settlementId)
+      const apart = s ? Math.min(1, crowKm(w, s.cell, biggest.cell) / 400) * (s.civId > 0 && s.civId === biggest.civId ? 0.5 : 1) : 0
+      d.divergence = Math.min(1, Math.abs(d.divergence - base) + Math.min(d.divergence, base) * apart)
+    }
     if (present) l.dialects.push({ name: `${present.name} speech`, settlementId: present.id, divergence: base })
     l.standardId = biggest.id
   }
@@ -63,29 +71,19 @@ function keepStandard(w: World, l: Language, places: Settlement[]): void {
     ?? { name: `${s.name} speech`, settlementId: s.id, divergence: known.get(s.parentId)?.divergence ?? 0.05 })
 }
 
-/** The seed and every strongly divergent place that lies nearer to this growing group than to those who still keep close to the standard. */
-function breakaway(w: World, l: Language, places: Settlement[], seed: Settlement): Settlement[] {
-  const far = new Set(l.dialects.filter((d) => d.divergence >= SPLIT * 0.6).map((d) => d.settlementId))
-  const loyal = places.filter((s) => !far.has(s.id)), group = [seed]
-  let open = places.filter((s) => s !== seed && far.has(s.id)).map((s) => ({ s, home: Math.min(...loyal.map((o) => crowKm(w, s.cell, o.cell))), km: Infinity }))
-  for (let at = 0; at < group.length; at++) {
-    for (const x of open) x.km = Math.min(x.km, crowKm(w, x.s.cell, group[at]!.cell))
-    for (const x of open) if (x.km < x.home) group.push(x.s)
-    open = open.filter((x) => x.km >= x.home)
-  }
-  return group
-}
-
-/** When a dialect can no longer be followed by the rest, it and the places around it that changed with it become a daughter language. */
-function split(ctx: SimContext, l: Language, places: Settlement[]): void {
+/** When speech somewhere can no longer be followed by the rest, the largest such place and those that changed along with it take a language of their own. */
+function split(ctx: SimContext, l: Language, places: Settlement[], rng: Rng): void {
   const { w } = ctx
-  if (l.dialects.length === 0) return
-  const top = l.dialects.reduce((a, b) => (b.divergence > a.divergence ? b : a))
-  if (top.divergence < SPLIT) return
-  const seed = w.settlements.must(top.settlementId), standard = w.settlements.must(l.standardId!)
-  const group = breakaway(w, l, places, seed)
+  const speech = new Map(l.dialects.map((d) => [d.settlementId, d.divergence]))
+  const apartFrom = (s: Settlement): number => speech.get(s.id) ?? 0
+  const strange = places.filter((s) => apartFrom(s) >= SPLIT)
+  if (strange.length === 0 || !rng.chance(RECOGNISED * w.config.rates.culturalDrift)) return
+  const seed = strange.reduce((a, b) => (b.population > a.population ? b : a)), standard = w.settlements.must(l.standardId!)
+  // Places that have changed much follow whichever of the two is nearer; living under the same rule halves the way.
+  const way = (s: Settlement, to: Settlement): number => crowKm(w, s.cell, to.cell) * (s.civId > 0 && s.civId === to.civId ? 0.5 : 1)
+  const group = places.filter((s) => s === seed || (apartFrom(s) >= SPLIT * 0.6 && way(s, seed) < way(s, standard)))
   const rows = group.flatMap((s) => speaking(ctx, s, l.id))
-  if (rows.length < MIN_SPEAKERS || l.speakers - rows.length < MIN_SPEAKERS) return
+  if (rows.length < Math.max(MIN_SPEAKERS, MIN_SHARE * l.speakers) || l.speakers - rows.length < MIN_SPEAKERS) return
 
   const d = createLanguage(w, ctx.rng(`language:split:${l.id}`), { parentId: l.id })
   const holders = group.some((s) => hasTech(s, 'writing'))
@@ -126,12 +124,12 @@ function converge(ctx: SimContext, l: Language, places: Settlement[], rng: Rng):
   const total = places.reduce((n, s) => n + s.population, 0)
   for (const [id, n] of users) {
     const m = w.languages.get(id)
-    if (!m || m.endedTick >= 0 || m.familyId !== l.familyId || m.speakers < l.speakers || n < 0.3 * total) continue
+    if (!m || m.endedTick >= 0 || m.familyId !== l.familyId || m.speakers < l.speakers || n < 0.45 * total) continue
     const d = languageDistance(w, l.id, m.id)
     if (d > 0.45) continue
     if (d >= MERGE) {
-      // Kindred speakers in daily contact level out their differences, a word or two a year.
-      if (!rng.chance(Math.min(1, (n / total) * 1.2 * w.config.rates.culturalDrift))) continue
+      // Kindred speakers in daily contact level out their differences, a word every few years.
+      if (!rng.chance(Math.min(1, (n / total) * 0.4 * w.config.rates.culturalDrift))) continue
       const apart = CORE.filter((c) => l.lexicon[c] && m.lexicon[c] && wordDistance(l.lexicon[c], m.lexicon[c]) > 0.08)
       if (apart.length) borrowWord(w, l, m, rng.pick(apart))
       continue

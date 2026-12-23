@@ -105,7 +105,28 @@ function Life({ w, s, people }: Props) {
         {buildings.length ? <dl className="cv-counts">{buildings.map(({ n, i }) => <div key={i}><dt>{humanize(BUILDINGS[i]!)}</dt><dd>{n.toLocaleString('en')}</dd></div>)}</dl> : <Empty>{s.mobile ? 'Nothing permanent. The group carries its shelters with it.' : 'No buildings stand here.'}</Empty>}
         {living && s.works && BUILDINGS[s.works.building] && <Note>Being built now: {BUILDINGS[s.works.building]!.replaceAll('_', ' ')}.</Note>}
       </Section>
+      <Rockets w={w} s={s} />
     </>
+  )
+}
+
+/** What has left the spaceport of this place, and who is up there now. */
+function Rockets({ w, s }: { w: World; s: Settlement }) {
+  const x = w.exploration?.space?.find((o) => o.homeId === s.id)
+  if (!x) return null
+  const up = x.satellites.filter((end) => end > w.tick).length, st = x.station
+  return (
+    <Section title="Space flight">
+      <Rows rows={[
+        ['Rockets launched', x.launches.toLocaleString('en')],
+        ['Satellites at work', up > 0 ? up : 'None'],
+        ['Crews', x.flights + x.lost > 0 ? `${plural(x.flights, 'crew')} came back${x.lost > 0 ? `, ${plural(x.lost, 'person', 'people')} died` : ''}` : 'Nobody has flown yet'],
+        ['Grounded', x.groundedUntil > w.tick ? `No crew flies before ${formatDate(x.groundedUntil).toLowerCase()}` : null],
+        ['Station', st && <>{st.eventId > 0 ? <EntityLink to={{ kind: 'event', id: st.eventId }}>{st.name}</EntityLink> : st.name}, since {formatDate(st.builtTick).toLowerCase()}</>],
+        ['Aboard now', st && joined(st.crew.map((id) => <PersonRef key={id} w={w} id={id} />))],
+        ['Stores aboard', st && `For ${plural(st.supplies, 'season')}${st.trouble ? `. Nothing came last season because ${st.trouble}` : ''}`],
+      ]} />
+    </Section>
   )
 }
 

@@ -85,7 +85,14 @@ function innerLife(w: World, row: number): Pick<PersonRecord, 'ties' | 'ideology
   const ties: [number, number, number][] = []
   for (let i = row * N_RELATIONS; i < (row + 1) * N_RELATIONS; i++) if (p.relId[i]) ties.push([p.relId[i]!, p.relKind[i]!, p.relAffinity[i]!])
   ties.sort((a, b) => Math.abs(b[2]) - Math.abs(a[2]) || a[0] - b[0])
-  return { ties: ties.slice(0, KEPT_TIES), ideology: p.ideology[row]!, status: Math.round(p.status[row]! * 100) / 100, known: [...p.knowledge.subarray(row * TECH_WORDS, (row + 1) * TECH_WORDS)] }
+  return { ties: ties.slice(0, KEPT_TIES), ideology: p.ideology[row]!, status: Math.round(p.status[row]! * 100) / 100, known: part(p.knowledge, row, TECH_WORDS) }
+}
+
+/** One person's share of a strided column as a plain list. */
+function part(column: Uint8Array | Uint32Array, row: number, width: number): number[] {
+  const out: number[] = []
+  for (let i = row * width, end = i + width; i < end; i++) out.push(column[i]!)
+  return out
 }
 
 export function personRecord(w: World, row: number, cause: DeathCause | string, deathEvent: number): PersonRecord {
@@ -101,8 +108,7 @@ export function personRecord(w: World, row: number, cause: DeathCause | string, 
     mother: p.mother[row]!, father: p.father[row]!, spouse: p.spouse[row]!, children: p.children[row]!,
     birthSettlement: p.birthSettlement[row]!, settlement: p.settlement[row]!, civ: s?.civId ?? 0, culture: p.culture[row]!, language: p.language[row]!, religion: p.religion[row]!,
     occupation: p.occupation[row]!, fame: Math.round(p.fame[row]! * 100) / 100, flags: p.flags[row]!,
-    traits: [...p.traits.subarray(row * N_TRAITS, (row + 1) * N_TRAITS)], personality: [...p.personality.subarray(row * N_PERSONALITY, (row + 1) * N_PERSONALITY)],
-    skills: [...p.skills.subarray(row * N_SKILLS, (row + 1) * N_SKILLS)], memories, deathEvent,
+    traits: part(p.traits, row, N_TRAITS), personality: part(p.personality, row, N_PERSONALITY), skills: part(p.skills, row, N_SKILLS), memories, deathEvent,
     ...(isRemembered({ fame: p.fame[row]!, flags: p.flags[row]! }) && innerLife(w, row)),
   }
 }

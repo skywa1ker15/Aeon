@@ -3,7 +3,7 @@ import { BIOMES, CULTURE_AXES, TECH_INDEX, WATER_LAKE, WATER_NONE } from '../../
 import type { Biome, CultureAxis, EventType, Tech } from '../../constants.ts'
 import { bitHas } from '../../core/bitset.ts'
 import { altitude, distanceKm } from '../../core/geo.ts'
-import { cellsWithin } from '../../core/grid.ts'
+import { disc } from '../../core/grid.ts'
 import type { Rng } from '../../core/rng.ts'
 import type { Settlement, Species, World } from '../../types.ts'
 
@@ -52,7 +52,7 @@ export function survey(w: World, cell: number): Surroundings {
     beasts: [], hunter: undefined, fish: undefined, families: [], remembered: [],
   }
   let flow = 1.5, trees = 0.45
-  for (const c of cellsWithin(p.grid, cell, 3)) {
+  for (const c of disc(p.grid, cell, 3)) {
     if (p.river[c] > flow) { flow = p.river[c]; out.river = c }
     if (p.water[c] === WATER_LAKE) { if (out.lake < 0) out.lake = c }
     else if (p.water[c] !== WATER_NONE) { if (out.coast < 0) out.coast = c }

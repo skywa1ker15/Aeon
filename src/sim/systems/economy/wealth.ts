@@ -29,6 +29,8 @@ const BEST_PAID = 4
 const RETIRE = 55 * 4
 const HANDED_ON = 0.12
 const DOWRY = 0.1
+/** Part of incomes that an occupying power takes on top of its usual taxes. */
+const WAR_LEVY = 0.08
 
 /**
  * Once a year the year's output is divided among the adults, who also keep the children. Small communities share; in large
@@ -42,6 +44,8 @@ export function divideIncome(t: Turn, rows: readonly number[]): void {
   const m = adults.length
   if (m === 0) return
   const civ = s.civId ? w.civs.get(s.civId) : undefined
+  // Whoever holds the town by force collects its taxes, with a levy for the army that holds it.
+  const holder = s.occupierId && s.occupierId !== s.civId ? w.civs.get(s.occupierId) : undefined, collector = holder ?? civ
   const settled = t.know.agriculture || t.know.animal_husbandry
   const axes = w.cultures.get(s.cultureId)?.axes, money = !!civ?.currency
   // Where things are bought and sold, neighbours owe each other less; where rank counts, land and herds gather in fewer hands.
@@ -66,7 +70,7 @@ export function divideIncome(t: Turn, rows: readonly number[]): void {
   const dividend = 0.3 * Math.max(0, s.treasury)
   s.treasury -= dividend
   const total = books.output, keep = (KEEP_PER_YEAR * t.foodNeed) / m
-  const taxRate = civ ? clamp(civ.government.taxRate, 0, 0.7) : n > 150 ? 0.02 : 0
+  const taxRate = collector ? clamp(collector.government.taxRate + (holder ? WAR_LEVY : 0), 0, 0.7) : n > 150 ? 0.02 : 0
   const left = new Float64Array(m)
   let taxes = 0, spare = 0, lacking = 0
   for (let i = 0; i < m; i++) {
@@ -98,7 +102,7 @@ export function divideIncome(t: Turn, rows: readonly number[]): void {
     if (i >= next && taken < sample.length) { sample[taken++] = wealth[r] + HOUSEHOLD; next += step }
   }
   s.treasury += feasts
-  if (civ) { civ.treasury += 0.75 * taxes; s.treasury += 0.25 * taxes } else s.treasury += taxes
+  if (collector) { collector.treasury += 0.75 * taxes; s.treasury += 0.25 * taxes } else s.treasury += taxes
   s.inequality += 0.5 * (gini(sample.subarray(0, taken)) - s.inequality)
 }
 

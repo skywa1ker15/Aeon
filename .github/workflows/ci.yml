@@ -36,6 +36,26 @@ jobs:
       - run: npm run test:integration
       - run: npx vite build
 
+  # Builds the site, publishes a small real world into it as the workflows do, and checks in a browser that the pages
+  # work, that the planet and a settlement are drawn, and that nothing is ever written to the server.
+  browser:
+    name: Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      # The test server only starts when there is a site to serve. The tests then build it again with their own world.
+      - run: npx vite build
+      - run: npm run test:e2e
+
   long:
     name: Thousands of years
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

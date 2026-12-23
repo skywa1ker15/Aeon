@@ -353,7 +353,7 @@ export const REALM_POWERS: Power[] = [
       g.legitimacy = Math.max(g.legitimacy, 0.95)
       g.stability = Math.max(g.stability, 0.95)
       g.corruption = Math.min(g.corruption, 0.02)
-      c.crisis = 0
+      c.crisis = c.strain = 0
       c.warWeariness = 0
       if (c.currency) c.currency.inflation = Math.min(c.currency.inflation, 0.02)
       const towns = membersOf(a.w, c.id)

@@ -3,7 +3,7 @@
  *   src/web/dev/globePlanet.html?views=dist:3,lon:40;find:coast,dist:1.15,tilt:50&cols=2&quality=medium
  * Page options: seed, level, towns=0, season=-1..1 (northern winter to summer), quality, cols, sky=1, steps (world updates before the pictures).
  * View options: lat, lon, dist (degrees, planet radii), tilt (degrees away from straight down), saz, sel (sun, degrees from the camera's meridian and equator),
- *   climate=temperature|rain|biome|vegetation, find=river|peak|coast|desert|ice|town (look at such a place instead of lat, lon)
+ *   climate=temperature|rain|biome|vegetation, find=river|peak|coast|desert|ice|town|port (look at such a place instead of lat, lon)
  */
 import * as THREE from 'three'
 import { bareWorld } from '../../../tests/helpers.ts'
@@ -60,6 +60,7 @@ const wants: Record<string, (c: number) => number> = {
   coast: (c) => { let sea = 0; eachNeighbor(g, c, (n) => { if (p.water[n]) sea++ }); return p.water[c] === 0 && sea === 3 && p.tempMean[c]! > 1800 ? p.precip[c]! : -1 },
   desert: (c) => (p.biome[c] === BIOMES.indexOf('desert') ? p.tempMean[c]! : -9999), ice: (c) => (p.water[c] === 1 && p.temp[c]! < -300 && p.temp[c]! > -900 ? 1 : 0),
   town: (c) => world.settlements.get(p.settlementAt[c]!)?.population ?? 0,
+  port: (c) => { let sea = 0; eachNeighbor(g, c, (n) => { if (p.water[n]) sea++ }); return sea >= 2 ? world.settlements.get(p.settlementAt[c]!)?.population ?? 0 : 0 },
 }
 
 const views = (q.get('views') ?? 'dist:3.1').split(';').map((v) => Object.fromEntries(v.split(',').map((x) => x.split(':') as [string, string])))

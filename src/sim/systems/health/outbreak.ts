@@ -2,6 +2,7 @@
 import { exp, clamp } from '../../core/dmath.ts'
 import type { Rng } from '../../core/rng.ts'
 import type { Army, Disease, Settlement, SimContext, World } from '../../types.ts'
+import { isAloft } from '../exploration/orbit.ts'
 import { hasTech } from '../technology.ts'
 import { careAt, conditionsAt, hasLaw, immunise, isImmune, MAX_SUSCEPTIBLE, kinStrains, openness, susceptibility, vulnerability } from './care.ts'
 import type { Conditions } from './care.ts'
@@ -89,7 +90,7 @@ function transmit(w: World, rng: Rng, d: Disease, group: number[], sick: number,
     // One draw settles most residents without weighing their resistance.
     const u = rng.next()
     if (u >= force * MAX_SUSCEPTIBLE) continue
-    if (atHome && p.army[row] && fieldArmy(w, row)) continue
+    if (atHome && ((p.army[row] && fieldArmy(w, row)) || isAloft(w, p.id[row]))) continue
     if (u < 1 - exp(-force * susceptibility(w, row, d, near))) infect(w, row, d, o)
   }
 }

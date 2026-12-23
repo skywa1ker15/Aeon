@@ -252,6 +252,24 @@ describe('harm to people', () => {
 })
 
 describe('the land', () => {
+  it('spreads blight through the few percent of land that villages farm, mostly weakly and sometimes badly', () => {
+    const outbreaks = (farmed: number): number[] => {
+      const w = bareWorld(), force = new Map<number, number>()
+      w.config.rates.hazards = 5
+      // Damp, mild country with ordinary rain; nothing but pests can start here.
+      season(w)
+      for (let i = 0; i < 1600; i++) {
+        season(w, () => { w.planet.temp.fill(1700); w.planet.moisture.fill(0.75); w.planet.farmed.fill(farmed); w.planet.forest.fill(0) })
+        for (const h of w.hazards) if (h.kind === 'blight' && !force.has(h.id)) force.set(h.id, h.severity)
+      }
+      return [...force.values()]
+    }
+    const seen = outbreaks(0.05)
+    expect(seen.length).toBeGreaterThan(5)
+    expect(seen.filter((x) => x < 0.5).length).toBeGreaterThan(seen.length / 2)
+    expect(Math.max(...seen)).toBeGreaterThan(0.6)
+    expect(outbreaks(0)).toEqual([])
+  })
   it('burns dry forest but not wet forest, and kills wildlife', () => {
     const burnt = (moisture: number): { cells: number; forest: number; deer: number } => {
       const w = bareWorld()

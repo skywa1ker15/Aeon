@@ -84,7 +84,7 @@ export const ACTION_KEEP = Float64Array.from(ACTIONS, (a) => KEEP[a] ?? 0.3)
 /** Goods whose price pulls people into crafts, mines and factories. */
 const goods = (...names: Good[]): readonly number[] => names.map((g) => GOOD[g])
 export const CRAFT_GOODS = goods('tools', 'pottery', 'cloth', 'weapons', 'luxuries', 'medicine', 'books')
-export const MINE_GOODS = goods('stone', 'clay', 'salt', 'copper', 'tin', 'iron', 'gold', 'coal', 'uranium', 'rare_earth')
+export const MINE_GOODS = goods('stone', 'clay', 'salt', 'copper', 'tin', 'iron', 'gold', 'coal', 'oil', 'uranium', 'rare_earth')
 export const FACTORY_GOODS = goods('machines', 'electronics', 'energy')
 
 /** The occupation that suits a goal best; 0 = no pull. */

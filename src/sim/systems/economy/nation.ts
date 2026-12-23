@@ -10,6 +10,8 @@ import type { Season } from './turn.ts'
 const SOLDIER_PAY = 2
 /** Share of a year's output that a careful government keeps in hand. */
 const RESERVE = 0.2
+/** How far a coin's worth falls before it is replaced: old coins for one new one. */
+const WORN = 1000
 const SERIES_STEP = 20, SERIES_MAX = 600
 
 interface Totals { places: Settlement[]; people: number; output: number; before: number; hungry: number; trade: number; security: number }
@@ -71,16 +73,24 @@ function nationalYear(ctx: SimContext, civ: Civ, t: Totals): void {
   const unpaid = money(ctx, civ, t, war?.eventId ?? 0, war?.name ?? '')
   // What lies in the treasury beyond a prudent reserve is spent on granaries, roads and feasts in the towns it came from.
   const works = 0.5 * Math.max(0, civ.treasury - RESERVE * t.output)
-  if (works > 0) { civ.treasury -= works; for (const s of t.places) s.treasury += (works * s.population) / t.people }
+  if (works > 0) spend(civ, t.places.filter((s) => !s.occupierId || s.occupierId === civ.id), works)
 
-  // Strain from every side; a crisis builds faster than it heals.
+  // Economic strain from every side; it builds faster than it heals. Politics weighs it with everything else that can go wrong.
   const inflation = civ.currency?.inflation ?? 0
   const strain = clamp01(4.5 * Math.max(0, -civ.growth - 0.03) + 0.7 * (t.hungry / t.people) + 1.2 * Math.max(0, inflation - 0.15) + 0.25 * unpaid)
-  const before = civ.crisis
-  civ.crisis = clamp01(before + (strain > before ? 0.5 : 0.25) * (strain - before))
+  const before = civ.strain ?? 0, now = clamp01(before + (strain > before ? 0.5 : 0.25) * (strain - before))
+  civ.strain = now
   if (t.people < 100) return
-  if (before < 0.4 && civ.crisis >= 0.4) reportCrisis(ctx, civ, t, { inflation, unpaid, warId: war?.eventId ?? 0 })
-  else if (civ.crisis < 0.1 && civ.growth > 0.09 && t.hungry === 0 && t.output > 4.5 * t.people) reportBoom(ctx, civ, t)
+  if (before < 0.4 && now >= 0.4) reportCrisis(ctx, civ, t, { inflation, unpaid, warId: war?.eventId ?? 0 })
+  else if (now < 0.1 && civ.growth > 0.09 && t.hungry === 0 && t.output > 4.5 * t.people) reportBoom(ctx, civ, t)
+}
+
+/** Public money goes to the towns the state still holds, by their size. */
+function spend(civ: Civ, places: readonly Settlement[], amount: number): void {
+  const people = places.reduce((n, s) => n + s.population, 0)
+  if (people === 0) return
+  civ.treasury -= amount
+  for (const s of places) s.treasury += (amount * s.population) / people
 }
 
 /** Coins and what they are worth. Returns the share of soldiers' pay the treasury cannot meet. */
@@ -97,11 +107,20 @@ function money(ctx: SimContext, civ: Civ, t: Totals, warEvent: number, warName: 
   const target = clamp((2.5 * minted * banks) / Math.max(1, t.output) + 0.5 * Math.max(0, -civ.growth - 0.05) + (warEvent ? 0.03 : 0) + 0.01, 0, 3)
   const was = c.inflation
   c.inflation = Math.max(0, was + (target > was ? 0.5 : 0.35) * (target - was))
+  c.level = (c.level ?? 1) * (1 + c.inflation)
+  // Sacks of worn coin are called in once the trouble is over, or when they are worth nothing at all.
+  if (c.level >= WORN && (c.inflation < 0.1 || c.level >= WORN * WORN)) {
+    ctx.emit({
+      type: 'currency', importance: 1, title: `${civ.name} struck the ${c.name} anew`, description: `People handed in ${WORN} old ${c.name} for one new one. Prices were written in the new coin from then on.`,
+      cause: `What cost one ${c.name} when the coinage began had come to cost ${Math.round(c.level)}`, causes: [warEvent], cell: capital(ctx.w, civ, t).cell, civs: [civ.id], people: [civ.leaderId], data: { level: Math.round(c.level) }, key: `recoinage:${civ.id}`, keyYears: 10,
+    })
+    c.level /= WORN
+  }
   if (was < 0.2 && c.inflation >= 0.2) {
     ctx.emit({
-      type: 'currency', importance: 2, title: `The ${c.name} lost its value`, description: `Prices in ${civ.name} rose ${pct(c.inflation)} in a year as ${Math.round(minted)} units' worth of new ${c.name} went into circulation.`,
+      type: 'currency', importance: 2, title: `The ${c.name} lost its value`, description: `In ${civ.name} the same goods cost ${pct(c.inflation)} more ${c.name} than a year before, as ${Math.round(minted)} units' worth of new coin went into circulation. What cost 100 when the coinage began now cost ${Math.round(100 * c.level)}.`,
       cause: `The treasury of ${civ.name} was ${Math.round(short)} units short of paying ${civ.soldiers} soldiers${warName ? ` in the ${warName}` : ''} and made up the difference with debased coin`,
-      causes: [warEvent], cell: capital(ctx.w, civ, t).cell, civs: [civ.id], people: [civ.leaderId], consequences: ['Savings lose value and merchants travel less'], data: { inflation: Math.round(100 * c.inflation) }, key: `inflation:${civ.id}`, keyYears: 30,
+      causes: [warEvent], cell: capital(ctx.w, civ, t).cell, civs: [civ.id], people: [civ.leaderId], consequences: ['Savings lose value and merchants travel less'], data: { inflation: Math.round(100 * c.inflation), priceLevel: Math.round(100 * c.level) }, key: `inflation:${civ.id}`, keyYears: 30,
     })
   }
   return unpaid * 0.4
@@ -120,7 +139,7 @@ function mintFirstCoins(ctx: SimContext, civ: Civ, t: Totals): void {
     cause: `Trade worth ${Math.round(t.trade)} units of food a year passed through ${civ.name}, more than barter could settle`, causes: [invention?.eventId ?? 0], cell: minter.cell, settlements: [minter.id], civs: [civ.id], people: [civ.leaderId],
     consequences: ['Merchants carry larger loads', 'The treasury can stretch its money in hard times'], data: { currency: name, trade: Math.round(t.trade) }, key: `currency:${civ.id}`, keyYears: 1e6,
   })
-  civ.currency = { name, sinceTick: ctx.tick, inflation: 0.01 }
+  civ.currency = { name, sinceTick: ctx.tick, inflation: 0.01, level: 1 }
   if (invention?.eventId) ctx.consequence(invention.eventId, `${civ.name} issued the ${name}`)
 }
 
@@ -134,7 +153,7 @@ function reportCrisis(ctx: SimContext, civ: Civ, t: Totals, x: { inflation: numb
   const reasons: [number, string][] = [
     [-civ.growth, `output fell ${pct(civ.growth)} in a year`],
     [t.hungry / t.people, `${t.hungry} of ${t.people} people went hungry`],
-    [x.inflation, `prices rose ${pct(x.inflation)} in a year`],
+    [x.inflation, `goods cost ${pct(x.inflation)} more ${civ.currency?.name ?? 'coin'} than a year before`],
     [0.5 * x.unpaid, `the treasury could not pay ${pct(x.unpaid)} of its soldiers' wages`],
   ]
   const why = reasons.filter(([k]) => k > 0.04).sort((a, b) => b[0] - a[0]).slice(0, 2).map(([, text]) => text)

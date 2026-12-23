@@ -1,6 +1,6 @@
 /** How a new person comes to be: genome, names, upbringing, starting skills and knowledge. */
 import {
-  CULTURE_AXES, FLAG, LOCI, N_NEEDS, N_PERSONALITY, N_SKILLS, N_TRAITS, OCCUPATIONS, PERSONALITY, SKILLS, TECH_INDEX, TECH_WORDS, TRAITS,
+  CULTURE_AXES, FLAG, LOCI, N_ANCESTRY, N_NEEDS, N_PERSONALITY, N_SKILLS, N_TRAITS, OCCUPATIONS, PERSONALITY, SKILLS, TECH_INDEX, TECH_WORDS, TRAITS,
 } from '../constants.ts'
 import type { PersonalityTrait, Skill, Tech } from '../constants.ts'
 import { bitHas } from '../core/bitset.ts'
@@ -8,7 +8,7 @@ import { clamp01 } from '../core/dmath.ts'
 import type { PeopleStore } from '../core/people.ts'
 import { hashInts, hashString, Rng } from '../core/rng.ts'
 import type { Settlement, World } from '../types.ts'
-import { conceive, express, founderGenome, founderProfile, nextLineage } from './genetics.ts'
+import { conceive, express, founderGenome, founderProfile, nextLineage, recordDescent } from './genetics.ts'
 import { familyName, personName } from './language.ts'
 
 export interface SpawnOptions {
@@ -101,6 +101,16 @@ function drawGenome(w: World, rng: Rng, o: SpawnOptions, mr: number, fr: number,
   return founderGenome(rng, founderProfile(new Rng(hashInts(w.meta.seedHash, hashString('gene pool'), culture))))
 }
 
+/** Descent is the mean of both parents'; an unknown parent counts like the known one. Odd halves go the mother's way, which favours no founding people. */
+function inheritAncestry(p: PeopleStore, row: number, mr: number, fr: number): void {
+  const to = row * N_ANCESTRY, m = (mr < 0 ? fr : mr) * N_ANCESTRY, f = (fr < 0 ? mr : fr) * N_ANCESTRY
+  if (m < 0) return
+  for (let g = 0; g < N_ANCESTRY; g++) {
+    const a = p.ancestry[m + g]!, b = p.ancestry[f + g]!
+    p.ancestry[to + g] = (a + b + (a > b ? 1 : 0)) >> 1
+  }
+}
+
 /** What a child grows up as: the parents' shared way, or the locally common one when they differ. */
 function upbringing(rng: Rng, a: number, b: number, local: number): number {
   if (a === b) return a
@@ -146,6 +156,7 @@ export function spawnPerson(w: World, rng: Rng, o: SpawnOptions): number {
   p.language[row] = language
   p.religion[row] = religion
   p.genome.set(genome, row * LOCI * 2)
+  inheritAncestry(p, row, mr, fr)
   p.personality.fill(128, row * N_PERSONALITY, (row + 1) * N_PERSONALITY)
   p.traits.fill(128, row * N_TRAITS, (row + 1) * N_TRAITS)
   express(w, row, rng)
@@ -183,6 +194,7 @@ export function spawnPerson(w: World, rng: Rng, o: SpawnOptions): number {
     if (p.isAlive(grandmother)) p.relate(row, grandmother, 'kin', 45)
   }
 
+  if (o.as === 'birth') recordDescent(w, culture, mr >= 0 ? p.culture[mr]! : 0, fr >= 0 ? p.culture[fr]! : 0)
   if (o.as === 'founder') w.ledger.founders++
   else if (o.as === 'birth') w.ledger.births++
   else w.ledger.created++

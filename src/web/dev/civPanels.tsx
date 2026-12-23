@@ -47,7 +47,7 @@ function richWorld(): World {
   p.flags[205]! |= FLAG.leader
   p.bornTick[205] = w.tick - 51 * 4
   const a = civ('Kingdom of Orun', 'Oru', 0xc48a4a, 1, {
-    leaderId: head, overlordId: 0, soldiers: 48, warWeariness: 0.34, treasury: 418.2, crisis: 0.22, currency: { name: 'shell mark', sinceTick: 3010, inflation: 0.034 },
+    leaderId: head, overlordId: 0, soldiers: 48, warWeariness: 0.34, treasury: 418.2, crisis: 0.22, currency: { name: 'shell mark', sinceTick: 3010, inflation: 0.034, level: 2.36 },
     leaders: [
       { personId: 90001, name: 'Sera Oruk', fromTick: 1250, toTick: 1398, how: 'united the river camps', end: 'died of old age' }, { personId: 90002, name: 'Dano Oruk', fromTick: 1398, toTick: 1610, how: 'inherited from Sera Oruk', end: 'killed in battle' },
       { personId: 90003, name: 'Mirel Tasso', fromTick: 1610, toTick: 1980, how: 'chosen by the council', end: 'overthrown' }, { personId: 90004, name: 'Joren Oruk', fromTick: 1980, toTick: 2600, how: 'seized the throne', end: 'died of illness' },
@@ -59,7 +59,7 @@ function richWorld(): World {
     ideologyId: 1,
   })
   const b = civ('Teva League', 'Tevi', 0x6f9fb0, 2, { kind: 'league', militaryStrength: 180, soldiers: 60, leaderId: rival })
-  const c = civ('Free Marches', 'Marcher', 0x8f7fb0, 0, { kind: 'tribe', parentId: 1, capitalId: 0 })
+  const c = civ('Free Marches', 'Marcher', 0x8f7fb0, 0, { kind: 'tribe', parentId: 1, capitalId: 0, touch: { tick: 3300, how: 'route', civId: 2 }, isolated: { tick: 3380, cause: 'The last trade with Teva League had stopped in year 825, and the sea lay between them', eventId: 0 } })
   const d = civ('Sarn Chiefdom', 'Sarn', 0x7f9a6a, 0, { kind: 'chiefdom', foundedTick: 1500, endedTick: 2912, endCause: 'its last villages were absorbed by the Kingdom of Orun after nine years of drought', leaders: [{ personId: 90010, name: 'Pell Sarn', fromTick: 1500, toTick: 2912, how: 'led the founding families', end: 'fled when the chiefdom fell' }] })
   TECHS.slice(0, 34).forEach((_, i) => { bitSet(a.known, i); if (i < 26) bitSet(b.known, i); if (i < 9) bitSet(c.known, i); bitSet(d.known, i % 20) })
   for (const t of ['writing', 'sail', 'calendar', 'wheel', 'bronze', 'masonry', 'mathematics'] as const) bitSet(b.known, TECH_INDEX[t])
@@ -100,6 +100,11 @@ function richWorld(): World {
     ev(1, 1250, 4, 'civ_founded', 'The river camps unite as the Kingdom of Orun'), ev(2, 2044, 2, 'law', 'Orun begins to tax its harvests'), ev(3, 2400, 2, 'raid', 'Tevan raiders drive off cattle near Halm'), ev(4, 3520, 2, 'treaty', 'Orun and the Free Marches sign the Pact of Halm'),
     ev(5, 3600, 3, 'war_declared', 'Orun marches to reopen the salt road'), ev(6, 3643, 3, 'drought', 'The Long Dry settles over the Orun valley'), ...Array.from({ length: 34 }, (_, i) => ev(7 + i, 3500 + i * 4, i % 3 ? 0 : 1, i % 2 ? 'birth' : 'market', i % 3 ? 'A child is born in Orun' : 'Grain prices rise in Orun')),
   ])
+  // `space` in the address gives the first town a spaceport and a station.
+  if (q.has('space')) w.exploration = { nextId: 1, parties: [], firsts: {}, space: [{
+    homeId: 1, portEventId: 0, satelliteEventId: 0, accidentEventId: 0, launches: 41, flights: 6, lost: 2, satellites: [w.tick + 8, w.tick + 30], groundedUntil: w.tick + 6,
+    station: { name: 'Toraror', eventId: 3, builtTick: w.tick - 26, crew: [p.id[230]!, p.id[240]!, p.id[250]!], crewSince: w.tick - 5, supplies: 2, trouble: 'Orun was under siege', troubleCauses: [], archive: new Uint32Array(4) },
+  }] }
   return w
 }
 

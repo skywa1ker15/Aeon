@@ -118,7 +118,7 @@ export function createSurfaceFlora(): SurfaceLayer {
     climateMap.minFilter = climateMap.magFilter = linear ? THREE.LinearFilter : THREE.NearestFilter
     climateMap.needsUpdate = true
     shared = {
-      uAtlas: { value: atlas.texture }, uAtlasSize: { value: p.atlas }, uPal: { value: palette }, uTime: { value: 0 }, uWind: { value: new THREE.Vector3(0.8, 0.6, 0.3) }, uCam: { value: new THREE.Vector3() },
+      uAtlas: { value: atlas.texture }, uAtlasSize: { value: p.atlas }, uPal: { value: palette }, uTime: { value: 0 }, uWind: { value: new THREE.Vector3(0.8, 0.6, 0.3) }, uCam: { value: new THREE.Vector3() }, uRoom: { value: 0 },
       uSeason: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 1, 1, 0)) }, uClimate: { value: climateMap }, uClimRect: { value: new THREE.Vector3(0, 0, 1 / 6000) },
     }
     disposables.push(atlas.texture, palette, climateMap)
@@ -318,6 +318,7 @@ export function createSurfaceFlora(): SurfaceLayer {
     if (under.aim(camPos.x, camPos.z, version, dirty) || moved) listed = false
     dirty = false
     const high = camPos.y - site.field.heightAt(camPos.x, camPos.z)
+    shared.uRoom.value = THREE.MathUtils.smoothstep(high, 3.5, 9)
     // Streaming: what is under the camera first, a few milliseconds per frame.
     const limit = start + Math.max(rush > 0 ? 24 : 6, gap * 0.25)
     let built = false, farBuilt = horizonMoved

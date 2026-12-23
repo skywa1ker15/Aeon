@@ -6,7 +6,7 @@ import { adjustOpinion, relationOf, treatyBetween } from '../diplomacy.ts'
 import { addStock, takeStock } from '../economy.ts'
 import { warAppetite } from '../politics.ts'
 import { declareWar } from './declare.ts'
-import { aliveCiv, atWar, axis, canFight, count, fighterWorth, fortification, GOOD, km, living, MOD, openTheatre, roundRandom, sideOf, slay } from './common.ts'
+import { aliveCiv, atWar, axis, canFight, count, defenders, fighterWorth, fortification, GOOD, km, living, MOD, openTheatre, roundRandom, sideOf, slay } from './common.ts'
 import type { Theatre } from './common.ts'
 
 /** Distance a raiding party covers and still gets its loot home, on foot. */
@@ -71,7 +71,7 @@ export function raid(t: Theatre, s: Settlement, x: Settlement, why: string, caus
   if (party.length < 3) return 0
   const leader = party.reduce((a, b) => (p.status[b]! > p.status[a]! ? b : a))
   const seen = rng.chance(clamp(0.45 - 0.25 * w.planet.forest[x.cell]! + 0.35 * fortification(x) + x.population / 1500, 0.15, 0.9))
-  const guards = seen ? ctx.residents(x.id).filter((r) => canFight(w, r, 58)).slice(0, Math.ceil(party.length * 1.4)) : []
+  const guards = seen ? defenders(w, ctx.residents(x.id), Math.ceil(party.length * 1.4)) : []
   const worth = (rows: number[]): number => rows.reduce((n, r) => n + fighterWorth(w, r), 0.1)
   const edge = seen ? log((worth(party) * s.mods[MOD.attack]!) / (worth(guards) * x.mods[MOD.defense]! * (1 + fortification(x)))) + rng.normal(0.1, 0.5) : 1
   const success = edge > 0

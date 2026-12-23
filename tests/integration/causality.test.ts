@@ -33,6 +33,8 @@ describe('drought', () => {
       foodDry += dry.settlements.get(target.id)!.produced[0]!
     }
     expect(foodDry).toBeLessThan(foodCalm)
+    // Even the worst drought where most of humanity lives leaves most people alive.
+    expect(dry.people.count).toBeGreaterThan(0.6 * calm.people.count)
     const linked = dry.history.pending.filter((e) => e.causes.includes(id))
     const drought = dry.history.pending.find((e) => e.id === id)!
     expect(linked.length + drought.consequences.length).toBeGreaterThan(0)

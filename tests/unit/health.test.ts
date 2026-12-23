@@ -158,6 +158,21 @@ describe('health: conditions and medicine', () => {
     expect(sanitationTarget(w, s)).toBeGreaterThan(plumbed)
   })
 
+  it('keeps even a well-drained city short of clean until people know about germs', () => {
+    const w = bareWorld({ techs: ['fire', 'sanitation', 'aqueducts', 'pottery', 'masonry'] }), s = w.settlements.must(1)
+    s.population = 1500
+    s.housing = 1
+    s.buildings[BUILDINGS.indexOf('well')] = 20
+    s.buildings[BUILDINGS.indexOf('aqueduct')] = 3
+    s.buildings[BUILDINGS.indexOf('hospital')] = 3
+    s.mods[MODS.indexOf('sanitation')] = 2.3
+    const drained = sanitationTarget(w, s)
+    bitSet(s.known, TECH_INDEX.germ_theory)
+    expect(drained).toBeGreaterThan(0.45)
+    expect(drained).toBeLessThan(0.8)
+    expect(sanitationTarget(w, s)).toBeGreaterThan(Math.max(0.8, drained + 0.1))
+  })
+
   it('kills more of the hungry, and fewer where healers have medicine', () => {
     const deaths = (prepare: (w: World) => void): number => {
       const { w, d } = outbreak({ patients: 120, disease: { contagion: 0.02, lethality: 0.35 }, prepare })

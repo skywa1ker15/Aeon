@@ -11,7 +11,7 @@ import {
   aliveCiv, armiesOf, axis, BUILDING, count, foe, fortification, GOOD, hasLaw, isInternal, km, leaderTrait, listNames, markDanger, MOD, nearestPlace, peopleIn, placeAt, placesOf, roundRandom, sideIds, sideOf, slay, The, the, trait01,
 } from './common.ts'
 import type { Side, Theatre } from './common.ts'
-import { homeOf, localDefence, might, release, roster, seasonsIn, sendHome, setState, touching } from './armies.ts'
+import { CAMPAIGN_RATION, homeOf, localDefence, might, release, roster, seasonsIn, sendHome, setState, touching } from './armies.ts'
 import { fight, forceOf, siegecraft } from './battle.ts'
 
 /** Works strong enough that a place must be besieged rather than rushed. */
@@ -219,11 +219,13 @@ export function occupationSeason(t: Theatre, war: War, s: Settlement): void {
   const holder = w.civs.must(s.occupierId), own = w.civs.get(s.civId)
   markDanger(t, s, 0.12, 0.45, siegeEvent(t, war, s))
   s.unrest = Math.min(1, s.unrest + 0.03)
+  const garrison = armiesOf(w, war).find((a) => a.civId === holder.id && touching(w, a.cell, s.cell) && a.state !== 'returning')
+  // The garrison eats from the town's stores.
+  if (garrison) garrison.supplies += takeStock(ctx, s, 'food', clamp(1.5 * CAMPAIGN_RATION * garrison.soldiers.length - garrison.supplies, 0, 0.15 * s.stock[GOOD.food]!))
   const rng = ctx.rng(`war:hold:${s.id}`)
   const spirit = 0.015 + 0.06 * s.unrest + 0.05 * cultureDistance(w, holder.cultureId, s.cultureId) + 0.05 * axis(w, s.cultureId, 'martial')
   if (!own || !rng.chance(spirit * w.config.rates.conflict)) return
   const p = w.people
-  const garrison = armiesOf(w, war).find((a) => a.civId === holder.id && touching(w, a.cell, s.cell) && a.state !== 'returning')
   if (garrison && t.fought.has(garrison.id)) return
   const side = sideOf(war, own.id) as Side
   war.guerrilla = clamp01(war.guerrilla + 0.08)

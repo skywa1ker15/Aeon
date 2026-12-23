@@ -2,27 +2,31 @@
 import { GENOME_BYTES, LOCI, N_TRAITS } from '../constants.ts'
 import { clamp } from '../core/dmath.ts'
 import type { SimContext, System, World } from '../types.ts'
+import { countLost, fadeDescent, fadeLost, movedIn, poolOf, readPool, rootOf } from './genetics-descent.ts'
+import type { Memory, Reading } from './genetics-descent.ts'
 import { deprivation } from './genetics-genome.ts'
-import { inheritedValues, watchBottlenecks, watchDivergence, watchEvolution } from './genetics-events.ts'
+import { closePeoples, endOfHumanity, noteFounders, watchBottlenecks, watchDivergence, watchEvolution, watchStocks } from './genetics-events.ts'
 import type { Group, PairMeasure } from './genetics-events.ts'
 
+export { recordDescent } from './genetics-descent.ts'
+
 export {
-  adaptProfile, altitudeTolerance, areCloseKin, coldTolerance, conceive, express, famineResistance, founderGenome, founderProfile, gravityTolerance, heatTolerance,
-  hereditaryConditions, hereditaryRisk, HOME_GRAVITY, homelandOf, infectionResistance, kinship, nextLineage, suitedSkin, sunMismatch,
+  adaptProfile, altitudeTolerance, areCloseKin, burden, coldTolerance, conceive, express, famineResistance, founderGenome, founderProfile, gravityTolerance, heatTolerance,
+  hereditaryConditions, hereditaryRisk, HOME_GRAVITY, homelandOf, infectionResistance, kinship, milkUse, nextLineage, suitedSkin, sunMismatch,
 } from './genetics-genome.ts'
 export type { Homeland } from './genetics-genome.ts'
 
 /** Alleles are told apart in 8 classes of 32 byte values. */
 const CLASSES = 8, CLASS_SHIFT = 5
-/** Cultures compared, largest first; genomes read in total, shared out by size, and at least from each. */
-const MAX_GROUPS = 12, SAMPLE = 768, SAMPLE_EACH = 48
+/** Cultures compared, largest first, and new ones read on top of them; genomes read in total, shared out by size, and at least from each. */
+const MAX_GROUPS = 12, MAX_NEW = 4, SAMPLE = 768, SAMPLE_EACH = 48
 /** Smallest sample whose genetic distances mean something. */
 const MIN_SAMPLE = 10
 const ADULT = 15 * 4, GROWN = 16 * 4, MENOPAUSE = 45 * 4, PAST_CHILDREN = 50 * 4
 /** Height a child loses in a year of complete famine. */
 const FAMINE_YEAR_HEIGHT = 2.5
 /** Genes change over generations, so the gene pool is read every few years. */
-const MEASURE_YEARS = 5, SERIES_MAX = 600, BREEDERS_MAX = 40
+const MEASURE_YEARS = 5, SERIES_MAX = 600, RECORD_MAX = 300, BREEDERS_MAX = 40
 
 /** Yearly: head count and breeding adults per culture, largest first, and stunting of children who go hungry. */
 function census(ctx: SimContext): { all: Group; groups: Group[] } {
@@ -81,8 +85,8 @@ function measureTraits(w: World, total: number): number {
   return 1 / clamp(1 + excess, 0.5, 5)
 }
 
-/** Reads a sample of genomes from each culture and counts who was born among whom. */
-function sampleGenomes(ctx: SimContext, top: Group[]): { counts: Float32Array[]; flow: Map<number, number> } {
+/** Reads a sample of genomes from each culture and counts who was born among another people. */
+function sampleGenomes(ctx: SimContext, top: Group[]): Float32Array[] {
   const { w } = ctx
   const p = w.people
   const rng = ctx.rng('genetics:sample')
@@ -91,7 +95,7 @@ function sampleGenomes(ctx: SimContext, top: Group[]): { counts: Float32Array[];
   const stride = top.map((g) => Math.ceil(g.size / Math.max(SAMPLE_EACH, (SAMPLE * g.size) / total)))
   const next = stride.map((n) => rng.int(0, n - 1))
   const counts = top.map(() => new Float32Array(LOCI * CLASSES))
-  const flow = new Map<number, number>()
+  const founded = (id: number): number => w.cultures.get(id)?.foundedTick ?? 0
   for (let r = 0; r < p.count; r++) {
     if (p.dead[r]) continue
     const i = index.get(p.culture[r]!)
@@ -99,11 +103,8 @@ function sampleGenomes(ctx: SimContext, top: Group[]): { counts: Float32Array[];
     const g = top[i]!
     if (p.birthSettlement[r] !== p.settlement[r]) {
       const origin = w.settlements.get(p.birthSettlement[r]!)?.cultureId ?? g.id
-      if (origin !== g.id) {
-        g.inflow++
-        const j = index.get(origin)
-        if (j !== undefined) { const key = Math.min(i, j) * MAX_GROUPS + Math.max(i, j); flow.set(key, (flow.get(key) ?? 0) + 1) }
-      }
+      // Whoever moved before two peoples parted was no stranger then.
+      if (origin !== g.id && p.bornTick[r]! >= Math.max(founded(origin), founded(g.id))) g.inflow++
     }
     if (next[i]!-- > 0) continue
     next[i] = stride[i]! - 1
@@ -114,7 +115,7 @@ function sampleGenomes(ctx: SimContext, top: Group[]): { counts: Float32Array[];
       c[l * CLASSES + (p.genome[from + LOCI + l]! >> CLASS_SHIFT)]!++
     }
   }
-  return { counts, flow }
+  return counts
 }
 
 /** Chance that two gene copies drawn at random differ, averaged over loci. The same sample needs a correction for drawing one copy twice. */
@@ -128,15 +129,67 @@ function difference(a: Float32Array, na: number, b: Float32Array, nb: number): n
 /** Hudson's Fst: the share of genetic difference that lies between populations. */
 const fstOf = (within: number, between: number): number => (between > 0 ? Math.max(0, 1 - within / between) : 0)
 
+/** Keeps every second row once there are too many, and says whether enough time has passed for the next. */
+const isDue = (ticks: number[], tick: number): boolean => ticks.length === 0 || tick - ticks.at(-1)! >= (ticks.length > 1 ? ticks[1]! - ticks[0]! : 0)
+const thinned = (row: number[]): number[] => row.filter((_, i) => i % 2 === 0)
+const mean = (g: World['genetics'], of: 'inflow' | 'isolation'): number => g.populations.reduce((n, x) => n + x[of] * x.size, 0) / g.populations.reduce((n, x) => n + x.size, 0)
+const rounded = (x: number, k: number): number => Math.round(x * k) / k
+
+/** Adds a row to the long records that the charts are drawn from. */
+function keepRecord(w: World, mem: Memory, r: Reading): void {
+  const g = w.genetics, s = g.series
+  if (isDue(s.tick, w.tick)) {
+    s.tick.push(w.tick); s.diversity.push(g.diversity); s.fst.push(g.fst)
+    if (s.tick.length > SERIES_MAX) for (const k of ['tick', 'diversity', 'fst'] as const) s[k] = thinned(s[k])
+  }
+  const rows = (): number[][] => Array.from({ length: N_TRAITS }, () => [])
+  const x = (g.record ??= { tick: [], effective: [], mtLines: [], inflow: [], isolation: [], traits: rows(), roots: rows() })
+  if (!isDue(x.tick, w.tick)) return
+  x.tick.push(w.tick); x.effective.push(Math.round(g.effectivePopulation)); x.mtLines.push(g.mtLines)
+  x.inflow.push(rounded(mean(g, 'inflow'), 1e4)); x.isolation.push(rounded(mean(g, 'isolation'), 1e3))
+  for (let t = 0; t < N_TRAITS; t++) { x.traits[t]!.push(rounded(r.all.sum[t]! / r.all.n, 10)); x.roots[t]!.push(rounded(rootOf(mem.stocks!, r.all, t), 10)) }
+  if (x.tick.length <= RECORD_MAX) return
+  for (const k of ['tick', 'effective', 'mtLines', 'inflow', 'isolation'] as const) x[k] = thinned(x[k])
+  x.traits = x.traits.map(thinned); x.roots = x.roots.map(thinned)
+}
+
+/** Remembers every people from its first reading on, and tells of those that began with few ancestors. */
+function keepPeoples(ctx: SimContext, mem: Memory, r: Reading, groups: readonly Group[], variety: ReadonlyMap<number, number>, first: boolean): void {
+  const { w, tick } = ctx, stocks = mem.stocks!, known = (mem.peoples ??= [])
+  for (const g of groups) {
+    const pool = r.peoples.get(g.id)
+    if (g.id === 0 || !pool) continue
+    const moved = Float32Array.from({ length: N_TRAITS }, (_, t) => movedIn(stocks, pool, t))
+    const mt = r.mt.get(g.id) ?? new Set<number>(), lines = Uint32Array.from([...mt, ...(r.y.get(g.id) ?? [])])
+    let x = poolOf(mem, g.id)
+    if (!x) {
+      // Beyond the largest few, a new people waits for the reading in which its genomes are sampled.
+      if (g.sample.length === 0) continue
+      const parentId = w.cultures.get(g.id)?.parentId ?? 0, parent = r.peoples.get(parentId)
+      let trait = 0, gap = 0
+      if (parent) for (let t = 0; t < N_TRAITS; t++) { const by = pool.sum[t]! / pool.n - parent.sum[t]! / parent.n; if (Math.abs(by) > Math.abs(gap)) { trait = t; gap = by } }
+      known.push(x = {
+        cultureId: g.id, parentId, tick, founders: g.size, breeders: g.women + g.men, mtLines: mt.size, diversity: g.het, parentDiversity: variety.get(parentId) ?? 0, trait, gap,
+        peak: g.size, peakTick: tick, apart: -1, apartTick: tick, reports: 0, moved, lines,
+      })
+      if (!first && g.sample.length >= MIN_SAMPLE) noteFounders(ctx, x)
+    }
+    x.moved = moved
+    x.lines = lines
+    if (g.size > x.peak) { x.peak = g.size; x.peakTick = tick }
+  }
+}
+
 /** Reads the gene pool: variety within cultures, distance between them, newcomers, and the effective population. */
 function measureGenePool(ctx: SimContext, all: Group, groups: Group[]): void {
   const { w } = ctx
   const g = w.genetics
   const familyFactor = measureTraits(w, all.size)
-  const top = groups.slice(0, MAX_GROUPS)
-  const { counts, flow } = sampleGenomes(ctx, top)
+  const variety = new Map(g.populations.map((x) => [x.cultureId, x.diversity]))
+  const top = groups.filter((x, i) => i < MAX_GROUPS || !g.memory?.peoples?.some((y) => y.cultureId === x.id)).slice(0, MAX_GROUPS + MAX_NEW)
+  const counts = sampleGenomes(ctx, top)
   const copies = top.map((x) => x.sample.length * 2)
-  top.forEach((x, i) => { x.het = difference(counts[i]!, copies[i]!, counts[i]!, copies[i]!) })
+  top.forEach((x, i) => { x.het = difference(counts[i]!, copies[i]!, counts[i]!, copies[i]!); variety.set(x.id, x.het) })
   g.diversity = top.reduce((n, x) => n + x.het * x.size, 0) / top.reduce((n, x) => n + x.size, 0)
 
   const pairs: PairMeasure[] = []
@@ -148,45 +201,65 @@ function measureGenePool(ctx: SimContext, all: Group, groups: Group[]): void {
     if (a.sample.length < MIN_SAMPLE || b.sample.length < MIN_SAMPLE) continue
     const hw = (a.het + b.het) / 2, hb = difference(counts[i]!, copies[i]!, counts[j]!, copies[j]!)
     const fst = fstOf(hw, hb)
-    pairs.push({ a, b, fst, exchanged: flow.get(i * MAX_GROUPS + j) ?? 0 })
+    pairs.push({ a, b, fst })
     within += hw * a.size * b.size
     between += hb * a.size * b.size
     apart[i]! += fst * b.size; partners[i]! += b.size
     apart[j]! += fst * a.size; partners[j]! += a.size
   }
   g.fst = fstOf(within, between)
+  /** Share of the halves of genomes that children of a people got from parents of another people within a generation. */
+  const mixed = (id: number): number => {
+    let own = 0, foreign = 0
+    for (const x of g.descent ?? []) if (x.child === id) { if (x.parent === id) own += x.halves; else foreign += x.halves }
+    return foreign > 0 ? foreign / (own + foreign) : 0
+  }
   g.populations = top.map((x, i) => {
-    const inflow = x.inflow / x.size
+    // Genes arrive with those who move in and take up the ways of their new home, and with children of mixed marriages.
+    const inflow = Math.min(1, x.inflow / x.size + mixed(x.id))
     // Wright's island model: with Nm newcomers per generation, 1 / (1 + 4Nm) of the variety stays separate. N is about a third of the head count.
     return { cultureId: x.id, size: x.size, diversity: x.het, divergence: partners[i]! > 0 ? apart[i]! / partners[i]! : 0, isolation: 1 / (1 + (4 / 3) * x.size * inflow), inflow }
   })
 
-  if (!g.memory) {
-    const { mean, spread } = inheritedValues(w, top)
-    g.founderTraitMeans.set(g.traitMeans)
-    g.memory = { startTick: w.tick, founder: mean, reported: mean.slice(), spread, breeders: [], peaks: [], pairs: [] }
-  }
+  // Saves from before descent was recorded start counting it now, and with it the changes since the founders.
+  const first = !g.memory?.stocks, old = g.memory
+  if (!old) g.founderTraitMeans.set(g.traitMeans)
+  const mem: Memory = first ? { startTick: w.tick, reported: new Float32Array(N_TRAITS), spread: new Float32Array(N_TRAITS), breeders: old?.breeders ?? [], peaks: old?.peaks ?? [] } : g.memory!
+  g.memory = mem
+  const r = readPool(ctx, mem)
+  if (first) mem.spread.set(r.spread)
   // Effective population: sex ratio and family sizes, then the harmonic mean over the last 200 years, which its smallest generations dominate.
-  const { breeders } = g.memory
+  const { breeders } = mem
   breeders.push(Math.max(1, ((4 * all.men * all.women) / Math.max(1, all.men + all.women)) * familyFactor))
   if (breeders.length > BREEDERS_MAX) breeders.shift()
   g.effectivePopulation = breeders.length / breeders.reduce((s, n) => s + 1 / n, 0)
 
-  watchEvolution(ctx, g.memory, top)
-  watchDivergence(ctx, g.memory, pairs)
-  const s = g.series
-  const step = s.tick.length > 1 ? s.tick[1]! - s.tick[0]! : 0
-  if (s.tick.length > 0 && w.tick - s.tick[s.tick.length - 1]! < step) return
-  s.tick.push(w.tick); s.diversity.push(g.diversity); s.fst.push(g.fst)
-  if (s.tick.length > SERIES_MAX) for (const k of ['tick', 'diversity', 'fst'] as const) s[k] = s[k].filter((_, i) => i % 2 === 0)
+  watchEvolution(ctx, mem, r)
+  watchStocks(ctx, mem, r)
+  keepPeoples(ctx, mem, r, groups, variety, first)
+  watchDivergence(ctx, mem, pairs)
+  keepRecord(w, mem, r)
+  fadeLost(mem)
+  fadeDescent(g, MEASURE_YEARS)
 }
 
+/** Season of the year in which peoples are counted. */
+const CENSUS_SEASON = 2
+
 function run(ctx: SimContext): void {
-  const g = ctx.w.genetics
+  const { w } = ctx, g = w.genetics
+  const gone = countLost(ctx, g.memory)
+  if (gone === w.people.count) {
+    if (g.extinctTick === undefined && w.ledger.deaths > 0) endOfHumanity(ctx)
+    return
+  }
+  // People made after an extinction are the founders of a new humanity.
+  if (g.extinctTick !== undefined) { delete g.extinctTick; delete g.memory }
+  if (ctx.season !== CENSUS_SEASON) return
   const { all, groups } = census(ctx)
-  if (all.size === 0) { g.effectivePopulation = 0; g.populations = []; return }
-  if (!g.memory || ctx.year % MEASURE_YEARS === 0) measureGenePool(ctx, all, groups)
+  if (!g.memory?.stocks || ctx.year % MEASURE_YEARS === 0) measureGenePool(ctx, all, groups)
+  closePeoples(ctx, g.memory!, groups)
   watchBottlenecks(ctx, g.memory!, groups, all)
 }
 
-export const geneticsSystem: System = { name: 'genetics', every: 4, offset: 2, run }
+export const geneticsSystem: System = { name: 'genetics', run }

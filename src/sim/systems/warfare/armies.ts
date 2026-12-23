@@ -8,7 +8,7 @@ import { addStock, takeStock } from '../economy.ts'
 import { hasTech } from '../technology.ts'
 import {
   adjacentKm, aliveCiv, armiesOf, axis, biggest, BUILDING, canFight, FIGHTING, foe, freePlaces, GOOD, hasLaw, isInternal, km, LEADERSHIP, leaderTrait, living, MOD, peopleIn, placesOf, roundRandom, seasonTemp,
-  sideIds, sideOf, slay, trait01, wallsOf,
+  sideIds, sideOf, slay, standingArmy, trait01, wallsOf,
 } from './common.ts'
 import type { Side, Theatre } from './common.ts'
 
@@ -88,24 +88,50 @@ export function commandSkill(w: World, commanderId: number): number {
   return clamp01((p.skills[r * N_SKILLS + LEADERSHIP]! * 0.5 + p.skills[r * N_SKILLS + FIGHTING]! * 0.2 + p.traits[r * N_TRAITS + COGNITION]! * 0.3) / 255 + Math.min(0.1, p.fame[r]! * 0.01))
 }
 
-/** Calls up residents into an army: a new one, or the depleted one waiting at home. Null when nobody will come. */
-export function muster(t: Theatre, war: War, civ: Civ, defending: boolean): Army | null {
+/** A standing army at least this well kept can lead two armies in one war. */
+const TWO_COMMANDS = 0.5
+/** Free places a state needs, and how far apart the two gathering points must lie, before a second army is worth its split. */
+const SECOND_ARMY_PLACES = 4, SECOND_ARMY_KM = 250
+/** Where a civ gathers its fighters: at the seat of government and, under a well-kept standing army, also at the farthest of its larger places. */
+function gatheringPoints(t: Theatre, civ: Civ, bases: Settlement[]): Settlement[] {
+  const { w } = t
+  const seat = bases.find((s) => s.id === civ.capitalId) ?? biggest(bases)
+  if (bases.length < SECOND_ARMY_PLACES || standingArmy(civ) <= TWO_COMMANDS) return [seat]
+  const middling = peopleIn(bases) / bases.length / 2
+  const far = bases.filter((s) => s.population >= middling).reduce((a, b) => (km(w, seat.cell, b.cell) > km(w, seat.cell, a.cell) ? b : a))
+  return km(w, seat.cell, far.cell) >= SECOND_ARMY_KM ? [seat, far] : [seat]
+}
+/** Raises every army a civ can lead in a war and does not have in the field yet. */
+export function callUp(t: Theatre, war: War, civ: Civ, defending: boolean): void {
+  const bases = freePlaces(t, civ.id)
+  if (bases.length === 0) return
+  const homes = t.w.armies.filter((a) => a.warId === war.id && a.civId === civ.id).map((a) => a.homeId)
+  const points = gatheringPoints(t, civ, bases)
+  for (const s of points) if (homes.length < points.length && !homes.includes(s.id) && muster(t, war, civ, defending, s)) homes.push(s.id)
+}
+
+/** Calls up residents into a new army that gathers at `home`, or into a depleted one waiting there. Null when nobody will come. */
+export function muster(t: Theatre, war: War, civ: Civ, defending: boolean, home: Settlement, army?: Army): Army | null {
   const { ctx, w } = t
   const p = w.people
   const bases = freePlaces(t, civ.id)
   if (bases.length === 0) return null
-  const home = bases.find((s) => s.id === civ.capitalId) ?? biggest(bases)
-  const reach = 500 * clamp(home.mods[MOD.land_travel]!, 1, 4)
+  // Officers who serve between wars reach places that messengers from the capital do not, and drill whoever comes.
+  const order = standingArmy(civ)
+  const reach = 500 * clamp(home.mods[MOD.land_travel]!, 1, 4) * (1 + 0.5 * order)
+  // With two armies every place sends its people to the nearer one.
+  const points = gatheringPoints(t, civ, bases)
+  const other = points.length > 1 ? points.reduce((a, b) => (km(w, home.cell, b.cell) > km(w, home.cell, a.cell) ? b : a)) : home
+  const goesElsewhere = (s: Settlement): boolean => km(w, other.cell, s.cell) < km(w, home.cell, s.cell)
   // A small rising does not empty the villages of a large kingdom.
   const own = Math.max(1, peopleIn(bases)), enemies = sideIds(war, foe(sideOf(war, civ.id) as Side)).reduce((n, id) => n + peopleIn(placesOf(t, id)), 0)
   // Nor does paying back raiders call for more than the young and willing.
   const share = levyShare(w, civ, defending, war) * clamp(0.3 + enemies / own, 0.3, 1) * (war.kind === 'raid' ? 0.5 : 1)
-  let army = w.armies.find((a) => a.warId === war.id && a.civId === civ.id)
   const have = army?.soldiers.length ?? 0
   const calls: { s: Settlement; rows: number[] }[] = []
   let total = 0
   for (const s of bases) {
-    if (km(w, home.cell, s.cell) > reach) continue
+    if (km(w, home.cell, s.cell) > reach || goesElsewhere(s)) continue
     // Hungry places keep their people for the harvest; a reinforced army asks only for what it lost.
     const want = share * clamp(0.4 + 0.6 * s.foodSecurity, 0.4, 1) * (army ? clamp01(1 - have / Math.max(1, army.raised ?? have)) : 1)
     const rows = volunteers(t, s, want, s === home && !army ? 10 : 0)
@@ -118,7 +144,7 @@ export function muster(t: Theatre, war: War, civ: Civ, defending: boolean): Army
   if (have + total < MIN_ARMY) return null
   army ??= w.armies.create((id) => ({
     id, civId: civ.id, warId: war.id, name: `Army of ${home.name}`, commanderId: 0, soldiers: [], cell: home.cell, targetCell: home.cell, path: [], homeId: home.id,
-    supplies: 0, morale: clamp01(0.5 + 0.2 * axis(w, civ.cultureId, 'martial') + 0.15 * (civ.government.legitimacy - 0.5) + (defending ? 0.08 : 0) - 0.3 * civ.warWeariness),
+    supplies: 0, morale: clamp01(0.5 + 0.2 * axis(w, civ.cultureId, 'martial') + 0.15 * (civ.government.legitimacy - 0.5) + (defending ? 0.08 : 0) + 0.1 * order - 0.3 * civ.warWeariness),
     training: 0, state: 'mustering', equipment: 0, raised: 0, stateTick: ctx.tick,
   }))
   let arms = (army.equipment ?? 0) * have, skill = army.training * have
@@ -126,7 +152,7 @@ export function muster(t: Theatre, war: War, civ: Civ, defending: boolean): Army
     arms += takeStock(ctx, s, 'weapons', Math.min(rows.length, s.stock[GOOD.weapons]!))
     army.supplies += takeStock(ctx, s, 'food', Math.min(rows.length * CAMPAIGN_RATION * 3, s.stock[GOOD.food]! * 0.2))
     // Barracks turn a levy into drilled troops.
-    const drill = s.buildings[BUILDING.barracks]! > 0 ? 0.2 : 0
+    const drill = (s.buildings[BUILDING.barracks]! > 0 ? 0.2 : 0) + 0.2 * order
     for (const r of rows) {
       army.soldiers.push(p.id[r]!)
       p.army[r] = army.id

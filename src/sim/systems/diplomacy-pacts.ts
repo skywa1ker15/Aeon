@@ -201,6 +201,8 @@ export function considerEmbargo(ctx: SimContext, sv: Survey, me: Civ): Treaty | 
     const pacts = treatiesBetween(w, me.id, other.id), volume = pairFacts(sv, w, rel.a, rel.b).volume
     const accord = pacts.find((t) => t.kind === 'trade')
     if (pacts.some((t) => t.kind === 'embargo' || t.kind === 'alliance' || t.kind === 'vassalage') || (volume <= 0 && !accord)) continue
+    // Markets opened by the terms of a peace stay open as long as it is kept.
+    if (accord && pacts.some((t) => t.kind === 'peace' && t.signedTick === accord.signedTick)) continue
     const m = sv.minds.get(me.id)!
     const anger = -rel.opinion / 100 + rel.tension / 200 + 0.3 * (m.aggression - 0.5) - rel.trade / 140 - 0.25 * m.market
     if (anger < 0.45) continue

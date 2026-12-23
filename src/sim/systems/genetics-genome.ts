@@ -288,6 +288,11 @@ const LIVESTOCK = GOODS.indexOf('livestock')
 const z = (w: World, row: number, trait: number): number => (w.people.traits[row * N_TRAITS + trait]! - 128) / 127
 const tolerance = (x: number): number => clamp(1 + x, 0.6, 1.4)
 
+/**
+ * How heavily a lasting strain (a hard winter, damp heat, lean fare, thin air) weighs on a body that bears it this well: about 1 averaged over an
+ * ordinary people, half of that for those made for it and several times as much for those who are not. This steep rise is what lets harsh country select.
+ */
+export const burden = (tolerance: number): number => 0.85 / (tolerance * tolerance * tolerance)
 /** Cold-adapted, stocky bodies that burn food fast lose less heat. */
 export const coldTolerance = (w: World, row: number): number =>
   tolerance(0.75 * z(w, row, T.cold_adapt) + 0.25 * z(w, row, T.build) + 0.15 * z(w, row, T.metabolism))
@@ -309,9 +314,11 @@ export const infectionResistance = (w: World, row: number): number => {
   const carrier = w.people.genome[at]! < BROKEN !== w.people.genome[at + LOCI]! < BROKEN
   return tolerance(0.85 * z(w, row, T.immunity) + (carrier ? 0.12 : 0))
 }
-/** Slow metabolism, small stature and body reserves help in hunger. Where herds are kept, so does digesting milk. */
+/** 0..1 how much of the milk drunk past infancy feeds this person: nothing without a working copy of the gene. */
+export const milkUse = (w: World, row: number): number => clamp01((w.people.traits[row * N_TRAITS + T.dairy_digestion]! - 128) / 60)
+/** Slow metabolism, small stature, little muscle and body reserves help in hunger. Where herds are kept, so does digesting milk. */
 export const famineResistance = (w: World, row: number): number => {
   const s = w.settlements.get(w.people.settlement[row]!)
   const milk = s && s.population > 0 ? 0.2 * Math.min(1, s.stock[LIVESTOCK]! / s.population) : 0
-  return tolerance(-0.6 * z(w, row, T.metabolism) - 0.3 * z(w, row, T.height) + 0.25 * z(w, row, T.build) + milk * z(w, row, T.dairy_digestion))
+  return tolerance(-0.6 * z(w, row, T.metabolism) - 0.3 * z(w, row, T.height) - 0.15 * z(w, row, T.strength) + 0.25 * z(w, row, T.build) + milk * z(w, row, T.dairy_digestion))
 }

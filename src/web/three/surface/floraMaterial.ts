@@ -17,6 +17,8 @@ export interface FloraUniforms extends Record<string, THREE.IUniform> {
   /** xy direction, z strength. */
   uWind: { value: THREE.Vector3 }
   uCam: { value: THREE.Vector3 }
+  /** 1 while the eye is above the heads of people, 0 when it walks among them. */
+  uRoom: { value: number }
   /** Per class: x autumn or ripeness, y leaves left, z height grown, w fresh spring green. */
   uSeason: { value: THREE.Vector4[] }
   /** Local climate around the place: R snow, G dryness. */
@@ -29,6 +31,7 @@ const COMMON_VERT = /* glsl */ `
 uniform highp sampler2D uPal, uClimate;
 uniform vec4 uSeason[6];
 uniform vec3 uWind, uCam, uClimRect;
+uniform float uRoom;
 uniform float uTime;
 attribute vec4 aPos, aInfo;
 flat varying vec3 vTintA, vTintB, vWood;
@@ -116,6 +119,8 @@ const PLANT_MAIN = /* glsl */ `
   vTex = vec3(g1.xy, layer);
   float dIn = mix(dist, dl, uLodIn);
   vMisc = vec4(ao, clim.r, 1. - smoothstep(uFade.z, uFade.w, dl), 1. - smoothstep(uFade.x, uFade.y, dIn));
+  /* An eye above the heads of people never looks out from inside a crown: the trees it passes through step aside. */
+  if (uBase == 0) vMisc.w = max(vMisc.w, uRoom * (1. - smoothstep(hgt * .5, hgt * .5 + 7., dist)));
 #ifdef FLORA_SHADOW
   /* A closed canopy still lets flecks of sun through to the forest floor. */
   if (isCard && rnd > mix(.95, .42, crowd)) gone = true;

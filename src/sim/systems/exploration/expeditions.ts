@@ -10,6 +10,7 @@ import { siteScore } from '../settlements.ts'
 import { hasTech } from '../technology.ts'
 import { capital, emitNew, km, landmark, list, meet, nameFeatures, num, phrase, prospect, recognises, relativeTo, RESOURCE_NAMES, strangers, whereFrom } from './finds.ts'
 import { mapOf, knows, knowsDeposit, reveal } from './maps.ts'
+import { isAloft } from './orbit.ts'
 import { airCraft, alongside, DANGER, direction, frontier, landCraft, longestCrossing, roundTheWorld, seaCraft, travel } from './travel.ts'
 import type { Craft, Trail } from './travel.ts'
 
@@ -53,10 +54,10 @@ const fieldcraft = (w: World, r: number, sea: boolean): number => (sea ? skillOf
 /** Curiosity, appetite for risk and ambition, 0..1. */
 const nerve = (w: World, r: number): number => (w.people.person(r, CURIOSITY) + w.people.person(r, RISK) + w.people.person(r, AMBITION)) / 765
 
-function fitToTravel(w: World, r: number): boolean {
+export function fitToTravel(w: World, r: number): boolean {
   const p = w.people
   const age = p.ageYears(r, w.tick)
-  return !p.dead[r] && age >= 15 && age < 58 && p.health[r]! > 0.55 && p.army[r] === 0 && p.dueTick[r]! < 0 && p.infection[r] === 0 && (p.flags[r]! & (FLAG.leader | FLAG.captive)) === 0
+  return !p.dead[r] && age >= 15 && age < 58 && p.health[r]! > 0.55 && p.army[r] === 0 && p.dueTick[r]! < 0 && p.infection[r] === 0 && (p.flags[r]! & (FLAG.leader | FLAG.captive)) === 0 && !isAloft(w, p.id[r]!)
 }
 
 function tryLaunch(ctx: SimContext, s: Settlement, willing: number[]): void {

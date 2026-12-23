@@ -2,10 +2,11 @@ import { N_GOODS } from '../../constants.ts'
 import { clamp } from '../../core/dmath.ts'
 import { riverFlow } from '../environment-weather.ts'
 import { G, M, O, VALUE, type Recipe } from './goods.ts'
+import { foul } from './smoke.ts'
 import { use } from './stock.ts'
 import { handsForHire, make, type Turn } from './turn.ts'
 
-/** Order in which short materials are handed out. Energy first, because factories run on it. */
+/** Order in which short materials are handed out. Energy comes first, because factories run on it. */
 const LINES = [G.energy, G.tools, G.cloth, G.medicine, G.weapons, G.pottery, G.machines, G.electronics, G.books, G.luxuries] as const
 /** Things that wear out: share of the stock in use that is lost each season. */
 export const WEAR = new Float64Array(N_GOODS)
@@ -62,31 +63,57 @@ function run(t: Turn, r: Recipe, crew: Crew, units: number): number {
   const pay = t.earned[crew.occupation] - before - paid
   t.earned[crew.occupation] = before + pay * (1 - crew.hired)
   t.earned[O.laborer] += pay * crew.hired
-  if (r.smoke) w.planet.pollution[s.cell] = Math.min(1, w.planet.pollution[s.cell] + (r.smoke * made) / 1000)
+  if (r.smoke) foul(w, s.cell, (r.smoke * made) / 1000)
   return made
 }
 
+/** Units that the materials at hand, or the river, allow. */
+function limitOf(t: Turn, way: Recipe): number {
+  let limit = way.river ? 4 * Math.min(200, riverFlow(t.w, t.s.cell)) : Infinity
+  for (const [input, qty] of way.inputs) limit = Math.min(limit, t.s.stock[input] / qty)
+  return limit
+}
 /** The best known recipe whose materials are at hand, and how many units they allow. */
 function feasible(t: Turn, g: number): { way: Recipe; limit: number } | null {
-  const { s, w } = t
   for (const way of t.know.ways[g]) {
-    let limit = way.river ? 4 * Math.min(200, riverFlow(w, s.cell)) : Infinity
-    for (const [input, qty] of way.inputs) limit = Math.min(limit, s.stock[input] / qty)
+    const limit = limitOf(t, way)
     if (limit > 0.05) return { way, limit }
   }
   return null
 }
 
+/** `own` people of a calling with factory hands beside them. */
+const crewOf = (occupation: number, own: number, factory: number, skill: number): Crew => ({ occupation, hands: (own + factory) * skill, hired: own + factory > 0 ? factory / (own + factory) : 0 })
+
+/** Share of a factory hand's work that can be done without machines. */
+const BY_HAND = 0.25
+/** Share of their time that engineers give to power before anything else. */
+const POWER_FIRST = 0.8
+/** Makes this season's energy, from the best source first and from the next where fuel runs short. Returns the engineers' time it took. */
+function generate(t: Turn, crew: Crew): number {
+  let hands = POWER_FIRST * crew.hands
+  const start = hands
+  for (const way of t.know.ways[G.energy]) {
+    const units = Math.min(t.goal[G.energy] - t.s.stock[G.energy], limitOf(t, way), hands / way.labour)
+    if (units > 0.01) hands -= run(t, way, crew, units) * way.labour
+  }
+  return start - hands
+}
+
 /** Workshops, studies and factories. Each crew splits its time over what is missing, weighted by price. */
 export function craft(t: Turn): void {
   const { s, goal } = t
+  // Factory hands without machines get little more done than day labourers.
+  const machines = Math.min(1, s.stock[G.machines] / Math.max(1, 0.5 * t.industry * t.effort))
+  const factory = t.industry * s.labor[O.laborer] * (BY_HAND + (1 - BY_HAND) * machines)
+  // Power is made first and drives the factories in the same season.
+  const spent = generate(t, crewOf(O.engineer, s.labor[O.engineer], 0.45 * factory, s.mods[M.craft]))
   const power = goal[G.energy] > 0 ? Math.min(1, s.stock[G.energy] / goal[G.energy]) : 0
-  const factory = t.industry * s.labor[O.laborer], lever = 1 + 3 * power * t.industry
-  const crafters = s.labor[O.crafter] + 0.04 * t.effort + 0.3 * handsForHire(t)
-  const shop = crafters + 0.35 * factory * lever, works = s.labor[O.engineer] + 0.45 * factory * lever
+  const lever = 1 + 3 * power * t.industry
+  const works = crewOf(O.engineer, s.labor[O.engineer], 0.45 * factory * lever, s.mods[M.craft])
   const crews: Record<Recipe['by'], Crew> = {
-    craft: { occupation: O.crafter, hands: shop * s.mods[M.craft] * t.tool, hired: shop > 0 ? (0.35 * factory * lever) / shop : 0 },
-    engineer: { occupation: O.engineer, hands: works * s.mods[M.craft], hired: works > 0 ? (0.45 * factory * lever) / works : 0 },
+    craft: crewOf(O.crafter, s.labor[O.crafter] + 0.04 * t.effort + 0.3 * handsForHire(t), 0.35 * factory * lever, s.mods[M.craft] * t.tool),
+    engineer: { ...works, hands: Math.max(0, works.hands - spent) },
     scholar: { occupation: O.scholar, hands: 0.4 * s.labor[O.scholar], hired: 0 },
     healer: { occupation: O.healer, hands: 0.4 * s.labor[O.healer], hired: 0 },
     artist: { occupation: O.artist, hands: s.labor[O.artist] * t.tool, hired: 0 },
@@ -95,7 +122,7 @@ export function craft(t: Turn): void {
   const asked: Record<Recipe['by'], number> = { craft: 0, engineer: 0, scholar: 0, healer: 0, artist: 0 }
   const wanted = LINES.map((g) => {
     const units = goal[g] - s.stock[g]
-    const f = units > 0.01 ? feasible(t, g) : null
+    const f = g !== G.energy && units > 0.01 ? feasible(t, g) : null
     if (!f) return null
     const time = Math.min(units, f.limit) * f.way.labour, weight = time * s.price[g]
     asked[f.way.by] += weight

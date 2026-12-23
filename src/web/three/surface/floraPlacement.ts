@@ -71,7 +71,7 @@ export const GRASS_BY_BIOME: Record<number, readonly [number, number, number]> =
 export const NO_TREE = 1, NO_GRASS = 2, IN_FIELD = 4, GRAZED = 8
 interface Rect { x: number; z: number; w: number; d: number; rot: number }
 /** The planner publishes more than the shared interface; use it when present. */
-type Extras = Partial<{ paddocks: Rect[]; runways: Rect[]; rails: number[][]; aqueducts: number[][]; fixtures: { x: number; z: number; type: string }[] }>
+type Extras = Partial<{ paddocks: Rect[]; runways: Rect[]; rails: number[][]; aqueducts: number[][]; fixtures: { x: number; z: number; type: string }[]; camps: { x: number; z: number; r: number }[]; front: { x: number; z: number } | null }>
 export class GroundMask {
   private readonly flags: Uint8Array
   private readonly n: number
@@ -85,6 +85,10 @@ export class GroundMask {
     const reach = (px: number, pz: number, m: number): void => { r = Math.max(r, Math.max(Math.abs(px - c.x), Math.abs(pz - c.z)) + m) }
     for (const b of layout.buildings) reach(b.x, b.z, b.w + b.d)
     for (const f of [...layout.fields, ...(x.paddocks ?? []), ...(x.runways ?? [])]) reach(f.x, f.z, Math.max(f.w, f.d))
+    // Soldiers cut the trees of their camp and trample its grass; where they fought, the field is open.
+    const camps = x.camps ?? [], front = x.front ? [{ x: x.front.x, z: x.front.z }] : []
+    for (const p of camps) reach(p.x, p.z, p.r + 10)
+    for (const p of front) reach(p.x, p.z, 34)
     for (const road of layout.roads) for (let i = 0; i < road.points.length; i += 2) reach(road.points[i]!, road.points[i + 1]!, road.width + 8)
     this.half = Math.min(extent, r + 12); this.cx = c.x; this.cz = c.z
     this.step = this.half > 1400 ? 3 : this.half > 700 ? 2 : 1.25
@@ -95,6 +99,8 @@ export class GroundMask {
     for (const f of x.runways ?? []) { this.rect(f, 30, NO_TREE); this.rect(f, 0.5, NO_GRASS) }
     for (const b of layout.buildings) { this.rect(b, 4.5, NO_TREE); this.rect(b, 0.5, NO_GRASS) }
     for (const p of layout.plazas) { this.line([p.x, p.z, p.x, p.z], p.r + 3, NO_TREE); this.line([p.x, p.z, p.x, p.z], p.r * 0.92, NO_GRASS) }
+    for (const p of camps) { this.line([p.x, p.z, p.x, p.z], p.r + 7, NO_TREE); this.line([p.x, p.z, p.x, p.z], p.r * 0.8, NO_GRASS) }
+    for (const p of front) this.line([p.x, p.z, p.x, p.z], 30, NO_TREE)
     for (const road of layout.roads) { this.line(road.points, road.width / 2 + 2.6, NO_TREE); this.line(road.points, road.width / 2 + 0.1, NO_GRASS) }
     for (const p of [...(x.rails ?? []), ...(x.aqueducts ?? [])]) { this.line(p, 6, NO_TREE); this.line(p, 2, NO_GRASS) }
     if (layout.walls) { this.line(layout.walls.points, 5, NO_TREE); this.line(layout.walls.points, 1.5, NO_GRASS) }

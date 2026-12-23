@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { ACTIONS, GOODS, N_PERSONALITY, N_SKILLS, OCCUPATIONS, TECH_INDEX } from '../../src/sim/constants.ts'
+import { ACTIONS, BUILDINGS, FLAG, GOODS, MODS, N_MEMORIES, N_PERSONALITY, N_SKILLS, OCCUPATIONS, TECH_INDEX, TECHS } from '../../src/sim/constants.ts'
 import type { Tech } from '../../src/sim/constants.ts'
 import { bitClear, bitCount, bitHas, bitSet } from '../../src/sim/core/bitset.ts'
 import { cellSizeKm, isCoastal, isLand } from '../../src/sim/core/geo.ts'
 import { cellAngle, eachNeighbor } from '../../src/sim/core/grid.ts'
 import { Rng } from '../../src/sim/core/rng.ts'
 import { createContext } from '../../src/sim/engine.ts'
-import { copyMap, createMap, explorationShare, explorationSystem, knows, knowsDeposit, reveal, shareMap } from '../../src/sim/systems/exploration.ts'
+import { copyMap, createMap, explorationShare, explorationSystem, isAloft, knows, knowsDeposit, reveal, satellitesOver, shareMap } from '../../src/sim/systems/exploration.ts'
+import { exposure } from '../../src/sim/systems/disasters/impact.ts'
+import { refreshMods } from '../../src/sim/systems/technology.ts'
+import { triggerHazard } from '../../src/sim/systems/disasters.ts'
+import { bound } from '../../src/sim/systems/settlements-records.ts'
 import { landCraft, longestCrossing, roundTheWorld, seaCraft, travel, windings } from '../../src/sim/systems/exploration/travel.ts'
-import type { Expedition, HistoricalEvent, Settlement, SimContext, World } from '../../src/sim/types.ts'
+import type { Expedition, HistoricalEvent, Settlement, SimContext, SpaceProgramme, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
 /** One season with only this system running. */
@@ -16,12 +20,19 @@ function season(w: World, prepare?: (ctx: SimContext) => void): void {
   w.tick++
   const ctx = createContext(w)
   prepare?.(ctx)
-  for (let e = w.queue.popDue(w.tick); e; e = w.queue.popDue(w.tick)) explorationSystem.handlers![e.kind]!(ctx, e.payload)
+  for (let e = w.queue.popDue(w.tick); e; e = w.queue.popDue(w.tick)) explorationSystem.handlers![e.kind]?.(ctx, e.payload)
   explorationSystem.run!(ctx)
   w.people.sweep()
 }
 const events = (w: World, type: string): HistoricalEvent[] => w.history.pending.filter((e) => e.type === type)
 const teach = (s: Settlement, ...techs: Tech[]): void => techs.forEach((t) => bitSet(s.known, TECH_INDEX[t]))
+/** A town with a spaceport, power, food and full stores. */
+function supply(s: Settlement): void {
+  s.buildings[BUILDINGS.indexOf('spaceport')] = 1
+  s.produced[GOODS.indexOf('energy')] = 500
+  s.foodSecurity = 1.2
+  for (const g of ['machines', 'electronics', 'iron', 'medicine'] as const) s.stock[GOODS.indexOf(g)] = 400
+}
 /** Every adult of a settlement wants to explore, is skilled and has strong nerves. */
 function restless(w: World, s: Settlement): void {
   const p = w.people
@@ -126,15 +137,134 @@ describe('knowledge maps', () => {
     expect(e?.settlements).toEqual([s.id])
   })
 
-  it('shows the whole planet to a people with satellites', () => {
+  it('shows the whole planet to a people whose satellites are up, not to one that only knows how', () => {
     const w = bareWorld()
-    const s = w.settlements.must(1)
+    const s = w.settlements.must(1), m = w.maps.must(s.mapId)
     teach(s, 'satellites')
     for (let i = 0; i < 4; i++) season(w)
-    const m = w.maps.must(s.mapId)
+    expect(m.count).toBeLessThan(w.planet.grid.count / 10)
+    for (let i = 0; i < 40 && m.count < w.planet.grid.count; i++) season(w, () => supply(s))
     expect(m.count).toBe(w.planet.grid.count)
     expect(bitCount(m.cells)).toBe(m.count)
     expect(events(w, 'exploration').filter((e) => e.importance === 4)).toHaveLength(1)
+  })
+})
+
+describe('space flight', () => {
+  const SPACE: Tech[] = [...TECHS]
+  const world = (seed = 'space'): { w: World; s: Settlement } => {
+    const w = bareWorld({ size: 120, techs: SPACE, seed }), s = w.settlements.must(1)
+    for (let r = 0; r < w.people.count; r++) if (w.people.ageYears(r, w.tick) > 15) { w.people.flags[r]! |= FLAG.literate; w.people.dueTick[r] = -1 }
+    return { w, s }
+  }
+  const programme = (w: World, s: Settlement): SpaceProgramme => w.exploration!.space!.find((x) => x.homeId === s.id)!
+  /** Runs with full stores until `done`. */
+  const until = (w: World, s: Settlement, done: () => boolean, years = 80): void => { for (let i = 0; i < years * 4 && !done(); i++) season(w, () => supply(s)); expect(done()).toBe(true) }
+
+  it('spends real goods on a rocket, and nothing without a spaceport, goods or power', () => {
+    const { w, s } = world()
+    s.stock[GOODS.indexOf('machines')] = 50; s.stock[GOODS.indexOf('electronics')] = 50; s.stock[GOODS.indexOf('iron')] = 50
+    const powered = (): void => { s.produced[GOODS.indexOf('energy')] = 500 }
+    for (let i = 0; i < 8; i++) season(w, powered)
+    expect(w.exploration?.space).toBeUndefined()
+    s.buildings[BUILDINGS.indexOf('spaceport')] = 1
+    for (let i = 0; i < 8; i++) season(w, () => s.produced.fill(0))
+    expect([programme(w, s).launches, s.stock[GOODS.indexOf('machines')]]).toEqual([0, 50])
+    while (programme(w, s).launches === 0) season(w, powered)
+    expect(s.stock[GOODS.indexOf('machines')]).toBe(44)
+    expect(s.stock[GOODS.indexOf('electronics')]).toBe(40)
+    expect(w.economy.consumed[GOODS.indexOf('electronics')]).toBe(10)
+  })
+
+  it('is warned of storms only while satellites are up', () => {
+    const { w, s } = world(), harm = (): number => exposure(w, s, 'hurricane')
+    const blind = harm()
+    until(w, s, () => satellitesOver(w, s) > 0)
+    expect(harm()).toBeCloseTo(0.65 * blind, 5)
+    programme(w, s).satellites = [w.tick]
+    expect(harm()).toBeCloseTo(blind, 5)
+  })
+
+  it('sends named residents up, who come back famous', () => {
+    const { w, s } = world()
+    w.config.rates.mortality = 0
+    until(w, s, () => events(w, 'space').some((e) => e.importance === 5))
+    const first = events(w, 'space').find((e) => e.importance === 5)!
+    const r = w.people.row(first.people[0]!)
+    expect(first.title).toContain(w.people.fullName(r))
+    expect(w.people.settlement[r]).toBe(s.id)
+    expect(w.people.fame[r]).toBeGreaterThan(10)
+    expect([...w.people.memRef.subarray(r * N_MEMORIES, (r + 1) * N_MEMORIES)]).toContain(first.id)
+    expect(w.exploration!.firsts['crewed']).toBe(first.id)
+    until(w, s, () => programme(w, s).flights >= 4)
+    expect(events(w, 'space').filter((e) => e.title.includes('first person to leave'))).toHaveLength(1)
+  })
+
+  it('kills the crew of a rocket that fails and keeps the next one on the ground', () => {
+    const { w, s } = world()
+    w.config.rates.mortality = 500
+    const people = w.people.count
+    until(w, s, () => (w.exploration?.space?.[0]?.lost ?? 0) > 0)
+    const x = programme(w, s), loss = events(w, 'space').find((e) => e.id === x.accidentEventId)!
+    expect(w.people.count).toBe(people - x.lost)
+    expect(loss.people).toHaveLength(x.lost)
+    expect(events(w, 'death').every((d) => d.causes.includes(loss.id) && d.cause.includes('rocket'))).toBe(true)
+    expect(x.groundedUntil).toBeGreaterThan(w.tick)
+    const lost = x.lost
+    while (w.tick + 1 < x.groundedUntil) season(w, () => supply(s))
+    expect(x.lost).toBe(lost)
+  })
+
+  it('keeps a station alive as long as supplies come, and brings the crew home when they stop', () => {
+    const { w, s } = world()
+    w.config.rates.mortality = 0
+    until(w, s, () => !!w.exploration?.space?.[0]?.station)
+    const x = programme(w, s), st = x.station!
+    expect(x.flights).toBeGreaterThanOrEqual(2)
+    expect(st.crew.length).toBeGreaterThanOrEqual(2)
+    expect(st.crew.every((id) => isAloft(w, id) && w.people.isAlive(id))).toBe(true)
+    // What they find out speeds up research at home.
+    const research = (): number => { refreshMods(createContext(w), s); return s.mods[MODS.indexOf('research')]! }
+    const together = research()
+    x.station = null
+    expect(together / research()).toBeCloseTo(1.12, 2)
+    x.station = st
+    // Their home cannot marry them off, move them or bury them in an earthquake.
+    expect(st.crew.every((id) => bound(w, w.people.row(id)))).toBe(true)
+    w.config.rates.mortality = 1e6
+    triggerHazard(createContext(w), 'earthquake', s.cell, 1, 'The ground gave way')
+    expect(st.crew.every((id) => w.people.isAlive(id))).toBe(true)
+    expect(createContext(w).residents(s.id).length).toBeLessThan(30)
+    w.config.rates.mortality = 0
+    w.people.sweep()
+
+    const machines = GOODS.indexOf('machines')
+    for (let i = 0; i < 6; i++) { season(w, () => supply(s)); expect(s.stock[machines]).toBeLessThan(400) }
+    expect(x.station).toBe(st)
+    // The town loses a skill and its books. The archive aboard still has it.
+    bitClear(s.known, TECH_INDEX.chemistry); s.recorded.fill(0)
+    s.buildings[BUILDINGS.indexOf('library')] = 1
+    for (let i = 0; i < 5; i++) season(w, () => supply(s))
+    expect(bitHas(s.recorded, TECH_INDEX.chemistry)).toBe(true)
+
+    // Freshly relieved, so that only the empty stores can end it.
+    st.crewSince = w.tick
+    const crew = [...st.crew]
+    for (let i = 0; i < 12 && x.station; i++) season(w, () => { supply(s); s.stock[GOODS.indexOf('electronics')] = 0 })
+    expect(x.station).toBeNull()
+    const end = events(w, 'space').find((e) => e.title === `${st.name} was given up`)!
+    expect(end.cause).toContain('hardly any electronics left')
+    expect(end.causes).toContain(st.eventId)
+    expect(crew.every((id) => w.people.isAlive(id) && !isAloft(w, id))).toBe(true)
+  })
+
+  it('replays exactly from the same seed', () => {
+    const run = (): string => {
+      const { w, s } = world('again')
+      for (let i = 0; i < 120; i++) season(w, () => supply(s))
+      return JSON.stringify([w.history.pending, w.exploration, w.people.count, [...s.stock]])
+    }
+    expect(run()).toBe(run())
   })
 })
 

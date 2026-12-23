@@ -4,7 +4,7 @@ import type { PeopleStore } from './core/people.ts'
 import type { Grid } from './core/grid.ts'
 import type { Rng } from './core/rng.ts'
 import type {
-  Biome, CivKind, DeathCause, DepositKind, EventType, GovernmentKind, HazardKind, Law, SettlementKind, WarGoal,
+  Biome, CivKind, DeathCause, DepositKind, EventType, Good, GovernmentKind, HazardKind, Law, SettlementKind, WarGoal,
 } from './constants.ts'
 
 /** Everything here is plain data (numbers, strings, arrays, objects, typed arrays) plus the
@@ -44,8 +44,8 @@ export interface World {
   ledger: PopulationLedger
   /** Every owner intervention, forever. */
   interventions: Intervention[]
-  /** Parties in the field and event ids of world and people firsts. Written by exploration; absent until first used. */
-  exploration?: { nextId: number; parties: Expedition[]; firsts: Record<string, number> }
+  /** Parties in the field, event ids of world and people firsts, and what flies above the air. Written by exploration; absent until first used. */
+  exploration?: { nextId: number; parties: Expedition[]; firsts: Record<string, number>; space?: SpaceProgramme[] }
 }
 
 export interface WorldMeta {
@@ -308,6 +308,8 @@ export interface Settlement {
   /** Bands move with the food; permanent places do not. */
   mobile: boolean
   destCell: number
+  /** Stages a band has already spent on the next cell of its way, where the ground is too hard to cross in one. */
+  march?: number
   foundedTick: number
   /** -1 while inhabited */
   endedTick: number
@@ -360,7 +362,7 @@ export interface Settlement {
   /** Construction in progress: BUILDINGS index and worker-seasons already put in. */
   works?: { building: number; labor: number } | null
   /** Economy's running accounts: food gathered in each of the last four seasons as a share of need, smoothed yearly output in units of food now and at the last yearly reckoning, and the event id of a famine still going on (0 = none). */
-  accounts?: { yields: number[]; output: number; lastOutput: number; famineId: number; /** What each occupation earned over the last year, smoothed. */ earned?: Float32Array }
+  accounts?: { yields: number[]; output: number; lastOutput: number; famineId: number; /** What each occupation earned over the last year, smoothed. */ earned?: Float32Array; /** 0..1 how much of the warmth this season called for was missing for want of wood and coal. */ cold?: number; /** Food is dear at the market, and that has been noticed. */ dear?: boolean }
   /** Main second language and the 0..1 share of residents who can use it. Written by language. */
   secondLanguage?: { languageId: number; share: number }
 }
@@ -403,12 +405,18 @@ export interface Civ {
   leaderId: number
   /** Everyone who has led it, oldest first. After 100 reigns the founder and the latest rulers stay and `leadersForgotten` counts the rest. */
   leadersForgotten?: number
-  leaders: { personId: number; name: string; fromTick: number; toTick: number; how: string; end: string; /** Mother and father ids, so that brothers and sisters can inherit. */ parents?: [number, number] }[]
+  leaders: { personId: number; name: string; fromTick: number; toTick: number; how: string; end: string; /** Mother and father ids, so that brothers and sisters can inherit. */ parents?: [number, number]; /** Adult who rules while the leader is under 16. */ regentId?: number }[]
   laws: { law: Law; sinceTick: number }[]
+  /** Last year it had anything to do with another civ, how, and with whom. */
+  touch?: { tick: number; how: 'border' | 'route' | 'people' | 'war' | 'tribute'; civId: number }
+  /** Set while it has been without border, trade, guests, bond or war for a generation, with the reason. */
+  isolated?: { tick: number; cause: string; eventId: number }
+  /** Faith and creed forced on the state by a lost war, which it may not give up before `untilTick`. */
+  imposed?: { religionId: number; ideologyId: number; untilTick: number; eventId: number }
   institutions: Institution[]
   factions: Faction[]
   treasury: number
-  currency: { name: string; sinceTick: number; inflation: number } | null
+  currency: { name: string; sinceTick: number; inflation: number; /** What goods that cost 1 when the present coinage began cost now. */ level?: number } | null
   /** Cached yearly from member settlements. */
   population: number
   area: number
@@ -420,8 +428,10 @@ export interface Civ {
   /** Annual output in food-equivalents and its yearly change. */
   output: number
   growth: number
-  /** 0 none .. 1 full crisis */
+  /** 0 none .. 1 full crisis. Written by politics only. */
   crisis: number
+  /** 0..1 economic part of a crisis: falling output, hunger, inflation, unpaid soldiers. Written by economy. */
+  strain?: number
   series: { tick: number[]; population: number[]; area: number[]; output: number[]; tech: number[]; stability: number[] }
 }
 
@@ -522,6 +532,41 @@ export interface Expedition {
   causes: number[]
 }
 
+/** What one spaceport has sent above the air. One entry per town that has built one, for as long as the town lives. */
+export interface SpaceProgramme {
+  /** Settlement of the spaceport. */
+  homeId: number
+  /** Event of its completion, of the latest satellite launch and of the latest accident with a crew; 0 = none known. */
+  portEventId: number
+  satelliteEventId: number
+  accidentEventId: number
+  /** Rockets that left the ground, flights with people that came back, and the people who did not. */
+  launches: number
+  flights: number
+  lost: number
+  /** Ticks at which each satellite now working will fall silent. */
+  satellites: number[]
+  /** No crew flies before this tick. */
+  groundedUntil: number
+  station: Station | null
+}
+/** A crewed station in orbit. It lives on what its home sends up. */
+export interface Station {
+  name: string
+  eventId: number
+  builtTick: number
+  /** Ids of the people aboard, commander first. They stay residents of their home but take no part in its life. */
+  crew: number[]
+  crewSince: number
+  /** Seasons that the air, food and spare parts aboard will last. */
+  supplies: number
+  /** Why the last supply rocket did not arrive, '' while all is well, and the events behind that. */
+  trouble: string
+  troubleCauses: number[]
+  /** Techs whose workings are kept aboard. */
+  archive: Uint32Array
+}
+
 export interface Relation {
   id: number; a: number; b: number
   /** -100..100 */
@@ -534,6 +579,8 @@ export interface Relation {
   lastReason: string
   /** What the two peoples hold for or against each other; fades over 60 years. `against` = civ blamed, 0 = nobody. */
   memories?: { tick: number; kind: 'incident' | 'war' | 'breach' | 'marriage' | 'refusal' | 'hunger' | 'rivalry'; opinion: number; reason: string; eventId: number; against: number }[]
+  /** The last word each side had from a spy about the other's forces: `by` = civ that knows, and the event of it (0 when none is recorded). */
+  intel?: { by: number; tick: number; eventId: number }[]
 }
 export interface Treaty { id: number; kind: 'peace' | 'alliance' | 'trade' | 'non_aggression' | 'border' | 'vassalage' | 'research' | 'embargo'; members: number[]; name: string; signedTick: number; expiresTick: number; endedTick: number; terms: string[]; eventId: number }
 export interface War {
@@ -546,12 +593,16 @@ export interface War {
   casualties: { attackers: number; defenders: number; civilians: number }
   battles: { tick: number; cell: number; name: string; winner: number; losses: [number, number]; eventId: number }[]
   outcome: string
+  /** Who had the better of it, once it is over; missing while it is fought and when neither had. */
+  victor?: 'attackers' | 'defenders'
   causeEventId: number
   eventId: number
   /** 0 conventional .. 1 fully guerrilla */
   guerrilla: number
   /** Soldiers lost to hunger, cold, disease and shipwreck on campaign: attackers, defenders. Not part of `casualties`. */
   campaignDeaths?: [number, number]
+  /** Ores the attackers went to war for because they have none of their own. */
+  prize?: (DepositKind & Good)[]
 }
 export interface Army { id: number; civId: number; warId: number; name: string; commanderId: number; soldiers: number[]; cell: number; targetCell: number; path: number[]; homeId: number; supplies: number; morale: number; training: number; state: 'mustering' | 'marching' | 'besieging' | 'occupying' | 'returning' | 'guerrilla'; /** Share of soldiers with made weapons 0..1, size when last raised, and tick of the last change of state. */ equipment?: number; raised?: number; stateTick?: number }
 
@@ -591,8 +642,8 @@ export interface GeneticsState {
   /** Working memory of the genetics system, filled on its first run. */
   memory?: {
     startTick: number
-    /** Mean inherited value per trait at the start, and the change along lines of descent when an event last told of it. */
-    founder: Float32Array; reported: Float32Array
+    /** Change of each trait along lines of descent when an event last told of it. */
+    reported: Float32Array
     /** Standard deviation of the inherited values among the founders. */
     spread: Float32Array
     /** Breeding population every 5 years, newest last. */
@@ -605,8 +656,8 @@ export interface GeneticsState {
     stocksTold?: number
     /** Every living people that has been read. */
     peoples?: GenePool[]
-    /** Children who died before 15, fading over a century: how many, against how many births, and the sum of their inherited values above or below those of their living people. */
-    lost?: { children: number; births: number; excess: Float32Array }
+    /** People who died before 30, with most of their children still to come, fading over a century: how many, against how many births, and the sum of their inherited values above or below those of their living people. */
+    lost?: { young: number; births: number; excess: Float32Array }
   }
 }
 /** What genetics remembers of one people from its first reading on. */

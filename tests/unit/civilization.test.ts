@@ -11,6 +11,7 @@ import { colorDistance, demonymOf, hslToRgb, PALETTE } from '../../src/sim/syste
 import { considerCollapse, considerPartition, considerSeat, considerSecession } from '../../src/sim/systems/civilization/stability.ts'
 import { tiesBetween, tradeIndex } from '../../src/sim/systems/civilization/ties.ts'
 import { mergePolities, runVassals } from '../../src/sim/systems/civilization/union.ts'
+import { signTreaty } from '../../src/sim/systems/diplomacy.ts'
 import { newSettlement } from '../../src/sim/systems/settlements.ts'
 import type { Civ, Settlement, SimContext, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
@@ -135,6 +136,59 @@ describe('territory', () => {
     s.mods[MODS.indexOf('sea_travel')] = 3
     recomputeTerritory(ctx)
     expect(p.owner.reduce((n, x) => n + (x === civ.id ? 1 : 0), 0)).toBeGreaterThan(1)
+  })
+  describe('under a border settlement', () => {
+    /** Orun and Tevan three cells apart, each its own civ of 2,500 people. */
+    const neighbours = (): { w: World; ctx: SimContext; a: Civ; b: Civ; cells: (owner: number) => number[] } => {
+      const w = bareWorld({ size: 60, level: 6 }), g = w.planet.grid
+      let cell = oru(w).cell
+      for (let i = 0; i < 3; i++) cell = g.neighbors[cell * 6]!
+      w.planet.settlementAt[teva(w).cell] = 0
+      teva(w).cell = cell
+      w.planet.settlementAt[cell] = 2
+      const ctx = createContext(w)
+      const [a, b] = [oru(w), teva(w)].map((s) => createCiv(ctx, [s], { cause: 'test' })) as [Civ, Civ]
+      for (const s of w.settlements) { s.population = 2500; s.kind = 'town' }
+      recomputeTerritory(ctx)
+      return { w, ctx, a, b, cells: (owner) => Array.from(w.planet.owner.keys()).filter((c) => w.planet.owner[c] === owner) }
+    }
+    it('the line stays where it was sworn, however one side grows or the other shrinks, until the treaty ends', () => {
+      const { w, ctx, a, b, cells } = neighbours()
+      const hers = cells(b.id)
+      const passed = (): number => hers.filter((c) => w.planet.owner[c] === a.id).length
+      const pact = signTreaty(ctx, 'border', [a.id, b.id], 40, ['The border stays where it runs today'], 'Quarrels over land')
+      Object.assign(oru(w), { population: 9000, kind: 'metropolis' })
+      const area = a.area
+      recomputeTerritory(ctx)
+      expect(a.area).toBeGreaterThan(area)
+      expect(passed()).toBe(0)
+      Object.assign(teva(w), { population: 200, kind: 'village' })
+      for (let i = 0; i < 5; i++) recomputeTerritory(ctx)
+      expect(passed()).toBe(0)
+      pact.endedTick = w.tick
+      recomputeTerritory(ctx)
+      expect(passed()).toBeGreaterThan(20)
+      expectSound(w)
+    })
+    it('a band is a guest on the other side, and a town that is handed over keeps its fields', () => {
+      const { w, ctx, a, b, cells } = neighbours()
+      signTreaty(ctx, 'border', [a.id, b.id], 40, ['The border stays where it runs today'], 'Quarrels over land')
+      const before = cells(b.id).length
+      const free = cells(b.id).find((c) => !w.planet.settlementAt[c] && !Array.from({ length: 6 }, (_, k) => w.planet.grid.neighbors[c * 6 + k]!).some((n) => w.planet.owner[n] !== b.id))!
+      const band = newSettlement(w, { name: 'Wanderers', cell: free, mobile: true, cultureId: 1, languageId: 1, religionId: 1, civId: a.id, mapId: a.mapId })
+      band.population = 30
+      recomputeTerritory(ctx)
+      expect(w.planet.owner[free]).toBe(b.id)
+      expect(cells(b.id).length).toBe(before)
+      const town = newSettlement(w, { name: 'Kes', cell: cells(b.id).find((c) => !w.planet.settlementAt[c])!, mobile: false, cultureId: 2, languageId: 2, religionId: 2, civId: b.id, mapId: b.mapId })
+      Object.assign(town, { population: 1500, kind: 'town', foundedTick: 0, arrivedTick: 0 })
+      recomputeTerritory(ctx)
+      const mine = cells(a.id).length
+      transferSettlement(ctx, town, a.id, 'A test cession')
+      recomputeTerritory(ctx)
+      expect(w.planet.owner[town.cell]).toBe(a.id)
+      expect(cells(a.id).length).toBeGreaterThan(mine + 3)
+    })
   })
 })
 

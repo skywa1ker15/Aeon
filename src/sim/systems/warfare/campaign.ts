@@ -3,11 +3,11 @@ import { GOODS } from '../../constants.ts'
 import { clamp, clamp01 } from '../../core/dmath.ts'
 import type { Army, Settlement, War } from '../../types.ts'
 import {
-  aliveCiv, armiesOf, foe, groundOf, isInternal, km, living, markDanger, MOD, peopleIn, placeAt, placesOf, seasonTemp, sideIds, sideOf, trait01, wallsOf,
+  aliveCiv, armiesOf, foe, groundOf, hasPrize, isInternal, km, living, markDanger, MOD, peopleIn, placeAt, placesOf, seasonTemp, sideIds, sideOf, trait01, wallsOf,
 } from './common.ts'
 import type { Side, Theatre } from './common.ts'
 import {
-  disband, guerrillaSafe, homeOf, localDefence, march, might, MIN_ARMY, muster, orderTo, seasonsIn, sendHome, setState, sustain, touching,
+  callUp, disband, guerrillaSafe, homeOf, localDefence, march, might, MIN_ARMY, muster, orderTo, seasonsIn, sendHome, setState, sustain, touching,
 } from './armies.ts'
 import { fight, forceOf } from './battle.ts'
 import { approach, capture, guerrillaSeason, needsSiege, occupationSeason, siegeSeason } from './siege.ts'
@@ -42,17 +42,19 @@ export function wageWar(t: Theatre, war: War): void {
   for (const s of t.places) if (living(s) && s.occupierId && (sideOf(war, s.occupierId) >= 0 && sideOf(war, s.civId) >= 0)) occupationSeason(t, war, s)
 }
 
-/** Attackers call up at once, defenders as soon as word reaches them; beaten peoples try again the next year. */
+/** Attackers call up at once, defenders as soon as word reaches them; beaten peoples try again the next year, and armies at home fill their gaps. */
 function raiseArmies(t: Theatre, war: War): void {
   const { ctx, w } = t
   const age = ctx.tick - war.startTick
   for (const side of [0, 1] as const) for (const id of sideIds(war, side)) {
     const civ = aliveCiv(w, id)
     if (!civ) continue
-    const army = w.armies.find((a) => a.warId === war.id && a.civId === id)
-    if (!army) {
-      if (age <= 1 || (age % 4 === war.id % 4 && civ.warWeariness < 0.8)) muster(t, war, civ, side === 1 || placesOf(t, id).some((s) => s.occupierId > 0))
-    } else if (army.state === 'mustering' && age % 4 === (war.id + 1) % 4 && army.soldiers.length < (army.raised ?? 0) * 0.75 && civ.warWeariness < 0.8) muster(t, war, civ, side === 1)
+    if (age <= 1 || (age % 4 === war.id % 4 && civ.warWeariness < 0.8)) callUp(t, war, civ, side === 1 || placesOf(t, id).some((s) => s.occupierId > 0))
+    if (age % 4 !== (war.id + 1) % 4 || civ.warWeariness >= 0.8) continue
+    for (const a of w.armies.filter((x) => x.warId === war.id && x.civId === id && x.state === 'mustering' && x.soldiers.length < (x.raised ?? 0) * 0.75)) {
+      const home = homeOf(t, a)
+      if (home) muster(t, war, civ, side === 1, home, a)
+    }
   }
 }
 
@@ -74,11 +76,17 @@ function decide(t: Theatre, war: War, a: Army): void {
   if (away && (a.morale < 0.3 || (a.supplies <= 0 && a.morale < 0.42))) { sendHome(t, a); return }
   const hostile = armiesOf(w, war).filter((x) => enemies.includes(x.civId) && x.state !== 'returning' && x.state !== 'guerrilla')
   const mine = might(w, a)
+  // An enemy that the other army of the same state is nearer to, and can beat, is left to it.
+  const comrades = armiesOf(w, war).filter((x) => x !== a && x.civId === a.civId && x.state !== 'returning' && x.state !== 'guerrilla' && x.state !== 'besieging')
+  const covered = (x: Army): boolean => comrades.some((c) => {
+    const there = km(w, c.cell, x.cell), here = km(w, a.cell, x.cell)
+    return (there < here || (there === here && c.id < a.id)) && might(w, c) > 0.95 * might(w, x)
+  })
 
   // Defend home ground first: an enemy army among our settlements, then places already lost.
   const ours = t.places.filter((s) => living(s) && friends.includes(s.civId))
   let threat: Army | undefined, near = ALARM_KM
-  for (const x of hostile) for (const s of ours) {
+  for (const x of hostile) if (!covered(x)) for (const s of ours) {
     const d = km(w, x.cell, s.cell)
     if (d < near || (d <= near && !threat)) { near = d; threat = x }
   }
@@ -101,7 +109,9 @@ function decide(t: Theatre, war: War, a: Army): void {
   // only want to be left alone wait at home for the state they left to come and fetch them.
   const advantage = side === 0 ? war.score : -war.score
   const bold = side === (war.goal === 'independence' ? 1 : 0) ? advantage > -45 : advantage > 12 || (t.ctx.tick - war.startTick > 5 && !hostile.length)
-  const limited = (war.goal === 'territory' || war.goal === 'resources' || war.goal === 'trade' || isInternal(war)) && side === 0 && advantage > 55
+  // Whoever came for ore does not stop short of the place that has it.
+  const wanting = side === 0 && !!war.prize && t.places.some((s) => living(s) && enemies.includes(s.civId) && !friends.includes(s.occupierId) && hasPrize(w, war, s))
+  const limited = (war.goal === 'territory' || war.goal === 'resources' || war.goal === 'trade' || isInternal(war)) && side === 0 && advantage > 55 && !wanting
   const rested = a.morale > 0.4 && (a.state !== 'occupying' || seasonsIn(t, a) >= 1)
   if (!bold || limited || !rested || seasonTemp(w, a.cell) < -4) {
     if (threat && !away) setState(t, a, 'mustering')
@@ -145,7 +155,9 @@ function objectives(t: Theatre, war: War, a: Army, side: Side): Settlement[] {
     let v = 0.5 + (1.2 * s.population) / people.get(s.civId)!
     if (enemy?.capitalId === s.id) v *= war.goal === 'conquest' || war.goal === 'succession' || war.goal === 'revolution' || war.goal === 'ideology' ? 1.7 : 1
     if (war.goal === 'liberation' && s.cultureId === own.cultureId) v *= 2
-    if (war.goal === 'resources' || war.goal === 'raid') v *= 1 + Math.min(1, wealthOf(s) / Math.max(20, s.population * 4))
+    // Whoever fights for ore looks for the diggings, not for full stores.
+    if (side === 0 && war.prize) v *= hasPrize(w, war, s) ? 4 : 1
+    else if (war.goal === 'resources' || war.goal === 'raid') v *= 1 + Math.min(1, wealthOf(s) / Math.max(20, s.population * 4))
     list.push({ s, v: v / (1 + d / 300) / (1 + 0.35 * Math.min(3, wallsOf(s))) })
   }
   return list.sort((x, y) => y.v - x.v || x.s.id - y.s.id).slice(0, 2).map((x) => x.s)

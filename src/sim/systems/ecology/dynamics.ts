@@ -56,8 +56,8 @@ const REFUGE = 0.12
 const ORDER: Readonly<Record<Guild, number>> = {
   plankton: 0, insect: 0, decomposer: 0, grazer: 0, browser: 0, small_mammal: 0, fish: 1, bird: 1, omnivore: 1, sea_mammal: 2, predator: 2, apex: 3, scavenger: 4,
 }
-/** Load of plant eaters (see `grazing`) that ordinary country carries under its hunters and diseases, and the load from which plants cannot keep up. */
-const USUAL_LOAD = 0.8, HEAVY_LOAD = 0.85
+/** Load of plant eaters (see `grazing`) that the plants of ordinary country bear: they stand thicker below it and are cropped short above it. */
+const BORNE_LOAD = 0.9
 /** Largest share of the plants in reach that even starving herds take. */
 const MOST_GRAZED = 0.4
 /** Live kg behind one person-season of food. */
@@ -321,7 +321,7 @@ export function stepRegion(w: World, web: Web, r: number, years: number, turn: n
  * What herds take from the plants beyond the ordinary. `load` is their number against what the plants can feed: 1 when they are
  * held back by hunger alone, about 0.8 where hunters and disease thin them, several times that after the plants fail.
  */
-export const grazing = (load: number): number => Math.min(MOST_GRAZED, 0.03 * (load - USUAL_LOAD) + 0.25 * Math.max(0, load - HEAVY_LOAD))
+export const grazing = (load: number): number => Math.min(MOST_GRAZED, (load > BORNE_LOAD ? 0.3 : 0.035) * (load - BORNE_LOAD))
 
 const tally = (s: Species, why: number, share: number): void => {
   s.losses ??= new Float32Array(LOSS_SLOTS)

@@ -7,7 +7,7 @@ import type { Rng } from '../core/rng.ts'
 import type { Settlement, SimContext, World } from '../types.ts'
 import { adminReachKm } from './civilization.ts'
 import { addStock, takeStock } from './economy.ts'
-import { createMap, reveal, shareMap } from './exploration.ts'
+import { createMap, isAloft, reveal, shareMap } from './exploration.ts'
 import { placeName } from './language.ts'
 import { crossesSea, has, isFree, nearestFree } from './settlements-sites.ts'
 import { refreshMods } from './technology.ts'
@@ -249,8 +249,8 @@ export function household(w: World, row: number, residents: readonly number[], t
   return out
 }
 
-/** People tied to their post: rulers and soldiers do not wander off with a family group. */
-export const bound = (w: World, row: number): boolean => w.people.army[row]! > 0 || (w.people.flags[row]! & (FLAG.leader | FLAG.captive)) !== 0
+/** People tied to their post: rulers, soldiers and the crew of a station do not wander off with a family group. */
+export const bound = (w: World, row: number): boolean => w.people.army[row]! > 0 || (w.people.flags[row]! & (FLAG.leader | FLAG.captive)) !== 0 || isAloft(w, w.people.id[row]!)
 
 /** Splits residents into households: couples with their children, and single adults. Children without a parent here stay out. */
 export function households(w: World, residents: readonly number[], tick: number): { units: number[][]; unitOf: Map<number, number> } {

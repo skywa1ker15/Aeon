@@ -68,7 +68,7 @@ function sample(): World {
     creation: 'Before there was land, Ongar drank the sea and grew heavy. What she could not hold ran out of her hands and became the Vel, and the mud it carried became the first field',
     myths: ['In the flood of year 402 the Vel took nine houses of Taruvel. The people say Morush asked for them by name.', 'A wolf led the first families over the ice and was given a grave like a person.', 'The mountain Dorun once walked to the sea and came back ashamed.', 'Shinar counts the fires each night and wakes whoever let theirs go out.'],
     rituals: ['The first water of spring is poured back into the river', 'The dead are floated past the last house at dusk', 'Nobody lights a fire on the longest night until the priest has'], tenets: ['Never sell water', 'Feed a guest before asking a name', 'Do not name the dead after dark'],
-    sacredCells: [{ cell: near[8]!, name: 'The Bend of Nine Houses', why: 'the flood of year 402 was stopped here' }, { cell: near[30]!, name: 'Mount Dorun', why: 'smoke was seen on its summit the year the faith began' }],
+    sacredCells: [{ cell: near[8]!, name: 'The Bend of Nine Houses', why: 'the flood of year 402 was stopped here', visitors: 118 }, { cell: near[30]!, name: 'Mount Dorun', why: 'smoke was seen on its summit the year the faith began' }],
   }))
   faith('The Temple of Four Waters', 1, 604); faith('The Reformed Waters', 2, 905); faith('The Silent Bank', 2, 840, 1101); faith('The Lamp Keepers', 3, 1130)
   // Peoples

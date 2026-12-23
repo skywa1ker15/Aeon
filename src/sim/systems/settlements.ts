@@ -44,7 +44,7 @@ export const settlementsSystem: System = {
       const yearly = (ctx.tick + s.id) % 4 === 0
       if (yearly && review(ctx, x, s, ctx.rng(`settlements:year:${s.id}`))) continue
       if (s.mobile) roam(ctx, x, s)
-      else construct(ctx, s)
+      else construct(ctx, x, s)
       flee(ctx, x, s, measure(ctx, x, s))
     }
   },

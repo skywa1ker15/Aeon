@@ -22,6 +22,8 @@ export const TUNE = {
   standards: 0.45, standardsFall: 0.05,
   /** Random part of attraction. */
   chemistry: 0.4,
+  /** Weight of visible vigour in the choice of a partner, and how much more often a couple sleeps together per unit of it above what is usual. */
+  vigour: 2, desire: 0.45,
   /** Coefficient of kinship from which marriage is forbidden (half siblings, aunts, uncles), and the dislike of nearer relatives below it. */
   forbiddenKinship: 0.125, kinAversion: 10,
   /** Reach of marriage ties between neighbouring places on foot, and how many times farther people go to a known place when no neighbour suits. */
@@ -159,17 +161,30 @@ function seeking(years: number, sex: number): number {
   return years < 60 ? 0.35 : 0.06
 }
 
-/** How much `who` is drawn to `other`, about -1..2.5. Traits, standing and temperament all count, so choice acts as sexual selection. */
+/** Strength, stature, health of blood and wit as others see them, about -0.5..0.5. */
+const vigourOf = (p: PeopleStore, t: number): number => (p.traits[t + STRENGTH]! + p.traits[t + HEIGHT]! + p.traits[t + IMMUNITY]! + p.traits[t + COGNITION]! - 512) / 512
+/**
+ * How often a couple sleeps together, 1 = as usual. Partners who are more vigorous than most people of their time are wanted more, so they have more
+ * children: with the choice of partners this is sexual selection. The average couple is unaffected, whatever the traits have become.
+ */
+export function desire(w: World, her: number, him: number): number {
+  const p = w.people, usual = w.genetics.traitMeans
+  let above = vigourOf(p, her * N_TRAITS) + vigourOf(p, him * N_TRAITS)
+  for (const t of [STRENGTH, HEIGHT, IMMUNITY, COGNITION]) above -= ((usual[t] || 128) - 128) / 256
+  return clamp(1 + TUNE.desire * above, 0.4, 1.6)
+}
+/** How much `who` is drawn to `other`, about -1..2.5. Traits, standing and temperament all count. */
 function attraction(w: World, tick: number, who: number, other: number): number {
   const p = w.people
   const t = other * N_TRAITS
   const woman = p.sex[who] === 0
-  const vigour = (p.traits[t + STRENGTH]! + p.traits[t + HEIGHT]! + p.traits[t + IMMUNITY]! + p.traits[t + COGNITION]! - 512) / 512
+  // Men stand out by height and strength; what counts is standing out among men.
+  const vigour = vigourOf(p, t) + (woman ? -0.09 : 0.09)
   const gap = p.ageYears(other, tick) - p.ageYears(who, tick) - (woman ? 4 : -4)
   const kindness = (temper(p, other, 'empathy') + temper(p, other, 'cooperation')) - 1
   const likeness = 0.5 - Math.abs(temper(p, who, 'sociability') - temper(p, other, 'sociability')) - Math.abs(temper(p, who, 'curiosity') - temper(p, other, 'curiosity'))
   return p.affinity(who, p.id[other]!) / 100
-    + vigour * 0.8 + kindness * 0.35 + likeness * 0.35
+    + vigour * TUNE.vigour + kindness * 0.35 + likeness * 0.35
     + (p.health[other]! - 0.7) * 0.8
     + p.status[other]! * (woman ? 0.9 : 0.35)
     - Math.min(2, (gap / 9) * (gap / 9))

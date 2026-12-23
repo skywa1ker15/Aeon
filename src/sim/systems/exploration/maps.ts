@@ -1,7 +1,7 @@
 /** Knowledge maps: one bitset per civ or independent settlement. Creation, growth, sharing and forgetting. */
 import { bitCount, bitEach, bitHas, bitUnion, popcount32 } from '../../core/bitset.ts'
 import { cellSizeKm } from '../../core/geo.ts'
-import { cellsWithin, MAX_NEIGHBORS } from '../../core/grid.ts'
+import { cellsWithin, disc, MAX_NEIGHBORS } from '../../core/grid.ts'
 import { cos } from '../../core/dmath.ts'
 import type { Deposit, KnowledgeMap, Settlement, SimContext, World } from '../../types.ts'
 import { hasTech } from '../technology.ts'
@@ -79,7 +79,13 @@ export function announceDeposit(w: World, d: Deposit): void {
 }
 /** Tells the users of one map about the deposits another people knows, as far as `where` allows. */
 export function shareDeposits(w: World, from: KnowledgeMap, to: KnowledgeMap, where: (cell: number) => boolean = () => true): void {
-  for (const id of from.ores ?? []) {
+  // Both lists ascend, so what is known already is passed over in step.
+  const told = from.ores ?? [], known = to.ores ?? []
+  let at = 0
+  for (let i = 0; i < told.length; i++) {
+    const id = told[i]!
+    while (at < known.length && known[at]! < id) at++
+    if (known[at] === id) continue
     const d = w.planet.deposits.get(id)
     if (d && where(d.cell)) noteDeposit(w, to.id, d)
   }
@@ -120,8 +126,8 @@ export function shareAround(w: World, fromMapId: number, toMapId: number, cell: 
   const from = w.maps.get(fromMapId), to = w.maps.get(toMapId)
   if (!from || !to || from === to) return 0
   let n = 0
-  const around = cellsWithin(w.planet.grid, cell, rings)
-  for (const c of around) if (bitHas(from.cells, c)) n += mark(to, c)
+  const around = disc(w.planet.grid, cell, rings)
+  for (let i = 0; i < around.length; i++) if (bitHas(from.cells, around[i]!)) n += mark(to, around[i]!)
   if (from.ores?.length) shareDeposits(w, from, to, (c) => around.includes(c))
   return n
 }

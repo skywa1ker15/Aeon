@@ -5,9 +5,11 @@ import { cellSizeKm } from '../core/geo.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Settlement, SimContext, World } from '../types.ts'
 import { addStock, takeStock } from './economy.ts'
+import { knows } from './exploration.ts'
+import { cultureDistance } from './culture.ts'
 import { speechBarrier } from './language.ts'
 import { bound, DEPENDENT_AGE, eventTitle, foundSettlement, household, households, kmText, people, relocate } from './settlements-records.ts'
-import { atWar, bandValue, has, inContact, reachKm, searchAround, siteScore } from './settlements-sites.ts'
+import { atWar, bandValue, has, inContact, reachKm, searchAround, siteScore, walkKm } from './settlements-sites.ts'
 import type { Scratch } from './settlements-sites.ts'
 import { openings, squeeze } from './settlements-size.ts'
 import { colonySite, MIN_GROUP } from './settlements-roaming.ts'
@@ -15,7 +17,7 @@ import { colonySite, MIN_GROUP } from './settlements-roaming.ts'
 const RISK = PERSONALITY.indexOf('risk_tolerance'), ADAPT = PERSONALITY.indexOf('adaptability'), CURIOUS = PERSONALITY.indexOf('curiosity')
 const LAND_TRAVEL = MODS.indexOf('land_travel')
 
-export interface Push { hunger: number; danger: number; crowding: number; oppression: number; eventId: number }
+export interface Push { hunger: number; thirst: number; danger: number; crowding: number; oppression: number; eventId: number }
 
 /** Everything that drives people out of a settlement now, 0..1 each: what other systems reported plus lasting conditions. */
 export function pushOf(ctx: SimContext, x: Scratch, s: Settlement): Push {
@@ -23,7 +25,7 @@ export function pushOf(ctx: SimContext, x: Scratch, s: Settlement): Push {
   const civ = ctx.w.civs.get(s.civId)
   const rule = (s.occupierId && s.occupierId !== s.civId ? 0.35 : 0) + (civ ? 0.6 * Math.max(0, civ.government.taxRate - 0.2) + 0.3 * Math.max(0, 0.45 - civ.government.legitimacy) : 0)
   return {
-    hunger: clamp01(Math.max(f?.hunger ?? 0, 1.1 * (0.92 - s.foodSecurity))), danger: clamp01((f?.danger ?? 0) + (s.besiegedBy ? 0.3 : 0)),
+    hunger: clamp01(Math.max(f?.hunger ?? 0, 1.1 * (0.92 - s.foodSecurity))), thirst: clamp01(1.5 * (0.8 - s.waterSecurity)), danger: clamp01((f?.danger ?? 0) + (s.besiegedBy ? 0.3 : 0)),
     crowding: clamp01(Math.max(f?.crowding ?? 0, s.mobile ? 0 : 0.7 * (0.85 - s.housing), s.mobile ? 0 : 0.5 * squeeze(ctx, x, s))), oppression: clamp01(Math.max(f?.oppression ?? 0, rule + 0.5 * Math.max(0, s.unrest - 0.5))),
     eventId: ctx.signals.hardship.get(s.id) ?? f?.eventId ?? 0,
   }
@@ -39,25 +41,34 @@ function appeal(ctx: SimContext, x: Scratch, s: Settlement): number {
 }
 function judge(ctx: SimContext, x: Scratch, s: Settlement): number {
   const p = pushOf(ctx, x, s)
-  return 0.42 * Math.min(1.25, s.foodSecurity) + 0.16 * s.housing + 0.2 * s.prosperity + 0.42 * openings(ctx, x, s) + 0.05 * Math.min(1, s.population / GOOD_COMPANY) + 0.02 * SETTLEMENT_KINDS.indexOf(s.kind) - 0.22 * s.unrest - 0.5 * p.danger - 0.3 * p.oppression - 0.25 * p.crowding
+  return 0.42 * Math.min(1.25, s.foodSecurity) + 0.16 * s.housing + 0.2 * s.prosperity + 0.42 * openings(ctx, x, s) + 0.05 * Math.min(1, s.population / GOOD_COMPANY) + 0.02 * SETTLEMENT_KINDS.indexOf(s.kind) - 0.22 * s.unrest - 0.5 * p.danger - 0.3 * p.oppression - 0.25 * p.crowding - 0.25 * p.thirst
 }
 
-interface Option { t: Settlement; gain: number; km: number }
+interface Option { t: Settlement; gain: number; km: number; /** The same distance in kilometres of ordinary country. */ way: number }
 /** Places within reach that people here know about, best first. */
 function options(ctx: SimContext, x: Scratch, s: Settlement, most: number, maxKm = reachKm(ctx.w, s)): Option[] {
   const { w } = ctx
   const home = appeal(ctx, x, s)
   const { pos } = w.planet.grid, at = s.cell * 3, px = pos[at]!, py = pos[at + 1]!, pz = pos[at + 2]!
-  const out: Option[] = []
+  const best = (a: Option, b: Option): number => b.gain - a.gain || a.t.id - b.t.id
+  const hopes: (Option & { far: number })[] = []
   for (const t of x.list) {
     const c = t.cell * 3, dx = pos[c]! - px, dy = pos[c + 1]! - py, dz = pos[c + 2]! - pz
-    // Over such distances the straight line is as good as the way over the ground.
     const km = Math.sqrt(dx * dx + dy * dy + dz * dz) * w.planet.radiusKm, far = s.civId && s.civId === t.civId ? 1.6 * maxKm : maxKm
     if (km > far || t.id === s.id || t.endedTick >= 0 || t.besiegedBy || t.population === 0 || !inContact(w, s, t) || (x.wars.length > 0 && atWar(w, s.civId, t.civId))) continue
-    const gain = appeal(ctx, x, t) - home - 0.22 * (km / far) - 0.16 * speechBarrier(w, s, t) - (s.civId !== t.civId ? 0.05 : 0)
-    out.push({ t, gain, km })
+    const gain = appeal(ctx, x, t) - home - 0.22 * (km / far) - 0.16 * speechBarrier(w, s, t) - 0.12 * cultureDistance(w, s.cultureId, t.cultureId) - (s.civId !== t.civId ? 0.05 : 0)
+    hopes.push({ t, gain, km, way: km, far })
   }
-  return out.sort((a, b) => b.gain - a.gain || a.t.id - b.t.id).slice(0, most)
+  // The ground between can only make a place less attractive, so it is looked at from the best place down until enough are certain.
+  const sure: Option[] = []
+  for (const o of hopes.sort(best)) {
+    if (sure.length >= most && o.gain <= sure[most - 1]!.gain) break
+    const way = walkKm(w, s, o.t.cell)
+    if (way > o.far) continue
+    sure.push({ t: o.t, km: o.km, way, gain: o.gain - (0.22 * (way - o.km)) / o.far })
+    sure.sort(best)
+  }
+  return sure.slice(0, most)
 }
 
 /** Number of close kin and friends a person has in a settlement. */
@@ -81,7 +92,7 @@ export function migrate(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng): n
   const push = pushOf(ctx, x, s)
   const top = choice[0]!.gain
   // About 0.4 percent of adults consider moving in a quiet year, 2 to 3 percent when life elsewhere is plainly better.
-  const rate = (0.004 + 0.06 * clamp01(top) + 0.05 * (push.crowding + push.oppression) + 0.06 * push.hunger) * w.config.rates.migration * (s.mobile ? 0.6 : 1)
+  const rate = (0.004 + 0.06 * clamp01(top) + 0.05 * (push.crowding + push.oppression) + 0.06 * (push.hunger + push.thirst)) * w.config.rates.migration * (s.mobile ? 0.6 : 1)
   const residents = ctx.residents(s.id)
   let moved = 0
   for (let i = rng.poisson(residents.length * 0.6 * rate); i > 0; i--) {
@@ -132,7 +143,7 @@ function marryOut(ctx: SimContext, s: Settlement, choice: readonly Option[], res
   if (seekers.length === 0 || choice.length === 0) return moved
   const unrelated = (a: number, b: number): boolean => (p.mother[a] === 0 || p.mother[a] !== p.mother[b]) && (p.father[a] === 0 || p.father[a] !== p.father[b]) && p.mother[a] !== p.id[b] && p.father[a] !== p.id[b] && p.mother[b] !== p.id[a] && p.father[b] !== p.id[a]
   // Nearest first: marriage ties form between neighbours.
-  const near = [...choice].sort((a, b) => a.km - b.km || a.t.id - b.t.id).slice(0, 3)
+  const near = [...choice].sort((a, b) => a.way - b.way || a.t.id - b.t.id).slice(0, 3)
   const pools = new Map<number, number[]>()
   const pool = (id: number): number[] => {
     let l = pools.get(id)
@@ -152,14 +163,14 @@ export function flee(ctx: SimContext, x: Scratch, s: Settlement, push = pushOf(c
   const { w } = ctx
   // Bands in trouble move as one; a besieged place lets nobody out.
   if (s.population < 10 || s.besiegedBy || (s.mobile && s.population < 40)) return 0
-  const force = push.hunger * (s.hungerSeasons >= 2 ? 0.8 : 0.3) + push.danger * 0.8 + push.oppression * 0.45
+  const force = push.hunger * (s.hungerSeasons >= 2 ? 0.8 : 0.3) + push.thirst * 0.7 + push.danger * 0.8 + push.oppression * 0.45
   if (force < 0.4) return 0
   const rng = ctx.rng(`settlements:flee:${s.id}`)
   if (!rng.chance(clamp01((force - 0.3) * 0.8 * w.config.rates.migration))) return 0
   const residents = ctx.residents(s.id)
   const target = Math.round(residents.length * clamp((force - 0.3) * rng.range(0.15, 0.45), 0.03, 0.45))
   if (target < 4) return 0
-  const refuge = options(ctx, x, s, 6, 1.7 * reachKm(w, s)).find((o) => o.gain > -0.05 && o.t.foodSecurity > Math.min(0.8, s.foodSecurity + 0.1) && (push.oppression <= Math.max(push.hunger, push.danger) || o.t.civId !== s.civId))
+  const refuge = options(ctx, x, s, 6, 1.7 * reachKm(w, s)).find((o) => o.gain > -0.05 && o.t.foodSecurity > Math.min(0.8, s.foodSecurity + 0.1) && (push.oppression <= Math.max(push.hunger, push.thirst, push.danger) || o.t.civId !== s.civId))
   const site = refuge || target < MIN_GROUP ? -1 : refugeSite(ctx, x, s, rng)
   if (!refuge && site < 0) return 0
   // Whole households go, in an order nobody decides.
@@ -172,11 +183,12 @@ export function flee(ctx: SimContext, x: Scratch, s: Settlement, push = pushOf(c
     families++
   }
   if (group.length < 4) return 0
-  const worst = Math.max(push.hunger, push.danger, push.oppression)
+  const worst = Math.max(push.hunger, push.thirst, push.danger, push.oppression)
   const why = eventTitle(w, push.eventId)
   const cause = worst === push.hunger ? `Food in ${s.name} covered ${Math.round(s.foodSecurity * 100)} percent of the need${s.hungerSeasons > 1 ? ` after ${s.hungerSeasons} seasons of hunger` : ''}${why ? `, following: ${why}` : ''}`
-    : worst === push.danger ? (why ? `Life in ${s.name} had become unsafe: ${why}` : `Life in ${s.name} had become unsafe`)
-      : s.occupierId && s.occupierId !== s.civId ? `${s.name} was held by ${w.civs.get(s.occupierId)?.name ?? 'a foreign power'}` : `Rule in ${s.name} had become harsh and unrest had reached ${Math.round(s.unrest * 100)} percent`
+    : worst === push.thirst ? `Rivers, springs and wells gave ${s.name} only ${Math.round(s.waterSecurity * 100)} percent of the water it needed${why ? `, following: ${why}` : ''}`
+      : worst === push.danger ? (why ? `Life in ${s.name} had become unsafe: ${why}` : `Life in ${s.name} had become unsafe`)
+        : s.occupierId && s.occupierId !== s.civId ? `${s.name} was held by ${w.civs.get(s.occupierId)?.name ?? 'a foreign power'}` : `Rule in ${s.name} had become harsh and unrest had reached ${Math.round(s.unrest * 100)} percent`
   const causes = push.eventId ? [push.eventId] : []
   if (!refuge) {
     const t = foundSettlement(ctx, s, group, site, { mobile: !has(s.known, 'agriculture') || siteScore(w, site, s.known) < 0.26, cause, causes, civId: push.oppression === worst ? 0 : undefined })
@@ -205,5 +217,7 @@ function refugeSite(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng): numbe
     const farm = colonySite(ctx, x, s, rng, 16, 0.2)
     if (farm >= 0) return farm
   }
-  return searchAround(w, rng, s.cell, 10, 1.6 * cellSizeKm(w.planet), reachKm(w, s) * Math.max(1, s.mods[LAND_TRAVEL]! * 0.7), Math.max(0.2, bandValue(w, x, s, s.cell)), (c) => bandValue(w, x, s, c))
+  const far = reachKm(w, s) * Math.max(1, s.mods[LAND_TRAVEL]! * 0.7)
+  // Land nobody of theirs has seen is taken for ordinary land: better than staying, if home has become bad enough.
+  return searchAround(w, rng, s.cell, 10, 1.6 * cellSizeKm(w.planet), far, Math.max(0.2, bandValue(w, x, s, s.cell)), (c) => (walkKm(w, s, c) > far ? 0 : bandValue(w, x, s, c, knows(w, s.mapId, c))))
 }

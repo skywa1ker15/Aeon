@@ -2,7 +2,7 @@
  * The human life course: birth, growth, courtship, parenthood, ageing and death.
  * People are born in lifecycle-spawn.ts and form ties in lifecycle-bonds.ts; this file runs their bodies.
  */
-import { ACTIONS, FLAG, MODS, N_NEEDS, N_PERSONALITY, N_SKILLS, N_TRAITS, NEEDS, OCCUPATIONS, PERSONALITY, TECH_INDEX, TRAITS, WATER_NONE } from '../constants.ts'
+import { ACTIONS, FLAG, GOODS, MODS, N_NEEDS, N_PERSONALITY, N_SKILLS, N_TRAITS, NEEDS, OCCUPATIONS, PERSONALITY, TECH_INDEX, TRAITS, WATER_NONE } from '../constants.ts'
 import type { DeathCause } from '../constants.ts'
 import { bitHas } from '../core/bitset.ts'
 import { clamp, clamp01, exp, lerp, rateToChance, smoothstep } from '../core/dmath.ts'
@@ -11,8 +11,9 @@ import type { Rng } from '../core/rng.ts'
 import type { Settlement, SimContext, System, World } from '../types.ts'
 import { dangerAt, gameAt } from './ecology.ts'
 import { reach } from './economy/turn.ts'
-import { altitudeTolerance, coldTolerance, famineResistance, gravityTolerance, heatTolerance, HOME_GRAVITY, infectionResistance, suitedSkin, sunMismatch } from './genetics.ts'
-import { courtship, feud, findGuardian, guardianOf, loverOf, reviewMarriage } from './lifecycle-bonds.ts'
+import { isAloft } from './exploration/orbit.ts'
+import { altitudeTolerance, burden, coldTolerance, famineResistance, gravityTolerance, heatTolerance, HOME_GRAVITY, infectionResistance, milkUse, suitedSkin, sunMismatch } from './genetics.ts'
+import { courtship, desire, feud, findGuardian, guardianOf, loverOf, reviewMarriage } from './lifecycle-bonds.ts'
 import type { Singles } from './lifecycle-bonds.ts'
 import { spawnPerson } from './lifecycle-spawn.ts'
 
@@ -24,9 +25,9 @@ export type { Descent, SpawnOptions } from './lifecycle-spawn.ts'
  * Calibration. Rates are yearly hazards for an average, well-fed person without medicine; specific diseases, hunger,
  * war and disasters come on top. What decides growth:
  *  - Death: about two in five children die before 15 until real medicine arrives; clean water helps, crowding harms.
- *  - Foragers bear 4 to 5 children: nursing lasts long, longer still on the trail, and a woman conceives less easily
- *    where many people live off the same wild land. Alone in rich country they grow, in full country they do not.
- *  - Farmers wean on porridge and bear 5 to 6, and pay part of that back in dirtier, more crowded homes.
+ *  - Foragers bear 4 to 4.6 children: nursing lasts long, longer still on the trail, and a woman conceives less easily
+ *    where many people live off the same wild land. In empty country they grow by about 0.4 percent a year, in full country not at all.
+ *  - Farmers wean on porridge and bear about 5, and pay part of that back in dirtier, more crowded homes: 0.4 to 0.7 percent a year.
  *  - The transition: child deaths fall first, then schooled, prosperous couples who trust their children to live have fewer.
  */
 export const TUNE = {
@@ -39,8 +40,10 @@ export const TUNE = {
   filth: 1.5, cleanliness: 0.8,
   /** The same risk after a lean year (people eat enough to work but the weakest do not recover) and after a rich one. Bad years show first in children's graves. */
   lean: 1.35, rich: 0.92,
-  /** Added to it by the chests of a hard winter (25 degrees below mild), and by the fevers and fluxes of a hot, wet season. */
-  winter: 0.35, wetHeat: 0.3,
+  /** Added to it by the chests of a hard winter (15 below zero), and by the fevers and fluxes of a hot, wet season. An average people feels this much; `burden` spreads it over bodies by what they inherit. */
+  winter: 0.5, wetHeat: 0.3,
+  /** Share of childhood illness after weaning that milk prevents where every head has an animal, for those who can digest it. */
+  milk: 0.35,
   /**
    * How much medicine prevents early deaths, by the cube of what the `medicine` modifier adds to folk care, and deaths of old age, by the square.
    * Herbs, surgery and inoculation (up to 1.9) save about one child in ten, germ theory (2.9) more than half, vaccines and antibiotics (4 to 7) nearly all.
@@ -64,7 +67,7 @@ export const TUNE = {
   /** Season mean temperatures (C) at which cold and heat matter. */
   coldBelow: 14, heatAbove: 33,
   /** Height (m) at which thin air begins to tell and at which it is at its worst, and what it adds there to illness and infancy. */
-  thinAirFrom: 2500, thinAirFull: 5000, thinAir: 0.8,
+  thinAirFrom: 1500, thinAirFull: 5000, thinAir: 0.8,
   /** Added to illness, infancy and ageing by twice the pull bodies are made for. */
   heavy: 0.5,
   /** Added to childhood illness by a skin wholly unsuited to the sun of the place. */
@@ -80,7 +83,7 @@ export const TUNE = {
   /** Fertility rises from the first age to 20, falls from the second and ends at the third. */
   menarche: 15, decline: 21, menopause: 42,
   /** Chance per season that a healthy woman of 21 with a partner conceives a child she will carry to term. */
-  conception: 0.258,
+  conception: 0.266,
   /** Share of that chance in a place whose food will not last the year; the rest comes with food for a year and a half. */
   scarce: 0.7,
   /** People that a cell of lush, warm country feeds for long from the wild, and that each person-season of game and of fish within reach adds. */
@@ -88,7 +91,7 @@ export const TUNE = {
   /** How much less easily a forager conceives where the land within a few days' walk just feeds the people on it: 1 / (1 + this), against 1 with the land to herself. */
   shared: 1,
   /** Seasons for which breastfeeding holds back conception: foragers in camp, what carrying a child on the trail adds, and farmers with porridge and milk for weaning. */
-  nursingForager: 9.5, nursingTrail: 1.5, nursingFarmer: 6.3,
+  nursingForager: 9.5, nursingTrail: 3, nursingFarmer: 6.3,
   gestation: 3,
   /** Fecundity falls between these food need values. */
   leanFood: 60, fullFood: 190,
@@ -109,6 +112,7 @@ const YEAR = 4, MAX_AGE = 130, CHILD_END = 14 * YEAR
 const FOOD = NEEDS.indexOf('food'), WATER = NEEDS.indexOf('water'), WARMTH = NEEDS.indexOf('warmth')
 const T_COGNITION = TRAITS.indexOf('cognition'), T_FERTILITY = TRAITS.indexOf('fertility'), T_LONGEVITY = TRAITS.indexOf('longevity'), T_IMMUNITY = TRAITS.indexOf('immunity')
 const RISK_TOLERANCE = PERSONALITY.indexOf('risk_tolerance')
+const LIVESTOCK = GOODS.indexOf('livestock')
 const M_MEDICINE = MODS.indexOf('medicine'), M_LITERACY = MODS.indexOf('literacy')
 const [FORAGER, HUNTER, FISHER, FARMER, HERDER] = (['forager', 'hunter', 'fisher', 'farmer', 'herder'] as const).map((o) => OCCUPATIONS.indexOf(o)) as [number, number, number, number, number]
 
@@ -155,9 +159,11 @@ interface Place {
   wildlife: number
   /** What thin air and a heavy pull add to the risks of an unadapted body, and the skin tone that suits the sun here. */
   thinAir: number; heavy: number; skin: number
+  /** What a hard winter, a hot season and lean fare add to the risks of an average body, and 0..1 how much milk there is. */
+  winter: number; swelter: number; lean: number; milk: number
   hardship: number[]
 }
-const NOWHERE: Place = { care: 1, ageing: 1, injury: 1, healing: 1, nursing: TUNE.nursingForager, prospects: 1, closeness: 1, planning: 0, temperature: 18, wildlife: 0, thinAir: 0, heavy: 0, skin: 128, hardship: [] }
+const NOWHERE: Place = { care: 1, ageing: 1, injury: 1, healing: 1, nursing: TUNE.nursingForager, prospects: 1, closeness: 1, planning: 0, temperature: 18, wildlife: 0, thinAir: 0, heavy: 0, skin: 128, winter: 0, swelter: 0, lean: 0, milk: 0, hardship: [] }
 
 /** Everyone living within about two days' walk of a settlement. */
 function neighbourhood(w: World, s: Settlement): number {
@@ -194,11 +200,10 @@ function placeOf(ctx: SimContext, id: number): Place {
   // Raising children costs more where they go to school, live in towns and are expected to do well.
   const upbringing = 0.45 * clamp01(s.mods[M_LITERACY]!) + 0.3 * clamp01(s.prosperity) + 0.25 * city
   const temperature = w.planet.temp[s.cell]! / 100
-  const weather = 1 + TUNE.winter * clamp01((5 - temperature) / 20) + TUNE.wetHeat * clamp01((temperature - 18) / 10) * clamp01((w.planet.moisture[s.cell]! - 0.25) / 0.4)
   const diet = lerp(TUNE.lean, TUNE.rich, smoothstep(0.75, 1.4, s.foodSecurity))
   const hardship = ctx.signals.hardship.get(id)
   return {
-    care: ((TUNE.filth - TUNE.cleanliness * clamp01(s.sanitation)) * weather * diet * (1 - saved)) / Math.min(1, medicine),
+    care: ((TUNE.filth - TUNE.cleanliness * clamp01(s.sanitation)) * TUNE.rich * (1 - saved)) / Math.min(1, medicine),
     ageing: 1 / (1 + TUNE.longLife * skill * skill),
     injury: 1 / (0.5 + 0.5 * medicine),
     healing: Math.min(2, 0.7 + 0.3 * medicine),
@@ -209,8 +214,18 @@ function placeOf(ctx: SimContext, id: number): Place {
     temperature,
     wildlife: dangerAt(w, s.cell),
     thinAir: TUNE.thinAir * smoothstep(TUNE.thinAirFrom, TUNE.thinAirFull, altitude(w.planet, s.cell)), heavy: TUNE.heavy * Math.max(0, w.rules.gravity / HOME_GRAVITY - 1), skin: suitedSkin(w.planet.grid.lat[s.cell]!),
+    winter: TUNE.winter * clamp01((8 - temperature) / 23),
+    // Dry heat wears people down too, but only from about 28 degrees.
+    swelter: TUNE.wetHeat * Math.max(clamp01((temperature - 18) / 10) * clamp01((w.planet.moisture[s.cell]! - 0.25) / 0.4), smoothstep(28, 38, temperature)),
+    lean: diet / TUNE.rich - 1, milk: Math.min(1, s.stock[LIVESTOCK]! / Math.max(1, s.population)),
     hardship: hardship ? [hardship] : [],
   }
+}
+
+/** What the season and the year's food add to this body's risk of falling ill, as a factor. The same winter, heat or lean year spares those whose genes suit it and weighs several times more on others. */
+function hardshipOf(w: World, place: Place, row: number): number {
+  const season = 1 + (place.winter > 0 ? place.winter * burden(coldTolerance(w, row)) : 0) + (place.swelter > 0 ? place.swelter * burden(heatTolerance(w, row)) : 0)
+  return place.lean > 0 ? season * (1 + place.lean * burden(famineResistance(w, row))) : season
 }
 
 const lack = (need: number, enough: number): number => (need >= enough ? 0 : 1 - need / enough)
@@ -253,9 +268,9 @@ function live(ctx: SimContext, place: Place, row: number, age: number, germs: nu
 
   const frail = 1 + 2.5 * Math.max(0, 0.75 - health)
   let load = 1
-  if (place.thinAir > 0) load += place.thinAir / altitudeTolerance(w, row)
+  if (place.thinAir > 0) load += place.thinAir * burden(altitudeTolerance(w, row))
   if (place.heavy > 0) load += place.heavy / gravityTolerance(w, row)
-  const care = place.care * frail * load
+  const care = place.care * frail * load * hardshipOf(w, place, row)
   risk[STARVATION] = TUNE.starvation * hunger * hunger * (1.05 - health) * weak
   risk[THIRST] = TUNE.thirst * thirst * thirst * thirst * weak * frail
   risk[EXPOSURE] = TUNE.exposure * cold * cold * weak * frail
@@ -265,7 +280,8 @@ function live(ctx: SimContext, place: Place, row: number, age: number, germs: nu
     const upkeep = (care * germs * (years < 8 ? careOf(ctx, row) : 1)) / infectionResistance(w, row)
     // Babies are born after this check, so the first season of life is the one that ends at age 1.
     if (age <= YEAR) risk[INFANCY] = TUNE.infancy[Math.max(0, age - 1)]! * upkeep
-    risk[ILLNESS] = CHILD_RISK[years]! * upkeep * (1 + TUNE.sun * sunMismatch(w, row, place.skin))
+    const milk = place.milk > 0 && years >= 2 ? 1 - TUNE.milk * place.milk * milkUse(w, row) : 1
+    risk[ILLNESS] = CHILD_RISK[years]! * upkeep * milk * (1 + TUNE.sun * sunMismatch(w, row, place.skin))
   } else risk[ILLNESS] = TUNE.background * care
   risk[OLD_AGE] = AGE_RISK[years]! * LONGEVITY[p.traits[row * N_TRAITS + T_LONGEVITY]!]! * place.ageing * frail * (1 + 0.5 * (load - 1))
   const work = WORK[p.action[row]!] ?? EVERYDAY
@@ -349,6 +365,7 @@ function conceptionChance(ctx: SimContext, place: Place, row: number, years: num
     chance *= 1 - TUNE.planning * Math.min(1, 2 * planning) * smoothstep(wanted - 1, wanted + 0.3, p.children[row]!)
   }
 
+  chance *= desire(ctx.w, row, father)
   const his = Math.min(MAX_AGE, (ctx.tick - p.bornTick[father]!) >> 2)
   chance *= clamp01(1 - (his - 50) / 40) * smoothstep(0.1, 0.5, p.health[father]!)
   if (p.army[father] !== 0) chance *= 0.3
@@ -372,7 +389,7 @@ function motherhood(ctx: SimContext, place: Place, row: number, years: number, n
   let father = p.row(p.spouse[row]!)
   let access = ctx.w.config.rates.fertility
   if (father < 0) { father = loverOf(ctx, row); access *= 0.65 }
-  if (father < 0 || p.dead[father] || p.sex[father] === p.sex[row] || !fertile(p.flags[father]!)) return
+  if (father < 0 || p.dead[father] || p.sex[father] === p.sex[row] || !fertile(p.flags[father]!) || isAloft(ctx.w, p.id[row]!) || isAloft(ctx.w, p.id[father]!)) return
   if (!rng.chance(access * conceptionChance(ctx, place, row, years, nursed, father, room))) return
   p.dueTick[row] = ctx.tick + TUNE.gestation
   p.unbornFather[row] = p.id[father]!
@@ -388,7 +405,7 @@ function deliver(ctx: SimContext, place: Place, mother: number, rng: Rng): void 
   p.dueTick[mother] = -1
   p.unbornFather[mother] = 0
   const years = p.ageYears(mother, ctx.tick)
-  const danger = place.care * (1 + 2.5 * Math.max(0, 0.75 - p.health[mother]!)) * w.config.rates.mortality
+  const danger = place.care * hardshipOf(w, place, mother) * (1 + 2.5 * Math.max(0, 0.75 - p.health[mother]!)) * w.config.rates.mortality
   const motherDies = rng.chance(Math.min(0.5, TUNE.maternal * danger * (years < 18 || years > 37 ? 1.7 : 1)))
   const children = rng.chance(TUNE.twins) ? 2 : 1
   const father = p.row(fatherId)

@@ -27,7 +27,7 @@ function groupsNow(ctx: SimContext): Groups {
 }
 
 /** Yearly chance that a close-knit group of 120 people in permanent places founds a polity. Those who can walk away from any ruler rarely do. */
-const FOUNDING_RATE = 0.0075, ROAMING = 0.12
+const FOUNDING_RATE = 0.0075, ROAMING = 0.2
 /** Ties that make common rule thinkable: same speech and customs, or one of them with kin, trade and a shared danger. */
 const COMMON_GROUND = 0.55
 
@@ -205,7 +205,7 @@ export function mergePolities(ctx: SimContext, places: Groups = groupsNow(ctx)):
       }
     }
     if (!pact || years < 20 || custom + speech < 1.3 || r.opinion < 50) continue
-    if (!rng.chance(rateToChance(0.01 * room * Math.min(1.5, years / 40) * (r.opinion / 60) * (custom + speech - 1), 1))) continue
+    if (!rng.chance(rateToChance(0.007 * room * Math.min(1.5, years / 40) * (r.opinion / 60) * (custom + speech - 1), 1))) continue
     mergeCivs(ctx, keep, gone, `${plural(years, 'year')} of alliance under the ${pact.name} and ${custom > 0.95 ? 'the same customs' : 'similar customs'} on both sides`, [pact.eventId], equals)
   }
 }

@@ -5,13 +5,14 @@
 import { TICKS_PER_YEAR } from '../constants.ts'
 import type { SimContext, System } from '../types.ts'
 import { borderIncident, cleanUp, drift, followWars, meetNeighbours } from './diplomacy-climate.ts'
+import { watchIsolation } from './diplomacy-isolation.ts'
 import { considerEmbargo, considerIndependence, considerMarriage, considerPacts, demandSubmission, expire, upholdTreaties } from './diplomacy-pacts.ts'
 import { survey } from './diplomacy-survey.ts'
 import type { Survey } from './diplomacy-survey.ts'
 import { considerPeace, considerWar } from './diplomacy-war.ts'
 import { warAppetite } from './politics.ts'
 
-export { adjustOpinion, contact, relationOf, treatiesBetween, treatyBetween } from './diplomacy-relations.ts'
+export { adjustOpinion, bringWord, contact, relationOf, treatiesBetween, treatyBetween, wordOf } from './diplomacy-relations.ts'
 export { strengthOf, threatOf } from './diplomacy-survey.ts'
 export { breakTreaty, signTreaty } from './diplomacy-treaties.ts'
 export { followWars } from './diplomacy-climate.ts'
@@ -42,13 +43,14 @@ export const diplomacySystem: System = {
     if (w.relations.size > 0 || w.wars.size > 0) followWars(ctx)
     if (ctx.tick % TICKS_PER_YEAR !== COUNCIL_SEASON) return
     cleanUp(ctx)
-    if (ctx.civs().length < 2) return
+    if (ctx.civs().length < 2) { watchIsolation(ctx, undefined); return }
     const sv = survey(ctx)
     meetNeighbours(ctx, sv)
     for (const rel of w.relations) {
       drift(ctx, sv, rel)
       borderIncident(ctx, sv, rel)
     }
+    watchIsolation(ctx, sv)
     upholdTreaties(ctx, sv)
     decide(ctx, sv)
   },

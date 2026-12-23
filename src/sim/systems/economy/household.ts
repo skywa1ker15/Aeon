@@ -3,6 +3,7 @@ import { clamp, clamp01 } from '../../core/dmath.ts'
 import { WEAR } from './craft.ts'
 import { DECAY, G, M, O } from './goods.ts'
 import { MEAT } from './land.ts'
+import { foul } from './smoke.ts'
 import { gain, lose, use } from './stock.ts'
 import type { Turn } from './turn.ts'
 
@@ -10,6 +11,10 @@ const FOOD = NEEDS.indexOf('food')
 const HIERARCHY = CULTURE_AXES.indexOf('hierarchy')
 const WORN = [...WEAR.keys()].filter((g) => WEAR[g] > 0)
 const ROTTING = [...DECAY.keys()].filter((g) => DECAY[g] > 0 && g !== G.food)
+/** Share of the need below which the body gets nothing it can live on for long, and from which people feel well fed. Lifecycle counts hunger as dangerous from about five eighths of the need down. */
+const STARVING = 0.47, SATED = 0.95
+/** How strongly rank decides who eats in a hungry season where property and rank decide everything else. */
+const RANK = 8
 /** Food a person needs, by age. */
 const appetite = (years: number): number => (years < 6 ? 0.5 : years < 14 ? 0.75 : 1)
 
@@ -36,16 +41,29 @@ export function feed(t: Turn, rows: readonly number[]): number {
 function share(t: Turn, rows: readonly number[], ration: number, meanStatus: number): number {
   const { s, w, ctx } = t, { bornTick, status, needs } = w.people, grown = ctx.tick - 14 * 4
   const hierarchy = w.cultures.get(s.cultureId)?.axes[HIERARCHY] ?? 0.5
-  const bias = ration < 0.97 ? clamp(0.9 * s.inequality + 0.7 * hierarchy - 0.35, 0, 1) * (1 - ration) * 3 : 0
+  const bias = ration < 0.97 ? clamp(0.9 * s.inequality + 0.7 * hierarchy - 0.35, 0, 1) * (1 - ration) * RANK : 0
+  // What the best placed cannot eat goes round among the rest.
+  let left = 0
+  if (bias > 0) {
+    let over = 0, others = 0
+    for (const r of rows) {
+      const more = bornTick[r] <= grown ? ration + bias * (status[r] - meanStatus) - 1 : -1
+      if (more > 0) over += more; else others++
+    }
+    left = over / Math.max(1, others)
+  }
   for (const r of rows) {
     // Parents feed their children from their own standing, so the young count as average.
-    const eaten = bias > 0 && bornTick[r] <= grown ? clamp01(ration + bias * (status[r] - meanStatus)) : ration
+    const eaten = bias > 0 ? clamp01(ration + left + (bornTick[r] <= grown ? bias * (status[r] - meanStatus) : 0)) : ration
     const at = r * N_NEEDS + FOOD, now = needs[at]
-    const level = 255 * clamp01((eaten - 0.3) / 0.65)
+    const level = 255 * clamp01((eaten - STARVING) / (SATED - STARVING))
     if (level !== now) needs[at] = Math.round(now + (level - now) * (level > now ? 0.6 : 0.5))
   }
   return Math.min(1, ration)
 }
+
+/** Pollution from one unit of coal burned in open hearths, in cells fouled to the worst level. */
+const HEARTH_SMOKE = 1 / 15_000
 
 /** Heating, wear and rot. Returns 0..1 how well people are kept in warmth and in things. */
 export function keepHouse(t: Turn): { warmth: number; things: number } {
@@ -53,7 +71,7 @@ export function keepHouse(t: Turn): { warmth: number; things: number } {
   let warmth = 1
   if (t.fuel > 0) {
     const coal = t.know.coal_mining ? use(w, s, G.coal, Math.min(0.5 * t.fuel, 0.4 * s.stock[G.coal])) : 0
-    if (coal > 0) w.planet.pollution[s.cell] = Math.min(1, w.planet.pollution[s.cell] + coal / 40_000)
+    foul(w, s.cell, coal * HEARTH_SMOKE)
     const wood = use(w, s, G.wood, Math.max(0, t.fuel - 1.6 * coal))
     warmth = clamp01((wood + 1.6 * coal) / t.fuel)
   }
@@ -63,8 +81,9 @@ export function keepHouse(t: Turn): { warmth: number; things: number } {
   for (const g of WORN) if (s.stock[g] > 0) use(w, s, g, WEAR[g] * Math.min(s.stock[g], goal[g]))
   rot(t, salted)
   const have = (g: number, per: number): number => clamp01(s.stock[g] / Math.max(0.01, per * t.people))
-  const things = 0.35 * have(G.cloth, 0.6) + 0.3 * have(G.tools, 0.5) + 0.2 * have(G.pottery, 0.35) + 0.15 * have(G.luxuries, 0.2)
-  return { warmth, things }
+  const basics = 0.35 * have(G.cloth, 0.6) + 0.3 * have(G.tools, 0.5) + 0.2 * have(G.pottery, 0.35) + 0.15 * have(G.luxuries, 0.2)
+  // Where people know radios, lamps and computers, a home without them counts as poor.
+  return { warmth, things: t.know.electronics ? 0.8 * basics + 0.2 * have(G.electronics, 0.4) : basics }
 }
 
 function rot(t: Turn, salted: number): void {
@@ -80,9 +99,11 @@ function rot(t: Turn, salted: number): void {
 
 /** Prices follow what is in store against what people want to hold, with inertia. 1 is normal. */
 export function setPrices(t: Turn, ration: number): void {
-  const { goal } = t, { stock, price } = t.s, dust = 0.05 + 0.01 * t.people
+  const { goal } = t, { stock, price, consumed } = t.s, dust = 0.05 + 0.01 * t.people
   for (let g = 0; g < N_GOODS; g++) {
-    let target = goal[g] > 0 ? clamp(Math.sqrt((goal[g] + dust) / (stock[g] + dust)), 0.25, 8) : stock[g] > dust ? 0.4 : 1
+    // Energy is used as it is made, so what counts is the season's supply and not what is left over.
+    const supply = g === G.energy ? stock[g] + consumed[g] : stock[g]
+    let target = goal[g] > 0 ? clamp(Math.sqrt((goal[g] + dust) / (supply + dust)), 0.25, 8) : supply > dust ? 0.4 : 1
     if (g === G.food) target = clamp(target * (1 + 2.5 * (1 - ration)), 0.25, 8)
     const old = price[g] > 0 ? price[g] : 1
     price[g] = old + 0.25 * (target - old)
@@ -102,6 +123,8 @@ export function closeAccounts(t: Turn, ration: number, home: { warmth: number; t
   // Work that pays in autumn keeps a family through the winter, so wages are reckoned over the whole year.
   const year = (books.earned ??= Float32Array.from(t.earned, (x) => 4 * Math.max(0, x)))
   for (let k = 0; k < N_OCCUPATIONS; k++) year[k] += 0.25 * (4 * Math.max(0, t.earned[k]) - year[k])
+  // Going short of fuel hurts by how cold the season is; a missing cooking fire freezes nobody.
+  books.cold = (1 - home.warmth) * clamp01((17 - w.planet.temp[s.cell] / 100) / 28)
   const expected = (books.yields[0] + books.yields[1] + books.yields[2] + books.yields[3]) / 4
   // Part of the herd can be eaten in need, but a herd is no granary: most of it has to live on.
   const herd = Math.min(0.6, (s.stock[G.livestock] * MEAT * 0.3) / need)

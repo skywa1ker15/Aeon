@@ -4,10 +4,11 @@ import type { Tech } from '../constants.ts'
 import { bitHas } from '../core/bitset.ts'
 import { clamp01, cos, gaussian, sin, smoothstep, TAU } from '../core/dmath.ts'
 import { altitude, cellSizeKm, distanceKm, isCoastal, isLand } from '../core/geo.ts'
-import { MAX_NEIGHBORS, nearestCell } from '../core/grid.ts'
+import { MAX_NEIGHBORS, nearestCell, type Grid } from '../core/grid.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Planet, Settlement, SimContext, War, World } from '../types.ts'
 import { gameAt } from './ecology.ts'
+import { carriage } from './economy/travel.ts'
 import { knows } from './exploration.ts'
 import type { Hold } from './settlements-size.ts'
 
@@ -155,6 +156,53 @@ export function crossesSea(p: Planet, a: number, b: number): boolean {
   return false
 }
 
+/** Effort of walking from one cell to the next, with everything a family carries, against open grassland: 1 on a plain, 2 to 4 over ranges, ice and deep snow. Infinity where there is water. */
+export function footing(w: World): (from: number, to: number) => number {
+  const step = carriage(w, 0)
+  return (from, to) => step(from, to) / 2
+}
+/** Footing of light woods and gentle hills, the country in which people reach as far as `reachKm` says. */
+export const ORDINARY = 1.35
+const ways = new WeakMap<Grid, Map<number, readonly number[]>>()
+/** The cells passed on the straight way between two others, the last one included. A pure function of the grid, so it is cached: neighbours ask every year. */
+function straightWay(g: Grid, from: number, to: number): readonly number[] {
+  let known = ways.get(g)
+  if (!known) ways.set(g, (known = new Map()))
+  const key = from * g.count + to, hit = known.get(key)
+  if (hit) return hit
+  const { pos, neighbors } = g, x = pos[to * 3]!, y = pos[to * 3 + 1]!, z = pos[to * 3 + 2]!
+  const way: number[] = []
+  for (let at = from; at !== to;) {
+    let next = at, nearest = -2
+    for (let k = 0; k < MAX_NEIGHBORS; k++) {
+      const n = neighbors[at * MAX_NEIGHBORS + k]!
+      if (n < 0) continue
+      const dot = pos[n * 3]! * x + pos[n * 3 + 1]! * y + pos[n * 3 + 2]! * z
+      if (dot > nearest) { nearest = dot; next = n }
+    }
+    way.push(next)
+    at = next
+  }
+  if (known.size > 50_000) known.clear()
+  known.set(key, way)
+  return way
+}
+/**
+ * Length of the straight way between two cells in kilometres of ordinary country. Mountains, ice, jungle and snow on the
+ * way make it longer; pack animals, wheels and engines take part of that away. Water counts as easy: boats are asked elsewhere.
+ */
+export function walkKm(w: World, s: Settlement, to: number): number {
+  const p = w.planet, step = footing(w), way = straightWay(p.grid, s.cell, to), cells = way.length
+  let at = s.cell, effort = 0
+  for (let i = 0; i < cells; i++) {
+    const next = way[i]!
+    effort += p.water[at] === WATER_NONE && p.water[next] === WATER_NONE ? step(at, next) : ORDINARY
+    at = next
+  }
+  const hard = cells > 0 ? Math.max(0, effort / (cells * ORDINARY) - 1) : 0
+  return distanceKm(p, s.cell, to) * (1 + hard / Math.max(1, s.mods[LAND_TRAVEL]!))
+}
+
 /** How far news, kin and migrants of a settlement usually travel, km. */
 export const reachKm = (w: World, s: Settlement): number =>
   Math.max(3.2 * cellSizeKm(w.planet), Math.min(600, 160 * Math.max(1, s.mods[LAND_TRAVEL]!)))
@@ -190,6 +238,8 @@ export interface Scratch {
   danger(cell: number): number
   /** Abandoned permanent place on a cell, most recent first. */
   ruin(cell: number): Settlement | undefined
+  /** True where a known, unspent deposit lies on or beside a cell. */
+  ore(cell: number): boolean
   /** What places can hold and how good life looks there, by settlement id. */
   holds: Map<number, Hold>
   appeal: Map<number, number>
@@ -197,7 +247,7 @@ export interface Scratch {
   trade: Map<number, number> | null
 }
 export function createScratch(ctx: SimContext): Scratch {
-  let cells: Map<number, number> | null = null, ruins: Map<number, Settlement> | null = null
+  let cells: Map<number, number> | null = null, ruins: Map<number, Settlement> | null = null, seams: Set<number> | null = null
   return {
     list: ctx.settlements(), wars: ctx.w.wars.filter((x) => x.endTick < 0), holds: new Map(), appeal: new Map(), trade: null,
     ruin(cell) {
@@ -206,6 +256,17 @@ export function createScratch(ctx: SimContext): Scratch {
         for (const s of ctx.w.settlements) if (s.endedTick >= 0 && !s.mobile && s.endedTick >= (ruins.get(s.cell)?.endedTick ?? 0)) ruins.set(s.cell, s)
       }
       return ruins.get(cell)
+    },
+    ore(cell) {
+      if (!seams) {
+        const { grid, deposits } = ctx.w.planet
+        seams = new Set()
+        for (const d of deposits) if (d.discovered && d.remaining > 0) {
+          seams.add(d.cell)
+          for (let k = 0; k < MAX_NEIGHBORS; k++) seams.add(grid.neighbors[d.cell * MAX_NEIGHBORS + k]!)
+        }
+      }
+      return seams.has(cell)
     },
     danger(cell) {
       if (ctx.w.hazards.size === 0) return 0

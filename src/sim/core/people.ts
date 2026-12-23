@@ -171,13 +171,9 @@ export class PeopleStore implements Columns {
   /** Adds a zeroed person and returns the row. Prefer lifecycle.spawnPerson, which fills everything in. */
   add(): number {
     if (this.count === this.capacity) this.grow(Math.ceil(this.capacity * 1.5))
+    // Rows past the last person are always zero: fresh columns start that way and `sweep()` clears what it frees.
     const row = this.count++
     const id = this.nextId++
-    const self = this as unknown as Record<string, Uint8Array>
-    for (const name of PEOPLE_COLUMNS) {
-      const stride = SPEC[name][1]
-      self[name]!.fill(0, row * stride, (row + 1) * stride)
-    }
     this.id[row] = id
     this.dueTick[row] = -1
     this.health[row] = 1
@@ -238,23 +234,24 @@ export class PeopleStore implements Columns {
     this.memRef[at] = ref
   }
   /** Creates or updates a relationship from `row` toward another person. */
-  relate(row: number, otherId: number, kind: RelationKind, delta: number): void {
-    let slot = -1
+  relate(row: number, otherId: number, kind: RelationKind, delta: number): void { this.bond(row, otherId, RELATION_CODE[kind], delta) }
+  /** The same with the numeric code of the kind, for loops over many people. */
+  bond(row: number, otherId: number, code: number, delta: number): void {
+    const { relId, relKind, relAffinity } = this, first = row * N_RELATIONS
+    let at = -1
     let weakest = Infinity
-    for (let i = 0; i < N_RELATIONS; i++) {
-      const at = row * N_RELATIONS + i
-      if (this.relId[at] === otherId) { slot = i; break }
-      const w = this.relId[at] === 0 ? -1 : Math.abs(this.relAffinity[at]!)
-      if (w < weakest) { weakest = w; slot = i }
+    for (let i = first; i < first + N_RELATIONS; i++) {
+      if (relId[i] === otherId) { at = i; break }
+      const w = relId[i] === 0 ? -1 : Math.abs(relAffinity[i]!)
+      if (w < weakest) { weakest = w; at = i }
     }
-    const at = row * N_RELATIONS + slot
-    if (this.relId[at] !== otherId) {
+    if (relId[at] !== otherId) {
       if (weakest > Math.abs(delta) + 20) return
-      this.relId[at] = otherId
-      this.relAffinity[at] = 0
+      relId[at] = otherId
+      relAffinity[at] = 0
     }
-    this.relKind[at] = RELATION_CODE[kind]
-    this.relAffinity[at] = Math.max(-100, Math.min(100, Math.round(this.relAffinity[at]! + delta)))
+    relKind[at] = code
+    relAffinity[at] = Math.max(-100, Math.min(100, Math.round(relAffinity[at]! + delta)))
   }
   /** Affinity toward another person, 0 when unknown. */
   affinity(row: number, otherId: number): number {
@@ -285,6 +282,7 @@ export class PeopleStore implements Columns {
     for (const name of PEOPLE_COLUMNS) {
       const stride = SPEC[name][1], column = self[name]!
       for (let i = 0; i < from.length; i++) column.copyWithin(to[i]! * stride, from[i]! * stride, (from[i]! + length[i]!) * stride)
+      column.fill(0, w * stride, count * stride)
     }
     this.count = w
     given.length = w

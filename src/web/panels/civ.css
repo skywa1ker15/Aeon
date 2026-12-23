@@ -30,7 +30,7 @@
 .cv .k-link { line-height: inherit }
 .cv-prose { color: var(--text-2); line-height: 1.55; max-width: 58ch }
 .cv-prose + .cv-prose, .k-rows + .cv-prose, .cv-gauges + .cv-prose { margin-top: var(--s3) !important }
-.cv-prose + .k-rows, .cv-prose + .cv-gauges, .cv-pair + .k-rows, .cv-gauges + .k-rows, .k-rows + .cv-gauges { margin-top: var(--s4) }
+.cv-prose + .k-rows, .cv-prose + .cv-list, .cv-prose + .cv-gauges, .cv-pair + .k-rows, .cv-gauges + .k-rows, .k-rows + .cv-gauges { margin-top: var(--s4) }
 
 .cv-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4) }
 .cv-pair dt { color: var(--text-3) }

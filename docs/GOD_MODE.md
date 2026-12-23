@@ -99,7 +99,8 @@ Some of them need a word of explanation:
 - **Go back to a snapshot** accepts the name of a snapshot, its file name, or a year. See
   [OPERATIONS.md](OPERATIONS.md#going-back-in-time).
 - **Create a world** adds a world beside the present one. Only the active world advances. Every world uses
-  part of the same storage budget.
+  part of the same storage budget. A seed that another world has already is refused, because it would grow the
+  same planet and people again; **Duplicate a world** makes a copy that is marked as one.
 - **Archive a world** marks it as finished. Its data stays.
 
 ## Writing a submission by hand

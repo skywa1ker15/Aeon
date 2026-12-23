@@ -1,11 +1,12 @@
 import { FLAG, OCCUPATIONS } from '../../constants.ts'
 import { clamp, clamp01, log10 } from '../../core/dmath.ts'
-import type { SimContext } from '../../types.ts'
+import type { SimContext, World } from '../../types.ts'
 import { AX, FORMS } from './forms.ts'
 import { characterOf } from './leaders.ts'
 import type { Character } from './leaders.ts'
-import { grievances, hasLaw } from './polity.ts'
+import { grievances, hasLaw, strengthOf } from './polity.ts'
 import type { Polity } from './polity.ts'
+import { rulerOf } from './regent.ts'
 
 const SOLDIER = OCCUPATIONS.indexOf('soldier'), OFFICIAL = OCCUPATIONS.indexOf('official'), SCHOLAR = OCCUPATIONS.indexOf('scholar'), HEALER = OCCUPATIONS.indexOf('healer')
 /** Yearly pay in wealth units (one unit = a typical adult's yearly surplus). */
@@ -42,7 +43,7 @@ export function setTaxRate(p: Polity, c: Character): void {
 export function spendTreasury(ctx: SimContext, p: Polity, c: Character): number {
   const { civ } = p
   const people = ctx.w.people
-  const leader = people.row(civ.leaderId)
+  const leader = people.row(rulerOf(ctx.w, civ))
   const budget = Math.max(0, civ.treasury) * 0.7
   if (budget <= 0) return p.soldiers + p.officials > 0 ? 0 : 1
   const stolen = budget * 0.25 * civ.government.corruption * (1.2 - c.honesty)
@@ -78,24 +79,26 @@ export function legitimacyTarget(ctx: SimContext, p: Polity, c: Character, suita
   const tenure = reign && reign.toTick < 0 ? Math.min(1, (ctx.tick - reign.fromTick) / 60) : 0
   const settled = Math.min(1, (ctx.tick - civ.government.sinceTick) / 160)
   const creed = ctx.w.ideologies.get(civ.ideologyId)?.axes
-  // Priests who preach for the government reach only those who share its faith.
-  const church = civ.institutions.find((i) => i.kind === 'church')?.strength ?? 0
+  // Priests who preach for the government reach only those who share its faith. Where places send speakers, more is accepted.
+  const church = strengthOf(civ, 'church'), heard = 0.04 * strengthOf(civ, 'council') + 0.05 * strengthOf(civ, 'parliament')
   let accord = 0
   if (creed) for (let i = 0; i < creed.length; i++) accord += creed[i]! * p.creed[i]!
+  // Being fed is taken for granted. Hunger, disgrace, theft and dues are not.
+  const plenty = 0.03 * clamp01((p.food - 0.95) / 0.1) - 0.9 * Math.max(0, 0.95 - p.food) - 0.3 * Math.max(0, 0.8 - p.hungriest.foodSecurity)
   return clamp01(
-    0.45 + 0.3 * (Math.min(1.1, p.food) - 0.9) + 0.18 * (p.prosperity - 0.4) - 0.3 * p.unrest - 0.12 * p.stress - 0.27 * Math.max(0, p.inequality - 0.4) * (1.35 - 0.7 * p.culture('hierarchy')) - 0.25 * civ.government.corruption
-    - 0.7 * Math.max(0, civ.government.taxRate - 0.12) + 0.14 * (p.faithShare - 0.5) * p.culture('spirituality') + 0.06 * church * p.faithShare + 0.07 * tenure + 0.08 * settled + 0.22 * (c.skill - 0.3) + 0.1 * (c.empathy - 0.5)
-    + 0.18 * p.fortune - 0.18 * civ.warWeariness - 0.14 * (1 - administration(p)) - 0.12 * p.diversity + 0.12 * accord + 0.25 * clamp(suitability, -0.6, 0.2) - 0.12 * p.crisis,
+    0.47 + plenty + 0.18 * (p.prosperity - 0.4) - 0.3 * p.unrest - 0.12 * p.stress - 0.3 * Math.max(0, p.inequality - 0.4) * (1.35 - 0.7 * p.culture('hierarchy')) - 0.4 * civ.government.corruption
+    - 0.9 * Math.max(0, civ.government.taxRate - 0.06) + 0.14 * (p.faithShare - 0.5) * p.culture('spirituality') + 0.06 * church * p.faithShare + heard + 0.07 * tenure + 0.06 * settled + 0.28 * (c.skill - 0.3) + 0.1 * (c.empathy - 0.5)
+    + 0.25 * p.fortune - 0.25 * (p.defeat?.fresh ?? 0) - 0.18 * civ.warWeariness - 0.14 * (1 - administration(p)) - 0.12 * p.diversity + 0.12 * clamp(accord, -1, 1) + 0.25 * clamp(suitability, -0.6, 0.2) - 0.2 * p.crisis,
   )
 }
 
-/** 0..1: how many things go badly wrong at once. A single bad harvest is not a crisis. */
+/** 0..1: how many things go badly wrong at once. A single bad harvest is not a crisis. Hunger, lost output, inflation and unpaid soldiers come in through the economy's `strain`. */
 export function crisisLevel(p: Polity): number {
   const { civ } = p
   const g = civ.government
   return clamp01(
-    0.9 * Math.max(0, 0.85 - p.food) + 0.5 * p.war * Math.max(0, -p.fortune) + 0.25 * civ.warWeariness + 0.6 * Math.max(0, p.unrest - 0.35) + 0.5 * Math.max(0, 0.35 - g.legitimacy)
-    + 1.2 * Math.max(0, p.sick - 0.12) + 0.8 * Math.max(0, -civ.growth - 0.08) + (g.kind === 'anarchy' ? 0.25 : 0) + (civ.currency ? 0.3 * clamp01(civ.currency.inflation) : 0),
+    0.8 * (civ.strain ?? 0) + 0.3 * Math.max(0, 0.85 - p.food) + 0.5 * p.war * Math.max(0, -p.fortune) + 0.25 * civ.warWeariness + 0.6 * Math.max(0, p.unrest - 0.35) + 0.5 * Math.max(0, 0.35 - g.legitimacy)
+    + 1.2 * Math.max(0, p.sick - 0.12) + (g.kind === 'anarchy' ? 0.25 : 0),
   )
 }
 
@@ -103,21 +106,20 @@ export function crisisLevel(p: Polity): number {
 export function updateStanding(ctx: SimContext, p: Polity, suitability: number, paid: number): void {
   const { civ } = p
   const g = civ.government
-  const c = characterOf(ctx.w, civ.leaderId)
+  const c = characterOf(ctx.w, rulerOf(ctx.w, civ))
   civ.crisis = clamp01(civ.crisis + (crisisLevel(p) - civ.crisis) * 0.5)
   p.crisis = civ.crisis
   const reign = civ.leaders.at(-1)
   const target = legitimacyTarget(ctx, p, c, suitability)
   // People give a new ruler a few years before they judge.
-  const patience = reign && reign.toTick < 0 && ctx.tick - reign.fromTick < 24 && target < g.legitimacy ? 0.1 : 0.25
+  const patience = reign && reign.toTick < 0 && ctx.tick - reign.fromTick < 24 && target < g.legitimacy ? 0.15 : 0.25
   g.legitimacy = clamp01(g.legitimacy + (target - g.legitimacy) * patience)
 
   const form = FORMS[g.kind]
-  const court = civ.institutions.find((i) => i.kind === 'court')?.strength ?? 0
   const long = reign && reign.toTick < 0 ? clamp01((ctx.tick - reign.fromTick - 60) / 100) : 0
   const scale = clamp01((log10(Math.max(1, p.population)) - 1.7) / 2)
-  // Readers, courts and written rules each make theft harder, but none ends it.
-  const checks = (1 - 0.4 * p.literacy) * (1 - 0.35 * court) * (hasLaw(civ, 'written_law') ? 0.85 : 1)
+  // Readers, courts, parliaments and written rules each make theft harder, but none ends it.
+  const checks = (1 - 0.4 * p.literacy) * (1 - 0.35 * strengthOf(civ, 'court')) * (1 - 0.2 * strengthOf(civ, 'parliament')) * (hasLaw(civ, 'written_law') ? 0.85 : 1)
   const graft = clamp01(0.02 + scale * (0.12 + 0.4 * (1 - c.honesty) + 0.28 * form.authority + 0.15 * long + 0.8 * g.taxRate + 0.2 * (1 - paid)) * checks)
   const before = g.corruption
   g.corruption = clamp01(before + (graft - before) * 0.12)
@@ -134,6 +136,12 @@ export function updateStanding(ctx: SimContext, p: Polity, suitability: number, 
   const radicals = civ.factions.reduce((sum, f) => sum + f.support * f.radical, 0)
   const order = clamp01(0.1 + 0.55 * g.legitimacy + 0.25 * (1 - p.unrest) + 0.2 * administration(p) - 0.35 * p.crisis - 0.45 * radicals - 0.15 * (1 - paid) * clamp01(p.soldierShare * 10) + 0.1 * form.authority * clamp01(p.soldierShare * 10) - (g.kind === 'anarchy' ? 0.4 : 0))
   g.stability = clamp01(g.stability + (order - g.stability) * 0.35)
+}
+
+/** A triumph or a disgrace that the whole realm hears of moves its trust in the government at once. */
+export function swayLegitimacy(w: World, civId: number, by: number): void {
+  const g = w.civs.get(civId)?.government
+  if (g) g.legitimacy = clamp01(g.legitimacy + by)
 }
 
 /** Fear and anger under a harsh or failing government reach people as stress. */

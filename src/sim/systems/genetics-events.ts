@@ -4,7 +4,7 @@ import type { EventType, Trait } from '../constants.ts'
 import { altitude, distanceKm } from '../core/geo.ts'
 import type { GenePool, HistoricalEvent, Settlement, SimContext, World } from '../types.ts'
 import { GENERATION, heirsOf, movedIn, poolOf, rootOf } from './genetics-descent.ts'
-import type { Memory, Pool, Reading } from './genetics-descent.ts'
+import type { Memory, Reading } from './genetics-descent.ts'
 
 /** One culture's population this year. */
 export interface Group {
@@ -120,10 +120,11 @@ export function closePeoples(ctx: SimContext, mem: Memory, groups: readonly Grou
   }
 }
 
-/** Nobody is left. Called once, on the season of the last death, while the dead are still in the store. */
+/** Nobody is left. Called once, in the season of the last death, or in the next one when an owner's command took the last people. */
 export function endOfHumanity(ctx: SimContext): void {
   const { w, tick } = ctx, p = w.people, g = w.genetics
-  const last = w.history.pendingDead.at(-1), row = last ? p.row(last.id) : -1
+  if (g.memory) closePeoples(ctx, g.memory, [])
+  const last = w.history.pendingDead.at(-1)
   const homes = [...new Set(Array.from({ length: p.count }, (_, r) => p.settlement[r]!))]
   const place = w.settlements.get(last?.settlement ?? homes[0] ?? 0)
   const { population, tick: ticks } = w.stats
@@ -131,11 +132,10 @@ export function endOfHumanity(ctx: SimContext): void {
   for (let i = 1; i < population.length; i++) if (population[i]! > population[top]!) top = i
   const since = Math.max(0, tick - PEAK_MEMORY)
   const harm = w.history.recent.filter((e) => e.tick >= since && (HARM.includes(e.type) || e.type === 'bottleneck')).sort((a, b) => b.importance - a.importance || b.id - a.id).slice(0, 4)
-  const name = last ? `${last.given} ${last.family}`.trim() : 'The last person'
-  const age = row >= 0 ? `, aged ${Math.floor(p.ageYears(row, tick))},` : ''
+  const name = last ? `${last.given} ${last.family}`.trim() : ''
   ctx.emit({
     type: 'bottleneck', importance: 5, title: 'Humanity is extinct',
-    description: `${name}${age} died${place ? ` in ${place.name}` : ''} in year ${ctx.year}, and nobody is left alive.${population.length > 0 && population[top]! > 0 ? ` There had been as many as ${population[top]} people, in year ${yearOf(ticks[top]!)}.` : ''} In all, ${w.ledger.deaths} people lived and died in this world.`,
+    description: `${last ? `${name}, aged ${yearOf(last.died - last.born)}, died${place ? ` in ${place.name}` : ''} in year ${yearOf(last.died)}, and nobody` : 'Nobody'} is left alive.${population.length > 0 && population[top]! > 0 ? ` There had been as many as ${population[top]} people, in year ${yearOf(ticks[top]!)}.` : ''} In all, ${w.ledger.deaths} people lived and died in this world.`,
     cause: `${last ? `${name} died of ${last.cause}` : 'The last people died'}${harm.length > 0 ? `, after ${harm.map((e) => `${e.title} (year ${yearOf(e.tick)})`).join('; ')}` : ', after years with more deaths than births and no single disaster on record'}`,
     causes: [last?.deathEvent ?? 0, ...harm.map((e) => e.id)], people: last ? [last.id] : [], cell: place?.cell ?? -1, settlements: place ? [place.id] : [],
     consequences: ['No mother line, father line or people remains'], data: { from: population[top] ?? 0, to: 0, deaths: w.ledger.deaths },
@@ -219,8 +219,8 @@ const TRAIT_TEXT: Record<Trait, TraitText> = {
 export const EVOLUTION_STEP = 12
 const EVOLUTION_SPREAD = 0.4
 /** Standard errors by which a difference must stand out. Brothers and sisters die and marry alike, so this is stricter than for strangers. */
-const CLEAR = 3.5
-/** Settlements needed to compare places, people a settlement needs to count, and the least number of lost children or elders to compare. */
+const CLEAR = 2.8
+/** Settlements needed to compare places, people a settlement needs to count, and the least number of early deaths or elders to compare. */
 const PLACES = 6, PLACE_SIZE = 8, ENOUGH = 60
 
 /** Pearson correlation, 0 when either side does not vary. */
@@ -237,12 +237,12 @@ interface Evidence { text: string; events: readonly EventType[]; data: Record<st
 function evidenceFor(ctx: SimContext, mem: Memory, r: Reading, t: number, sign: number): Evidence[] {
   const { w } = ctx, stocks = mem.stocks!, text = TRAIT_TEXT[TRAITS[t]!], found: Evidence[] = []
   const { lost } = mem
-  if (text.survival && lost && lost.children >= ENOUGH) {
-    // Negative when the dead children carried less of what became more common.
-    const behind = (sign * lost.excess[t]!) / lost.children
-    if (-behind > (CLEAR * r.spread[t]!) / Math.sqrt(lost.children)) {
-      const perGeneration = -behind * Math.min(0.8, lost.children / Math.max(1, lost.births))
-      found.push({ text: `Children who inherited ${sign > 0 ? 'less' : 'more'} of it died more often: the ${n0(lost.children)} who died before the age of 15 within about a century stood ${(-behind).toFixed(1)} points ${sign > 0 ? 'below' : 'above'} their own people, which moves each generation by ${perGeneration.toFixed(1)}`, events: [], data: { lost: Math.round(lost.children), lostBy: Math.round(10 * sign * behind) / 10 } })
+  if (text.survival && lost && lost.young >= ENOUGH) {
+    // Negative when the dead carried less of what became more common.
+    const behind = (sign * lost.excess[t]!) / lost.young
+    if (-behind > (CLEAR * r.spread[t]!) / Math.sqrt(lost.young)) {
+      const perGeneration = -behind * Math.min(0.8, lost.young / Math.max(1, lost.births))
+      found.push({ text: `Those who inherited ${sign > 0 ? 'less' : 'more'} of it died earlier: the ${n0(lost.young)} who died before the age of 30 within about a century stood ${(-behind).toFixed(1)} points ${sign > 0 ? 'below' : 'above'} their own people, which moves each generation by ${perGeneration.toFixed(1)}`, events: [], data: { lost: Math.round(lost.young), lostBy: Math.round(10 * sign * behind) / 10 } })
     }
   }
   const e = r.elders
@@ -305,10 +305,10 @@ export function watchEvolution(ctx: SimContext, mem: Memory, r: Reading): void {
   ctx.emit({
     type: 'evolution', importance: Math.abs(shift) >= 2 * EVOLUTION_STEP ? 3 : 2,
     title: `People have become ${shift > 0 ? text.up : text.down} by inheritance`,
-    description: `On a scale of 0 to 255, people inherit an average of ${n0(to)} for ${text.name}. Their founding ancestors would have given them ${n0(from)}. The change came about inside families since year ${yearOf(mem.startTick)}, not because one people outgrew another. It is ${(Math.abs(shift) / Math.max(1, sd)).toFixed(1)} times the spread among the founders; chance alone would move it about ${n0(drift)} points in ${n0(generations)} ${generations < 1.5 ? 'generation' : 'generations'} with an effective population of ${n0(ne)}.${lead && r.peoples.size > 1 ? ` It has gone furthest among ${nameOf(w, lead.id).replace(/^The /, 'the ')}, by ${n0(Math.abs(lead.by))} points, whose largest settlement is ${lead.home.name}.` : ''}`,
+    description: `On a scale of 0 to 255, people inherit an average of ${n0(to)} for ${text.name}. Their founding ancestors would have given them ${n0(from)}. The change came about inside families since year ${yearOf(mem.startTick)}, not because one people outgrew another. It is ${(Math.abs(shift) / Math.max(1, sd)).toFixed(1)} times the spread among the founders; chance between unrelated people would move it about ${n0(drift)} points in ${n0(generations)} ${generations < 1.5 ? 'generation' : 'generations'} with an effective population of ${n0(ne)}.${lead && r.peoples.size > 1 ? ` It has gone furthest among ${nameOf(w, lead.id).replace(/^The /, 'the ')}, by ${n0(Math.abs(lead.by))} points, whose largest settlement is ${lead.home.name}.` : ''}`,
     cause: why.length > 0 ? why.join('. ')
       : !text.survival && !text.children ? `Chance, or genes it shares with other traits: nobody lives longer or has more children for their ${text.name}`
-        : Math.abs(shift) > 2 * drift ? 'The shift is larger than chance would give, but neither early deaths, family sizes nor the conditions in different places explain it'
+        : Math.abs(shift) > 2 * drift ? 'Neither early deaths, family sizes nor the conditions in different places explain it. Whole families and villages of relatives that did well or died out together can carry a trait this far without its being of use'
           : 'Chance: which families had more children shows no link with it, and the shift is within what chance gives',
     causes: story.map((e) => e.id), cell: lead?.home.cell, settlements: lead ? [lead.home.id] : [], civs: lead ? [lead.home.civId] : [],
     data: { trait: TRAITS[t]!, from: Math.round(from), to: Math.round(to), driftExpected: Math.round(drift * 10) / 10, ...Object.assign({}, ...evidence.map((x) => x.data)) },

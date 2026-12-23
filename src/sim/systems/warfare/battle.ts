@@ -3,9 +3,10 @@ import { clamp, clamp01, exp, log } from '../../core/dmath.ts'
 import { ruggedness } from '../../core/geo.ts'
 import type { Rng } from '../../core/rng.ts'
 import type { Army, Civ, Settlement, War } from '../../types.ts'
+import { relationOf, wordOf } from '../diplomacy.ts'
 import { hasTech } from '../technology.ts'
 import {
-  axis, canFight, count, fighterWorth, fortification, groundOf, lastBattleEvent, MOD, nameOf, nearestPlace, numbered, placesOf, peopleIn, roundRandom, sideOf, slay, the, trait01,
+  axis, canFight, count, defenders, fighterWorth, fortification, groundOf, lastBattleEvent, MOD, nameOf, nearestPlace, numbered, placesOf, peopleIn, roundRandom, sideOf, slay, the, trait01,
 } from './common.ts'
 import type { Side, Theatre } from './common.ts'
 import { appointCommander, commandSkill, disband, MIN_ARMY, orderTo, homeOf, roster, sendHome, setState } from './armies.ts'
@@ -29,8 +30,8 @@ export function forceOf(t: Theatre, civ: Civ, armies: Army[], place?: Settlement
   // Townspeople fight for their own homes, not for an occupier.
   let militia: number[] = []
   if (place && place.occupierId === 0 && place.civId === civ.id) {
-    const able = t.ctx.residents(place.id).filter((r) => canFight(w, r, 58))
-    militia = able.slice(0, Math.ceil(able.length * (0.2 + 0.3 * axis(w, place.cultureId, 'martial'))))
+    const people = t.ctx.residents(place.id), able = people.reduce((n, r) => n + (canFight(w, r, 58) ? 1 : 0), 0)
+    militia = defenders(w, people, Math.ceil(able * (0.2 + 0.3 * axis(w, place.cultureId, 'martial'))))
   }
   const lead = armies.reduce<Army | undefined>((a, b) => (!a || b.soldiers.length > a.soldiers.length ? b : a), undefined)
   let commanderId = lead?.commanderId ?? 0
@@ -58,13 +59,14 @@ export const siegecraft = (s: Settlement | undefined): number =>
 const deadliness = (s: Settlement | undefined): number =>
   s ? 1 + (hasTech(s, 'iron_smelting') ? 0.1 : 0) + (hasTech(s, 'firearms') ? 0.2 : 0) + (hasTech(s, 'artillery') ? 0.25 : 0) + (hasTech(s, 'flight') ? 0.2 : 0) : 1
 
-/** Chance that a force comes on the enemy unawares: a cunning commander, cover, and knowledge of the ground. */
+/** Chance that a force comes on the enemy unawares: a cunning commander, cover, knowledge of the ground, and word from spies. */
 function surpriseChance(t: Theatre, f: Force, enemy: Force, cell: number): number {
   const p = t.w.people
   const wit = (id: number): number => { const r = p.row(id); return r < 0 || p.dead[r] ? 0.3 : 0.5 * trait01(t.w, r, 'caution') + 0.5 * trait01(t.w, r, 'curiosity') }
   const m = t.w.maps.get(f.civ.mapId)
   const known = m ? (m.cells[cell >>> 5]! >>> (cell & 31)) & 1 : 0
-  return clamp(0.08 + 0.25 * (wit(f.commanderId) - wit(enemy.commanderId)) + 0.1 * t.w.planet.forest[cell]! + 0.05 * known, 0.02, 0.35)
+  const word = wordOf(relationOf(t.w, f.civ.id, enemy.civ.id), f.civ.id, t.w.tick)
+  return clamp(0.08 + 0.1 * word + 0.25 * (wit(f.commanderId) - wit(enemy.commanderId)) + 0.1 * t.w.planet.forest[cell]! + 0.05 * known, 0.02, 0.35)
 }
 
 /**

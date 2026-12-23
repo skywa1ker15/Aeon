@@ -3,7 +3,9 @@ import { FLAG, N_MEMORIES, N_NEEDS, N_PERSONALITY, N_RELATIONS, N_SKILLS, TECH_I
 import { bitSet } from '../../src/sim/core/bitset.ts'
 import { createContext } from '../../src/sim/engine.ts'
 import { behaviourSystem } from '../../src/sim/systems/behaviour.ts'
-import { ACT, FOOD_JOBS, GOAL, NEED, OCC, PERS, REL, SKILL } from '../../src/sim/systems/behaviour/tables.ts'
+import { ACT, FOOD_JOBS, GOAL, GOOD, NEED, OCC, PERS, REL, SKILL } from '../../src/sim/systems/behaviour/tables.ts'
+import { lookAround, survey } from '../../src/sim/systems/behaviour/survey.ts'
+import { noteDeposit } from '../../src/sim/systems/exploration/maps.ts'
 import type { Settlement, SimContext, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
@@ -44,6 +46,20 @@ describe('labour', () => {
     const a = first(hungry), b = first(full)
     expect(foodLabor(a) / total(a.labor)).toBeGreaterThan(foodLabor(b) / total(b.labor) + 0.2)
     expect(b.labor[OCC.crafter] + b.labor[OCC.builder]).toBeGreaterThan(a.labor[OCC.crafter] + a.labor[OCC.builder])
+  })
+  it('sends more miners after a mineral that has run out than after one there is plenty of', () => {
+    const miners = (price: number, found = true): number => {
+      const w = bareWorld({ size: 100 }), s = first(w), salt = GOOD.salt
+      const d = w.planet.deposits.create((id) => ({ id, cell: s.cell, kind: 'salt', initial: 5000, remaining: 5000, discovered: found }))
+      if (found) noteDeposit(w, s.mapId, d)
+      s.price[salt] = price
+      s.consumed[salt] = 0
+      const ctx = createContext(w)
+      return survey(lookAround(ctx), s, ctx.residents(s.id)).target[OCC.miner]
+    }
+    expect(miners(6)).toBeGreaterThan(2 * miners(1))
+    // Without a known deposit in reach the price is no reason to dig.
+    expect(miners(6, false)).toBeCloseTo(miners(1, false))
   })
   it('opens farming only to people who know agriculture', () => {
     const techs = ['fire', 'stone_tools', 'hafting', 'shelter'] as const

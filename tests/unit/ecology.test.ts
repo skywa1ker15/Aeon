@@ -202,6 +202,18 @@ describe('ecology', () => {
     expect(biomass(w, ['grazer', 'browser'], r)).toBeGreaterThan(before * 0.6)
   })
 
+  it('loses a sea to the waste that rivers carry into it, and names the pollution as the cause', () => {
+    const w = wildWorld(), p = w.planet
+    const bay = p.regions.filter((r) => r.marine && r.cells.length >= 20)[0]!
+    // A few filthy river mouths decide it, wherever in the sea they lie.
+    run(w, 4, () => { for (const c of bay.cells) p.pollution[c] = 0 })
+    expect(bay.habitat).toBeGreaterThan(0.95)
+    run(w, 30, () => { bay.cells.forEach((c, i) => { p.pollution[c] = i % 10 < 7 ? 1 : 0 }) })
+    expect(bay.habitat).toBeLessThan(0.5)
+    const lost = w.history.pending.find((e) => e.type === 'habitat_loss' && e.data['region'] === bay.index)!
+    expect(lost.cause).toMatch(/pollution fouls the water at 70 percent/)
+  })
+
   it('passes a drought up the food web: less green, fewer grazers, then fewer hunters', () => {
     const w = wildWorld(), calm = wildWorld()
     const r = richest(w)
@@ -245,7 +257,7 @@ describe('ecology', () => {
     expect(streams).toBeGreaterThan(0.1)
     w.rules.overrides.push({ rule: 'axialTilt', from: w.rules.axialTilt, to: 60, tick: w.tick, interventionId: 0 })
     w.rules.axialTilt = 60
-    observe(w).record.flow!.fill(0.1)
+    observe(w).record.flow!.fill(0.05)
     run(w, 2)
     expect(r.eco![SWING]!).toBeGreaterThan(swing * 1.8)
     expect(r.eco![STREAM]!).toBeLessThan(streams * 0.5)

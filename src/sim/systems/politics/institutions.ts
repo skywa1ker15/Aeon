@@ -38,6 +38,13 @@ const RULES: readonly InstitutionRule[] = [
   { kind: 'academy', label: 'Academy of Sciences', techs: ['scientific_method'], staff: (p) => p.scholars, minStaff: 12, staffWord: 'scholars', cost: 35, why: (p) => `${p.scholars} scholars wanted to test and publish their work together` },
   { kind: 'space_agency', label: 'Space Agency', techs: ['rocketry', 'computing'], staff: (p) => p.scholars, minStaff: 20, staffWord: 'engineers and scholars', cost: 80, why: (p) => `${p.civ.name} had rockets and computers and ${p.scholars} engineers and scholars to use them` },
 ]
+/** What each kind does for its people, in words. The effects are in politics/rule and laws, civilization/union, warfare, religion, economy/nation and techmods. */
+export const INSTITUTION_WORK: Readonly<Record<Kind, string>> = {
+  council: 'It makes rule easier to accept and new laws quicker to pass.', parliament: 'It makes rule easier to accept, laws quicker to pass and theft by officials harder.', court: 'It makes theft by officials harder.',
+  army: 'It drills, pays and leads soldiers between wars.', school: 'It adds to research.', university: 'It adds to research.', academy: 'It adds to research.', space_agency: 'It adds to research.',
+  church: 'It wins support for the government and followers for the state faith.', guild: 'It raises the output of crafts and trade.', bureaucracy: 'It lets the government reach more settlements.', bank: 'It keeps coins from losing their value as fast.',
+  hospital: 'It improves the care of the sick.',
+}
 const BUILDING = Object.fromEntries(BUILDINGS.map((b, i) => [b, i])) as Record<Building, number>
 const SCHOLAR = OCCUPATIONS.indexOf('scholar'), PRIEST = OCCUPATIONS.indexOf('priest'), OFFICIAL = OCCUPATIONS.indexOf('official'), HEALER = OCCUPATIONS.indexOf('healer'), TRADER = OCCUPATIONS.indexOf('trader')
 const TRADE: Partial<Record<Kind, number>> = { school: SCHOLAR, university: SCHOLAR, academy: SCHOLAR, hospital: HEALER, space_agency: SCHOLAR, church: PRIEST, court: OFFICIAL, bureaucracy: OFFICIAL, bank: TRADER, guild: TRADER }

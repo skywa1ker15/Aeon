@@ -34,7 +34,7 @@ export const MAX_PEOPLE = 4096
 
 interface Group { x: number; z: number; members: Agent[]; seated: boolean; r: number; phase: number; dance: boolean }
 /** An army from elsewhere that stands here. Quarters are null when it lives in the houses. */
-interface Unit { state: Army['state']; size: number; quarters: Quarters | null; at: Site }
+interface Unit { state: Army['state']; size: number; quarters: Quarters | null; at: Site; /** Where its ranks stand before a besieged place, facing it. */ posts: Site[] }
 /** Two sides of a war facing each other: people per side, metres between the front ranks and the middle. */
 interface Line { x: number; z: number; nx: number; nz: number; files: number; gap: number }
 export interface Agent {
@@ -133,7 +133,7 @@ export class Crowd {
       return t
     }
     const units = new Map<number, Unit>(), count = new Map<number, number>()
-    for (const a of armies.values()) { const quarters = this.sites.camps.get(a.id) ?? null; units.set(a.id, { state: a.state, size: a.soldiers.length, quarters, at: quarters?.at ?? this.sites.plaza(hash01(a.id, 12)) }) }
+    for (const a of armies.values()) { const quarters = this.sites.camps.get(a.id) ?? null; units.set(a.id, { state: a.state, size: a.soldiers.length, quarters, at: quarters?.at ?? this.sites.plaza(hash01(a.id, 12)), posts: a.state === 'besieging' && quarters ? this.siegePosts(quarters.at, a.soldiers.length) : [] }) }
     for (const r of rows) {
       const { dress, sway, key } = tailor(p.settlement[r]!)
       const id = p.id[r]!, { age, scale } = statureOf(w, r)
@@ -155,6 +155,23 @@ export class Crowd {
     this.households(w)
     this.gatherings(w)
     this.muster(w, s)
+  }
+  /** Ground for blocks of 48 soldiers out of bowshot, one before each gate and nearest the camp first; without walls, on the side of the camp. */
+  private siegePosts(camp: Site, soldiers: number): Site[] {
+    const { gates, center, radius } = this.sites!, nav = this.nav!, toCamp = Math.atan2(camp.x - center.x, camp.z - center.z)
+    const from = gates.length > 0 ? [...gates].sort((a, b) => Math.hypot(a.x - camp.x, a.z - camp.z) - Math.hypot(b.x - camp.x, b.z - camp.z)) : [0, 0.6, -0.6, 1.2, -1.2].map((t) => ({ x: center.x + Math.sin(toCamp + t) * radius, z: center.z + Math.cos(toCamp + t) * radius, yaw: toCamp + t }))
+    const posts: (Site & { room: number })[] = []
+    for (const g of from) {
+      let best: (Site & { room: number }) | null = null
+      for (let k = 0; k < 15; k++) {
+        const out = [36, 28, 46, 22, 58][Math.floor(k / 3)]!, aside = [0, 14, -14][k % 3]!, x = g.x + Math.sin(g.yaw) * out + Math.cos(g.yaw) * aside, z = g.z + Math.cos(g.yaw) * out - Math.sin(g.yaw) * aside
+        let room = 0
+        for (let i = -4; i <= 4; i += 2) for (let j = 0; j <= 8; j += 2) if (nav.free(x + Math.cos(g.yaw) * i * 1.2 + Math.sin(g.yaw) * j, z - Math.sin(g.yaw) * i * 1.2 + Math.cos(g.yaw) * j)) room++
+        if (!best || room > best.room + 2) best = { x, z, r: 5, yaw: g.yaw + Math.PI, room }
+      }
+      if (best) posts.push(best)
+    }
+    return posts.sort((a, b) => Math.floor(b.room / 9) - Math.floor(a.room / 9)).slice(0, Math.max(1, Math.ceil(soldiers / 48)))
   }
   /** Lines up both sides of a battle fought here. Without soldiers of both sides on the spot there is nothing to show but those who remained. */
   private muster(w: World, s: Settlement | undefined): void {
@@ -374,12 +391,12 @@ export class Crowd {
       }
       case STAGE.battle: return this.fight(a, h)
       case STAGE.invest: {
-        // Blocks eight wide face the gates out of bowshot; without walls they stand in an arc round the place.
-        const gates = sites.gates, post = gates.length > 0 ? gates[a.rank % gates.length]! : null, k = post ? Math.floor(a.rank / gates.length) : a.rank, file = k % 8, row = Math.floor(k / 8) % 6
-        const out = post ? post.yaw : a.unit!.at.yaw + Math.PI + (Math.floor(k / 48) - 0.5) * 0.5, from = post ?? { x: sites.center.x + Math.sin(out) * sites.radius, z: sites.center.z + Math.cos(out) * sites.radius }
-        const c = Math.cos(out), s = Math.sin(out), side = (file - 3.5) * 1.15 + Math.floor(k / 48) * 12, back = 36 + row * 1.7, p = { x: from.x + s * back + c * side, z: from.z + c * back - s * side }
-        this.nav!.settle(p, 5)
-        return this.go(a, p.x, p.z, out + Math.PI, a.arms === 'rifle' && row === 0 && h(5) < 0.6 ? 'aimRifle' : 'guard', upright(a.arms), 40 + h(6) * 30, 1.1)
+        // Blocks eight wide face the town.
+        const posts = a.unit!.posts, post = posts[a.rank % Math.max(1, posts.length)] ?? a.unit!.at, k = Math.floor(a.rank / Math.max(1, posts.length)), file = k % 8, row = Math.floor(k / 8) % 7
+        const c = Math.cos(post.yaw), s = Math.sin(post.yaw), side = (file - 3.5) * 1.15, back = -row * 1.6, p = { x: post.x + s * back + c * side, z: post.z + c * back - s * side }
+        // Where a river or a cliff leaves no room for the ranks, they wait in camp.
+        if (!this.nav!.settle(p, 9)) return this.spread(a, a.unit!.at, n, 'guard', upright(a.arms), wait * 2)
+        return this.go(a, p.x, p.z, post.yaw, a.arms === 'rifle' && row === 0 && h(5) < 0.6 ? 'aimRifle' : 'guard', upright(a.arms), 40 + h(6) * 30, 1.1)
       }
       case STAGE.camp: {
         const at = a.unit!.at, q = a.unit!.quarters, dark = this.clock < a.wake || this.clock > a.bed, k = h(5)
@@ -405,7 +422,7 @@ export class Crowd {
   private fight(a: Agent, h: (k: number) => number): void {
     const l = this.line!, own = a.side === 0 ? -1 : 1, file = a.rank % l.files, row = Math.floor(a.rank / l.files), sway = (hash01(Math.floor(this.time / 9) * 31 + (file >> 2), 47) - 0.5) * (l.gap > 3 ? 0 : 2.4)
     const along = (file - (l.files - 1) / 2) * 1.5, deep = own * (l.gap + row * 1.8) + sway, p = { x: l.x + l.nz * along + l.nx * deep, z: l.z - l.nx * along + l.nz * deep }
-    this.nav!.settle(p, 5)
+    this.nav!.settle(p, 12)
     const gun = a.arms === 'rifle', press = row === 0 || (gun && row === 1), clip: ClipName = !press || h(5) < 0.16 ? 'guard' : gun ? 'aimRifle' : l.gap > 3 ? 'aimSpear' : a.arms === 'sword' ? 'slash' : 'thrust'
     this.go(a, p.x, p.z, Math.atan2(-own * l.nx, -own * l.nz), clip, clip === 'slash' ? 'sword' : upright(a.arms), 5 + h(6) * 6, 2.3)
   }

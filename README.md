@@ -110,5 +110,6 @@ npm run test:long        # thousands of simulated years, slow
 npm run test:e2e         # browser tests; build first, and run "npx playwright install chromium" once
 ```
 
-GitHub runs the type check, unit and integration tests and the build for every pull request and every push to
-`main`, and the long test once a week. The browser tests run on your computer only.
+GitHub runs the type check, all tests but the long one, and the build for every pull request and every push to
+`main`, and the long test once a week. The browser tests open the built site with a small real world in it and
+check that it only reads. A push to `main` is published only after the unit and integration tests have passed.

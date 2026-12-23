@@ -7,7 +7,7 @@ import type { Civ, Faction, Settlement, SimContext, World } from '../../types.ts
 import { createCiv } from '../civilization.ts'
 import { refreshMods } from '../technology.ts'
 import { declareWar } from '../warfare.ts'
-import { isClaim } from './factions.ts'
+import { claimEvent, isClaim } from './factions.ts'
 import { newGovernment } from './forms.ts'
 import { scheduleContest } from './leaders.ts'
 import { count, grievances, hasLaw, pct, reasonFor, topRows } from './polity.ts'
@@ -35,13 +35,14 @@ export function provincialRising(ctx: SimContext, p: Polity, f: Faction, kind: G
   const claim = isClaim(f), home = homeOf(w, f.leaderId), name = w.people.fullName(w.people.row(f.leaderId))
   const pull = claim ? 0.15 + 0.3 * f.support : 0.6 * f.support
   const side = p.members.filter((s) => s.id !== p.capital.id && !s.occupierId && (s.id === home || rng.chance(clamp01(pull + 0.6 * s.unrest))))
-  if (!side.some((s) => s.id === home)) return false
-  const why = reasonFor(grievances(ctx, p), claim ? `${name} claimed the right to rule` : `${f.name} wanted to ${f.aim}`)
+  // One hamlet cannot set up a government against a whole country.
+  if (!side.some((s) => s.id === home) || headcount(side) < Math.max(25, 0.06 * p.population)) return false
+  const why = reasonFor(grievances(ctx, p).filter((g) => !g.text.startsWith(name)), claim ? `${name} claimed the right to rule` : `${f.name} wanted to ${f.aim}`)
   const oldName = civ.leaders.at(-1)?.name ?? 'the government'
   const event = ctx.emit({
     type: 'rebellion', importance: p.population >= 800 ? 4 : 3, title: claim ? `Civil war began in ${civ.name}` : `The provinces of ${civ.name} rose for a revolution`,
     description: `${side.map((s) => s.name).join(', ')} declared for ${claim ? name : `${f.name} under ${name}, who want to ${f.aim},`} against ${oldName}. ${people(headcount(side))} now live under the rival government.`,
-    cause: claim ? `${name} had never accepted the rule of ${oldName}. ${why.cause}` : why.cause, causes: why.causes, cell: w.settlements.get(home)?.cell ?? p.capital.cell, people: [f.leaderId, civ.leaderId], settlements: side.map((s) => s.id), civs: [civ.id],
+    cause: claim ? `${name} had never accepted the rule of ${oldName}. ${why.cause}` : why.cause, causes: claim ? [claimEvent(ctx, civ, f), ...why.causes] : why.causes, cell: w.settlements.get(home)?.cell ?? p.capital.cell, people: [f.leaderId, civ.leaderId], settlements: side.map((s) => s.id), civs: [civ.id],
     data: { faction: f.name, supporters: Math.round(f.support * p.adults.length) },
   })
   civ.factions = civ.factions.filter((x) => x !== f)
@@ -52,16 +53,16 @@ export function provincialRising(ctx: SimContext, p: Polity, f: Faction, kind: G
   return true
 }
 
-/** Unrest above which a province is ready to fight, and the distance over which angry places join hands. */
-const BOILING = 0.34, JOIN_KM = 220
+/** Unrest that people still bear, the yearly rate of risings where it is far above that, and the distance over which angry places join hands. */
+const BORNE = 0.16, RISING = 1, JOIN_KM = 220
 /** What a province rises for. Places that want to leave altogether are the business of civilization/stability. */
 function demand(p: Polity, s: Settlement): { goal: 'resources' | 'liberation'; weight: number; text: string } | null {
   const { civ } = p, g = civ.government
   const bondage = hasLaw(civ, 'slavery') ? 'slavery' : hasLaw(civ, 'serfdom') ? 'serfdom' : ''
   const list = [
     { goal: 'resources' as const, weight: 1.6 * Math.max(0, 0.85 - s.foodSecurity), text: `food in ${s.name} covered only ${pct(s.foodSecurity)} of need while the government still took its share` },
-    { goal: 'resources' as const, weight: 3 * Math.max(0, g.taxRate - 0.08), text: `${pct(g.taxRate)} of every income in ${s.name} went to ${p.capital.name}` },
-    { goal: 'resources' as const, weight: 0.8 * Math.max(0, s.inequality - 0.5), text: `a few families in ${s.name} held most of the wealth (inequality ${s.inequality.toFixed(2)})` },
+    { goal: 'resources' as const, weight: 3 * Math.max(0, g.taxRate - 0.06), text: `${pct(g.taxRate)} of every income in ${s.name} went to ${p.capital.name}` },
+    { goal: 'resources' as const, weight: 0.8 * Math.max(0, s.inequality - 0.4), text: `a few families in ${s.name} held most of the wealth (inequality ${s.inequality.toFixed(2)})` },
     { goal: 'liberation' as const, weight: bondage ? 0.25 + 0.5 * Math.max(0, s.inequality - 0.4) : 0, text: `${bondage} bound families in ${s.name} to their masters` },
   ]
   const worst = list.reduce((a, b) => (b.weight > a.weight ? b : a))
@@ -73,15 +74,16 @@ export function rebellion(ctx: SimContext, p: Polity, rng: Rng): boolean {
   const { w } = ctx
   const { civ } = p
   const seat = homeOf(w, civ.leaderId)
-  const able = p.members.filter((s) => s.id !== p.capital.id && s.id !== seat && !s.occupierId && !s.besiegedBy && s.population > 0 && s.unrest > BOILING - 0.08)
+  const able = p.members.filter((s) => s.id !== p.capital.id && s.id !== seat && !s.occupierId && !s.besiegedBy && s.population > 0 && s.unrest > BORNE)
   if (able.length === 0) return false
   const worst = able.reduce((a, b) => (b.unrest > a.unrest ? b : a))
-  if (worst.unrest <= BOILING) return false
   const want = demand(p, worst)
   if (!want) return false
-  const side = able.filter((s) => s === worst || distanceKm(w.planet, s.cell, worst.cell) < JOIN_KM)
+  const side = able.filter((s) => s === worst || (s.unrest > 0.7 * worst.unrest && distanceKm(w.planet, s.cell, worst.cell) < JOIN_KM))
   if (headcount(side) < 50) return false
-  const rate = 0.55 * (worst.unrest - BOILING) * (0.5 + p.culture('martial')) * (1.4 - civ.government.legitimacy) * Math.min(1.5, 0.6 + 2 * want.weight) * w.config.rates.conflict
+  // Grumbling is common and harmless; the danger rises steeply as more people have had enough at once.
+  const anger = (worst.unrest - BORNE) / 0.4
+  const rate = RISING * anger * Math.sqrt(anger) * (0.5 + p.culture('martial')) * (1.4 - civ.government.legitimacy) * Math.min(1.5, 0.3 + 2.5 * want.weight) * w.config.rates.conflict
   if (!rng.chance(rateToChance(rate, 1))) return false
 
   const store = w.people

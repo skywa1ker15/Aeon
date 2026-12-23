@@ -87,7 +87,7 @@ export function manageStorage(t: StorageTarget, maxBlocks = 60, force?: Level): 
     m.snapshots = m.snapshots.map((x) => (x.past ? { ...x, past: { ...x.past, folder: '' } } : x))
   }
   // Last resort. Without it a world that runs for years would outgrow what can be published at all.
-  if (shortened && over()) compactPeople(history, 'remove', ago(1000), maxBlocks, () => !over())
+  if (level === 'critical' && shortened && over()) compactPeople(history, 'remove', ago(1000), maxBlocks, () => !over())
 
   const bytes = tx.totalBytes()
   if (drop.length) notes.push(`Thinned ${drop.length} older automatic snapshots`)

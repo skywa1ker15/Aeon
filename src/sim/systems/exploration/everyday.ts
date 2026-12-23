@@ -1,9 +1,9 @@
 /** How maps grow without any expedition: daily rounds, marches, trade, alliances and satellites. */
-import { GOODS, MODS, OCCUPATIONS, TECH_INDEX } from '../../constants.ts'
+import { GOODS, MODS, OCCUPATIONS } from '../../constants.ts'
 import type { Occupation } from '../../constants.ts'
 import { clamp } from '../../core/dmath.ts'
 import { cellAreaKm2, cellSizeKm, isCoastal } from '../../core/geo.ts'
-import { cellsWithin } from '../../core/grid.ts'
+import { cellsWithin, disc } from '../../core/grid.ts'
 import type { Rng } from '../../core/rng.ts'
 import type { KnowledgeMap, Settlement, SimContext, TradeRoute } from '../../types.ts'
 import { addStock, takeStock } from '../economy.ts'
@@ -11,6 +11,7 @@ import { hasTech } from '../technology.ts'
 import { explorationState } from './expeditions.ts'
 import { capital, emitNew, list, meet, nameFeatures, num, phrase, relativeTo } from './finds.ts'
 import { chart, fade, mapOf, reconcileMaps, reveal, revealAll, shareAround, shareDeposits, shareMap } from './maps.ts'
+import { satelliteEvent, satellitesOver } from './orbit.ts'
 import { alongside, frontier, landCraft, seaCraft, travel } from './travel.ts'
 import type { Craft } from './travel.ts'
 
@@ -31,7 +32,7 @@ export function roam(ctx: SimContext, s: Settlement): void {
   if (!map) return
   const rings = homeRings(ctx, s)
   reveal(w, map.id, s.cell, rings)
-  const nearby = new Set(cellsWithin(w.planet.grid, s.cell, rings + 1))
+  const nearby = new Set(rings < 3 ? disc(w.planet.grid, s.cell, rings + 1) : cellsWithin(w.planet.grid, s.cell, rings + 1))
   const rng = ctx.rng(`roam:${s.id}`)
   const l = s.labor
   const rangers = l[OCC.hunter]! + l[OCC.explorer]! + 0.5 * (l[OCC.herder]! + l[OCC.trader]!) + 0.3 * l[OCC.forager]!
@@ -120,7 +121,7 @@ export function yearly(ctx: SimContext): void {
   for (const [mapId, homes] of holders) {
     if (homes.length === 0) continue
     const map = w.maps.must(mapId)
-    if (homes.some((s) => hasTech(s, 'satellites'))) lookFromOrbit(ctx, map, homes)
+    if (homes.some((s) => satellitesOver(w, s) > 0)) lookFromOrbit(ctx, map, homes)
     else fade(ctx, map, homes)
     nameHomeland(ctx, mapId, homes[0]!)
   }
@@ -146,14 +147,13 @@ function lookFromOrbit(ctx: SimContext, map: KnowledgeMap, homes: readonly Settl
   const news = revealAll(w, map.id)
   if (news === 0) return
   const st = explorationState(w)
-  const s = homes.find((x) => hasTech(x, 'satellites'))!
+  const s = homes.find((x) => satellitesOver(w, x) > 0)!
   const who = w.civs.get(s.civId)?.name ?? s.name
-  const launch = w.tech.first[TECH_INDEX.satellites]
   const first = !st.firsts['orbit']
   const id = emitNew(ctx, {
     type: 'exploration', importance: first ? 4 : 2, title: first ? `${who} photographed the whole planet from orbit` : `${who} mapped the planet from orbit`,
     description: `Satellites run from ${s.name} filled the last ${num(news * cellAreaKm2(w.planet))} square km missing from the maps of ${who}.`,
-    cause: `${s.name} had learned to build and use satellites`, causes: launch ? [launch.eventId] : [], cell: s.cell, settlements: [s.id], civs: [s.civId],
+    cause: `${who} had put satellites into orbit`, causes: [satelliteEvent(w, s)], cell: s.cell, settlements: [s.id], civs: [s.civId],
     consequences: [`No part of the planet is unknown to ${who}`], data: { newCells: news },
   })
   if (first && id) st.firsts['orbit'] = id

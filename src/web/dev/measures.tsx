@@ -56,7 +56,7 @@ function richWorld(): World {
   civNames.forEach((name, k) => w.civs.create((id) => ({
     id, name, demonym: name, kind: 'kingdom', color: 0x99aa88, foundedTick: 4000 + k * 300, endedTick: k === 10 ? 9000 : -1, endCause: '', parentId: 0, overlordId: 0, capitalId: id, cultureId: 1, languageId: 1, religionId: 1, ideologyId: 0,
     government: { kind: GOVERNMENTS[(k * 3) % 8]!, sinceTick: 5000, legitimacy: 0.25 + rng.next() * 0.7, corruption: 0.2, stability: 0.2 + rng.next() * 0.75, taxRate: rng.next() * 0.2, term: 0, nextContestTick: -1, succession: 'heir' },
-    leaderId: p.id[40 + k * 9]!, leaders: [], laws: [], institutions: [], factions: [], treasury: 20, currency: k < 4 ? { name: ['shell mark', 'dram', 'kesh', 'silver bar'][k]!, sinceTick: 7000 + k * 200, inflation: 0.01 * k } : null, population: 0, area: 220 - k * 18, known: base.known.slice(), mapId: 1, militaryStrength: 5, soldiers: 60 - k * 5, warWeariness: 0,
+    leaderId: p.id[40 + k * 9]!, leaders: [], laws: [], institutions: [], factions: [], treasury: 20, currency: k < 4 ? { name: ['shell mark', 'dram', 'kesh', 'silver bar'][k]!, sinceTick: 7000 + k * 200, inflation: 0.01 * k, ...(k ? { level: 1 + 0.45 * k } : {}) } : null, population: 0, area: 220 - k * 18, known: base.known.slice(), mapId: 1, militaryStrength: 5, soldiers: 60 - k * 5, warWeariness: 0,
     output: 9000 - k * 700, growth: 0.02, crisis: 0, series: { tick: time(120), population: rise(120, 1100 - k * 90), area: rise(120, 220), output: rise(120, 9000 - k * 700), tech: rise(120, 50), stability: rise(120, 0.8) },
   })))
   places.forEach((s, i) => {
@@ -91,6 +91,10 @@ function richWorld(): World {
   for (const s of places) s.stock.forEach((v, g) => { w.economy.extracted[g]! += v * 9; w.economy.consumed[g]! += v * 7; w.economy.spoiled[g]! += v })
   w.climate.anomaly = 0.5; w.climate.co2 = 308
   Object.assign(w.genetics, { diversity: 0.41, fst: 0.06, effectivePopulation: 910, founderTraitMeans: new Float32Array(N_TRAITS).fill(128), series: { tick: time(200), diversity: rise(200, 0.05, 0.02).map((v) => 0.47 - v), fst: rise(200, 0.07, 0.1) } })
+  const drift = Array.from({ length: N_TRAITS }, (_, t) => rise(200, t === 10 ? 21 : 3, 0.1).map((v) => 128 + v))
+  w.genetics.record = { tick: time(200), effective: rise(200, 910), mtLines: rise(200, 60).map((v) => Math.round(140 - v)), inflow: rise(200, 0.04, 0.2), isolation: rise(200, 0.4, 0.05).map((v) => 0.7 - v), traits: drift, roots: drift.map((_, t) => rise(200, 4, 0.05).map((v) => 128 + (t % 2 ? v : -v))) }
+  w.genetics.traitVariance.fill(780)
+  w.genetics.gone = [{ cultureId: 91, name: 'Osh', tick: 6100, peak: 212, peakTick: 4100, heirs: 38 }, { cultureId: 92, name: 'Tirren', tick: 7420, peak: 64, peakTick: 7010, heirs: 0 }]
   w.genetics.populations = [{ cultureId: 1, size: 2600, diversity: 0.42, divergence: 0.03, isolation: 0.2, inflow: 0.06 }, { cultureId: 2, size: 1600, diversity: 0.39, divergence: 0.08, isolation: 0.5, inflow: 0.02 }]
   w.diseases.create((id) => ({ id, name: 'Marsh fever', parentId: 0, emergedTick: 3500, extinctTick: -1, reservoirSpecies: 1, transmission: 'water', contagion: 1.8, lethality: 0.08, duration: 2, immunity: 12, symptoms: '', cases: 40, totalCases: 9100, totalDeaths: 702, eventId: 0 }))
   w.diseases.create((id) => ({ id, name: 'Grey cough', parentId: 0, emergedTick: 6000, extinctTick: 7800, reservoirSpecies: 0, transmission: 'air', contagion: 3, lethality: 0.2, duration: 2, immunity: 40, symptoms: '', cases: 0, totalCases: 5200, totalDeaths: 1190, eventId: 0 }))

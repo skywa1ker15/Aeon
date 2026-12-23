@@ -319,9 +319,35 @@ describe('eighty years with enough of everything', () => {
 
 const farming = (w: World): void => { for (const s of w.settlements) s.labor[OCCUPATIONS.indexOf('farmer')] = 50 }
 
+describe('the choice of partners', () => {
+  it('gives the more vigorous of one people more children, men and women alike', () => {
+    const traits = (['strength', 'height', 'immunity', 'cognition'] as const).map((t) => TRAITS.indexOf(t))
+    const seen: [number, number][][] = [[], []]
+    for (const seed of ['vigour a', 'vigour b', 'vigour c']) {
+      const w = bareWorld({ seed, size: 400 }), p = w.people, done = new Set<number>()
+      w.planet.vegetation.fill(3)
+      live(w, 120, undefined, () => {
+        w.history.pending.length = w.history.pendingDead.length = 0
+        for (let r = 0; r < p.count; r++) {
+          // Everyone here lived a whole fertile life under this rule.
+          if (p.dead[r] || p.bornTick[r]! < 400 - 80 || p.ageYears(r, w.tick) < 48 || done.has(p.id[r]!)) continue
+          done.add(p.id[r]!)
+          seen[p.sex[r]!]!.push([traits.reduce((n, t) => n + p.traits[r * N_TRAITS + t]!, 0), p.children[r]!])
+        }
+      })
+    }
+    for (const people of seen) {
+      expect(people.length).toBeGreaterThan(400)
+      const sorted = people.sort((a, b) => a[0] - b[0]), third = Math.floor(people.length / 3)
+      const kids = (x: [number, number][]): number => x.reduce((n, y) => n + y[1], 0) / x.length
+      expect(kids(sorted.slice(-third))).toBeGreaterThan(kids(sorted.slice(0, third)) * 1.05)
+    }
+  }, 30_000)
+})
+
 describe('what sets the number of children', () => {
-  const births = (years: number, before: (w: World) => void, size = 200): number => {
-    const w = bareWorld({ seed: 'room', size })
+  const births = (years: number, before: (w: World) => void, size = 200, seed = 'room'): number => {
+    const w = bareWorld({ seed, size })
     live(w, years, () => before(w))
     return w.ledger.births
   }
@@ -333,9 +359,9 @@ describe('what sets the number of children', () => {
   })
 
   it('people on the move space births more widely than people in camp', () => {
-    const camp = births(20, (w) => { for (const s of w.settlements) { s.mobile = true; s.arrivedTick = 0 } })
-    const trail = births(20, (w) => { for (const s of w.settlements) { s.mobile = true; s.arrivedTick = w.tick } })
-    expect(trail).toBeLessThan(camp * 0.97)
+    // The difference is a few percent, so it takes more than one village to see it.
+    const all = (arrived: (w: World) => number): number => ['a', 'b', 'c', 'd', 'e'].reduce((n, seed) => n + births(25, (w) => { for (const s of w.settlements) { s.mobile = true; s.arrivedTick = arrived(w) } }, 400, seed), 0)
+    expect(all((w) => w.tick)).toBeLessThan(all(() => 0) * 0.985)
   })
 
   it('schooled, prosperous couples whose children survive have small families', () => {
@@ -345,7 +371,9 @@ describe('what sets the number of children', () => {
       for (const s of w.settlements) { s.mods[medicine] = 7; s.mods[literacy] = schooled ? 1 : 0; s.prosperity = schooled ? 0.8 : 0.1 }
       if (schooled) for (let r = 0; r < w.people.count; r++) w.people.flags[r]! |= FLAG.literate
     }
-    const before = births(40, (w) => farming(w)), poor = births(40, modern(false)), rich = births(40, modern(true))
+    // Three villages, so that one unusual family does not decide it.
+    const three = (what: (w: World) => void): number => ['room', 'house', 'yard'].reduce((n, seed) => n + births(40, what, 200, seed), 0)
+    const before = three(farming), poor = three(modern(false)), rich = three(modern(true))
     expect(rich).toBeLessThan(before * 0.65)
     expect(rich).toBeLessThan(poor * 0.85)
   })

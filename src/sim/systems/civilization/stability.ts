@@ -69,7 +69,7 @@ export function considerSecession(ctx: SimContext, civ: Civ, list: readonly Sett
   if (worst.c.value >= WAVERING) return false
   // Rare while the hold is merely weak, sure within a generation once it is gone.
   const doubt = 1 - worst.c.value / WAVERING
-  const rate = 0.12 * doubt * doubt * (1 + civ.crisis) * w.config.rates.conflict
+  const rate = 0.16 * doubt * doubt * (1 + civ.crisis) * w.config.rates.conflict
   if (!rng.chance(rateToChance(rate, 1))) return false
 
   // The province around it goes along: the farther from the capital, the wider the country that looks to its own centre.

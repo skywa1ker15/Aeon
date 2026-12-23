@@ -1,17 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { BUILDINGS, DEATH_CAUSES, FLAG, GOODS } from '../../src/sim/constants.ts'
+import { ACTIONS, BUILDINGS, DEATH_CAUSES, FLAG, GOALS, GOODS, N_SKILLS, OCCUPATIONS, SKILLS } from '../../src/sim/constants.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import { createCiv, endCiv } from '../../src/sim/systems/civilization.ts'
-import { relationOf, signTreaty, treatyBetween } from '../../src/sim/systems/diplomacy.ts'
+import { bringWord, contact, relationOf, signTreaty, treatyBetween, wordOf } from '../../src/sim/systems/diplomacy.ts'
 import { foundSettlement } from '../../src/sim/systems/settlements.ts'
 import { declareWar, endWar, warfareSystem } from '../../src/sim/systems/warfare.ts'
 import { raid } from '../../src/sim/systems/warfare/raids.ts'
-import { openTheatre } from '../../src/sim/systems/warfare/common.ts'
-import type { Civ, HistoricalEvent, Settlement, SimContext, War, World } from '../../src/sim/types.ts'
+import { occupationSeason } from '../../src/sim/systems/warfare/siege.ts'
+import { blockade, infiltrate } from '../../src/sim/systems/warfare/shadow.ts'
+import { pairFacts, survey } from '../../src/sim/systems/diplomacy-survey.ts'
+import { politicsSystem } from '../../src/sim/systems/politics.ts'
+import { religionSystem } from '../../src/sim/systems/religion.ts'
+import { canFight, defenders, fighterWorth, km, openTheatre } from '../../src/sim/systems/warfare/common.ts'
+import type { Army, Civ, HistoricalEvent, Settlement, SimContext, War, World } from '../../src/sim/types.ts'
 import type { WarGoal } from '../../src/sim/constants.ts'
 import { bareWorld } from '../helpers.ts'
 
-const FOOD = GOODS.indexOf('food'), WEAPONS = GOODS.indexOf('weapons'), LIVESTOCK = GOODS.indexOf('livestock'), WALL = BUILDINGS.indexOf('wall')
+const FOOD = GOODS.indexOf('food'), WEAPONS = GOODS.indexOf('weapons'), LIVESTOCK = GOODS.indexOf('livestock'), TIN = GOODS.indexOf('tin'), WALL = BUILDINGS.indexOf('wall')
 const died = (w: World, ...causes: (typeof DEATH_CAUSES)[number][]): number => causes.reduce((n, c) => n + w.ledger.deathsByCause[DEATH_CAUSES.indexOf(c)]!, 0)
 
 /** One season of warfare alone: scheduled war events, then the system, then the engine's end-of-tick work. */
@@ -102,6 +107,24 @@ describe('a war of conquest by a much larger people', () => {
       expect(w.people.flags[r]! & FLAG.soldier).toBe(0)
     }
     expect(Math.max(...w.people.fame.subarray(0, w.people.count))).toBeGreaterThan(0.5)
+  })
+})
+
+describe('an occupied town', () => {
+  it('feeds the garrison that holds it', () => {
+    const { w, a, target, war } = twoCivs({ moved: 80 })
+    const army = w.armies.find((x) => x.civId === a.id)!
+    for (const x of w.armies.all()) if (x.civId !== a.id) w.armies.remove(x.id)
+    army.cell = target.cell
+    army.supplies = 0
+    target.occupierId = a.id
+    target.stock[FOOD] = 1000
+    occupationSeason(openTheatre(createContext(w)), war, target)
+    expect(army.supplies).toBeCloseTo(0.75 * army.soldiers.length)
+    expect(target.stock[FOOD]!).toBeCloseTo(1000 - army.supplies, 2)
+    // An army that carries enough takes nothing.
+    occupationSeason(openTheatre(createContext(w)), war, target)
+    expect(target.stock[FOOD]!).toBeCloseTo(1000 - army.supplies, 2)
   })
 })
 
@@ -206,6 +229,168 @@ describe('a rebellion', () => {
   })
 })
 
+/** The free land cell nearest to that many km from one cell and as far as possible from another. */
+function spot(w: World, from: number, away: number, awayFrom: number): number {
+  let best = -1, least = Infinity
+  for (let c = 0; c < w.planet.grid.count; c++) {
+    if (w.planet.water[c] || w.planet.settlementAt[c]) continue
+    const miss = Math.abs(km(w, from, c) - away) - 0.2 * km(w, awayFrom, c)
+    if (miss < least) { least = miss; best = c }
+  }
+  return best
+}
+/** A daughter place of `people` residents of `from`, about that many km away on the side that faces away from the enemy. */
+function settle(w: World, from: Settlement, enemy: Settlement, people: number, away: number): Settlement {
+  const s = foundSettlement(createContext(w), from, createContext(w).residents(from.id).slice(0, people), spot(w, from.cell, away, enemy.cell), { mobile: false, cause: 'test' })
+  recount(w)
+  s.stock[FOOD] = 400
+  return s
+}
+describe('a standing army', () => {
+  /** A realm of four places, two of them far from the capital, attacked by its neighbour. `strength` = how well its army is kept. */
+  const realm = (strength: number): { w: World; d: Civ; seat: Settlement; far: Settlement; war: War } => {
+    const w = bareWorld({ seed: 'realm', size: 240, techs: ['fire', 'stone_tools', 'hafting', 'bow'] })
+    const [x, seat] = [...w.settlements] as [Settlement, Settlement]
+    const near = settle(w, seat, x, 40, 100), far = settle(w, seat, x, 60, 400), beyond = settle(w, far, x, 25, 100)
+    const ctx = createContext(w)
+    const a = createCiv(ctx, [x], { cause: 'test' }), d = createCiv(ctx, [seat, near, far, beyond], { cause: 'test' })
+    d.capitalId = seat.id
+    if (strength > 0) d.institutions.push({ kind: 'army', name: 'Standing Army', foundedTick: 0, settlementId: seat.id, strength })
+    for (const s of w.settlements) s.stock[FOOD] = 1500
+    return { w, d, seat, far, war: declareWar(ctx, a.id, d.id, 'territory', 'interstate', 'test')! }
+  }
+  const armiesOf = (r: { w: World; d: Civ }): Army[] => r.w.armies.filter((x) => x.civId === r.d.id)
+  it('drills its people, holds their spirits up and counts for more strength', () => {
+    const levy = realm(0), drilled = realm(0.4)
+    for (const r of [levy, drilled]) season(r.w)
+    const [x, y] = [armiesOf(levy)[0]!, armiesOf(drilled)[0]!]
+    expect(y.training).toBeGreaterThan(x.training + 0.05)
+    expect(y.morale).toBeGreaterThan(x.morale + 0.03)
+    for (const r of [levy, drilled]) for (let i = 0; i < 4; i++) season(r.w)
+    expect(drilled.d.militaryStrength).toBeGreaterThan(levy.d.militaryStrength)
+  })
+  it('that is well kept leads a second army from the far end of the country, out of the same people', () => {
+    const one = realm(0.4), two = realm(0.9)
+    for (const r of [one, two]) { expect(km(r.w, r.seat.cell, r.far.cell)).toBeGreaterThan(250); season(r.w) }
+    expect(armiesOf(one)).toHaveLength(1)
+    const pair = armiesOf(two)
+    expect(pair).toHaveLength(2)
+    expect(new Set(pair.map((x) => x.homeId)).size).toBe(2)
+    expect(pair.every((x) => x.commanderId > 0 && x.soldiers.length >= 4)).toBe(true)
+    expect(pair[0]!.commanderId).not.toBe(pair[1]!.commanderId)
+    const called = [...pair.flatMap((x) => x.soldiers)]
+    expect(new Set(called).size).toBe(called.length)
+    expect(called.length).toBeLessThan(armiesOf(one)[0]!.soldiers.length * 1.5)
+    // Each place serves in the army that gathers nearer to it.
+    const p = two.w.people
+    for (const x of pair) for (const id of x.soldiers) {
+      const s = two.w.settlements.must(p.settlement[p.row(id)]!), home = two.w.settlements.must(x.homeId), other = two.w.settlements.must(pair.find((y) => y !== x)!.homeId)
+      expect(km(two.w, home.cell, s.cell)).toBeLessThanOrEqual(km(two.w, other.cell, s.cell))
+    }
+  })
+  it('leaves an invader to the army that is nearer and strong enough, so the other is free', () => {
+    const { w, d, war } = realm(0.9)
+    season(w)
+    const [first, second] = armiesOf({ w, d }) as [Army, Army]
+    const invader = w.armies.find((x) => x.civId === war.attackers[0])!
+    for (const x of [first, second]) { x.state = 'mustering'; x.path = []; x.cell = w.settlements.must(x.homeId).cell }
+    // A handful of raiders two cells from the first army's town.
+    invader.soldiers.length = 5
+    Object.assign(invader, { cell: spot(w, first.cell, 200, second.cell), path: [], state: 'mustering', raised: 5, morale: 0.6 })
+    const post = second.cell
+    season(w)
+    expect(first.cell).not.toBe(w.settlements.must(first.homeId).cell)
+    expect([second.cell, second.state]).toEqual([post, 'mustering'])
+  })
+})
+
+describe('spies', () => {
+  /** Sends one until one comes home; returns the word brought. */
+  const send = (s: Setup): number => {
+    const rel = relationOf(s.w, s.a.id, s.d.id) ?? contact(createContext(s.w), s.a.id, s.d.id, 'test')
+    for (let i = 0; i < 40 && !wordOf(rel, s.a.id, s.w.tick); i++) { s.w.tick++; const ctx = createContext(s.w); infiltrate(openTheatre(ctx), ctx.rng('test'), rel, s.a, s.d) }
+    return rel.intel!.find((x) => x.by === s.a.id)!.eventId
+  }
+  it('come home with a count of the fighters and walls they saw, which goes stale', () => {
+    const s = twoCivs({ walls: 2, seed: 'spies' })
+    s.d.soldiers = 17
+    const id = send(s), event = s.w.history.pending.find((e) => e.id === id)!
+    expect(event.type).toBe('espionage')
+    expect(event.description).toContain('17 people under arms, and walls around Tevan')
+    const rel = relationOf(s.w, s.a.id, s.d.id)!
+    expect(wordOf(rel, s.a.id, s.w.tick)).toBe(1)
+    expect(wordOf(rel, s.d.id, s.w.tick)).toBe(0)
+    expect(wordOf(rel, s.a.id, s.w.tick + 24)).toBeCloseTo(0.5)
+    expect(wordOf(rel, s.a.id, s.w.tick + 60)).toBe(0)
+  })
+  it('let their side come on the enemy unawares more often', () => {
+    const ambushes = (informed: boolean): number => {
+      let n = 0
+      for (let k = 0; k < 60; k++) {
+        const s = twoCivs({ seed: `ambush${k}`, size: 60, moved: 10 })
+        const rel = relationOf(s.w, s.a.id, s.d.id) ?? contact(createContext(s.w), s.a.id, s.d.id, 'test')
+        if (informed) bringWord(rel, s.a.id, s.w.tick + 1, 0)
+        const x = s.w.armies.find((y) => y.civId === s.a.id)!
+        Object.assign(x, { cell: s.target.cell, state: 'marching', path: [], targetCell: s.target.cell })
+        season(s.w)
+        n += s.w.history.pending.filter((e) => e.type === 'battle' && e.description.includes('came as a surprise')).length
+      }
+      return n
+    }
+    expect(ambushes(true)).toBeGreaterThan(ambushes(false))
+  })
+})
+
+describe('a war for ore', () => {
+  /** Tevan, its capital, has a larger village close to the enemy and a small one beyond it where tin is dug. */
+  const tinWar = (prize: boolean): { w: World; a: Civ; d: Civ; home: Settlement; near: Settlement; mine: Settlement; war: War } => {
+    const w = bareWorld({ seed: 'tin', size: 240, techs: ['fire', 'stone_tools', 'hafting', 'bow'] })
+    const [home, seat] = [...w.settlements] as [Settlement, Settlement]
+    const near = settle(w, seat, home, 60, 100), mine = settle(w, seat, home, 30, 450)
+    w.planet.deposits.create((id) => ({ id, cell: mine.cell, kind: 'tin', initial: 900, remaining: 900, discovered: true }))
+    mine.stock[TIN] = 50
+    const ctx = createContext(w)
+    const a = createCiv(ctx, [home], { cause: 'test' }), d = createCiv(ctx, [seat, near, mine], { cause: 'test' })
+    d.capitalId = seat.id
+    return { w, a, d, home, near, mine, war: declareWar(ctx, a.id, d.id, 'resources', 'interstate', 'test', [], prize ? ['tin'] : [])! }
+  }
+  it('says so when it is declared and sends the army to the place that has it', () => {
+    const plain = tinWar(false), ore = tinWar(true)
+    expect(ore.w.history.pending.find((e) => e.id === ore.war.eventId)!.description).toContain(`wants the tin of ${ore.d.name}`)
+    const target = (x: ReturnType<typeof tinWar>): number => {
+      // Nobody stands in the way of the march.
+      for (const s of [x.near, x.mine]) s.mods.fill(1)
+      x.war.defenders.forEach((id) => { x.w.civs.must(id).warWeariness = 1 })
+      const army = x.w.armies.find((y) => y.civId === x.a.id)!
+      Object.assign(army, { morale: 1, training: 1, equipment: 1 })
+      season(x.w)
+      return army.targetCell
+    }
+    expect(target(ore)).toBe(ore.mine.cell)
+    expect(target(plain)).not.toBe(plain.mine.cell)
+  })
+  it('ends with the deposit and a share of the stored ore in the hands of the winner', () => {
+    const { w, a, d, home, near, mine, war } = tinWar(true)
+    war.score = 60
+    near.occupierId = a.id
+    const before = home.stock[TIN]!
+    endWar(createContext(w), war, 'Terms were asked for')
+    expect(mine.civId).toBe(a.id)
+    expect(d.endedTick).toBe(-1)
+    expect(home.stock[TIN]! - before).toBeCloseTo(50 * 0.48, 1)
+    expect(war.outcome).toMatch(/pays 24 tin/)
+  })
+  it('gives the defenders no claim to ore when they win', () => {
+    const { w, a, home, war } = tinWar(true)
+    war.score = -60
+    home.stock[TIN] = 40
+    endWar(createContext(w), war, 'The attack had failed')
+    expect(war.outcome).not.toContain('tin')
+    expect(home.stock[TIN]).toBe(40)
+    expect(home.civId).toBe(a.id)
+  })
+})
+
 describe('raids', () => {
   it('move real food and herds, and name the hunger behind them', () => {
     const w = bareWorld({ seed: 'raid', size: 80 })
@@ -257,5 +442,96 @@ describe('raids', () => {
       return n
     }
     expect(raidsWhen(0.2)).toBeGreaterThan(raidsWhen(1) + 3)
+  })
+})
+
+describe('what a war was fought for', () => {
+  /** A won war over two peoples of their own faith and creed, ended on the spot. */
+  const decide = (goal: WarGoal, before: (s: Setup, ctx: SimContext) => void = () => {}): Setup => {
+    const s = twoCivs({ goal, moved: 60 }), ctx = createContext(s.w)
+    before(s, ctx)
+    s.war.score = 60
+    endWar(ctx, s.war, 'The loser asked for terms', 'attackers')
+    return s
+  }
+  it('a victorious faith becomes the official faith of the loser, and its people begin to follow', () => {
+    const { w, a, d, war, target } = decide('religion')
+    expect(a.religionId).not.toBe(target.religionId)
+    expect(d.religionId).toBe(a.religionId)
+    expect(d.laws.some((l) => l.law === 'state_religion')).toBe(true)
+    expect(war.outcome).toContain('as the faith of the state')
+    const event = w.history.pending.find((e) => e.type === 'conversion' && e.title.includes('was made to adopt'))!
+    expect(w.history.pending.find((e) => e.id === event.causes[0])!.type).toBe('peace')
+    const followers = (): number => { const p = w.people; let n = 0; for (let r = 0; r < p.count; r++) if (!p.dead[r] && p.settlement[r] === target.id && p.religion[r] === a.religionId) n++; return n }
+    const start = followers()
+    for (let i = 0; i < 40; i++) { w.tick++; religionSystem.run!(createContext(w)) }
+    // The terms hold although most people still pray as before.
+    expect(d.religionId).toBe(a.religionId)
+    expect(followers()).toBeGreaterThan(start + 3)
+  })
+  it('a victorious creed rules the loser even where both had the same form of government', () => {
+    const idea = (w: World, axis: number): number => w.ideologies.create((id) => ({ id, name: `Creed ${id}`, foundedTick: 0, endedTick: -1, parentId: 0, axes: Float32Array.from({ length: 7 }, () => axis), founderId: 0, summary: 'A way to live.', adherents: 10 })).id
+    const { w, a, d, war } = decide('ideology', (s) => { s.a.ideologyId = idea(s.w, 0.8); s.d.ideologyId = idea(s.w, -0.8); s.d.government.kind = s.a.government.kind })
+    expect(d.ideologyId).toBe(a.ideologyId)
+    expect(war.outcome).toContain('is to be ruled by')
+    expect(w.history.pending.some((e) => e.type === 'ideology' && e.civs.includes(d.id))).toBe(true)
+    // Its own government keeps to the terms, although none of its people hold that belief.
+    const imposed = d.ideologyId
+    for (let i = 0; i < 8; i++) { w.tick++; politicsSystem.run!(createContext(w)) }
+    expect(d.ideologyId).toBe(imposed)
+  })
+  it('a won trade war ends the embargo and opens the markets', () => {
+    const { w, a, d, war } = decide('trade', (s, ctx) => { signTreaty(ctx, 'embargo', [s.d.id, s.a.id], 8, [], 'a grudge') })
+    expect(treatyBetween(w, a.id, d.id, 'embargo')).toBeUndefined()
+    expect(treatyBetween(w, a.id, d.id, 'trade')).toBeDefined()
+    expect(war.outcome).toContain('may cross and sell freely')
+  })
+})
+
+describe('a blockade', () => {
+  it('is held against whoever shut the roads by neutrals who lose their trade', () => {
+    const w = bareWorld({ seed: 'roads', size: 160 }), ctx = createContext(w)
+    const [x, y] = [...w.settlements] as [Settlement, Settlement]
+    const z = foundSettlement(ctx, y, ctx.residents(y.id).slice(-50), w.planet.grid.neighbors[y.cell * 6]!, { mobile: false, cause: 'test' })
+    recount(w)
+    const [a, d, n] = [x, y, z].map((s) => createCiv(ctx, [s], { cause: 'test' })) as [Civ, Civ, Civ]
+    const route = w.tradeRoutes.create((id) => ({ id, from: y.id, to: z.id, path: [], volume: 40, goods: [FOOD], openedTick: 0, closedTick: -1, bySea: false, blockedBy: 0 }))
+    const war = declareWar(ctx, a.id, d.id, 'territory', 'interstate', 'test')!
+    const army = w.armies.find((q) => q.civId === a.id)!
+    // The besiegers stand around the partner of the neutral.
+    Object.assign(army, { cell: y.cell, state: 'besieging', path: [] })
+    y.besiegedBy = war.id
+    const t = openTheatre(createContext(w))
+    blockade(t, war)
+    expect(route.blockedBy).toBe(a.id)
+    const rel = relationOf(w, n.id, a.id)!
+    expect(rel.opinion).toBeLessThan(0)
+    expect(rel.memories!.some((m) => m.against === a.id && m.reason.includes('cut the trade'))).toBe(true)
+    const f = pairFacts(survey(createContext(w)), w, n.id, a.id)
+    expect(f.blocked[a.id < n.id ? 0 : 1]).toBe(1)
+    const cold = rel.opinion
+    route.blockedBy = 0
+    blockade(t, war)
+    expect(rel.opinion).toBe(cold)
+  })
+})
+
+describe('defenders', () => {
+  it('are the able, the trained and those who chose to guard their kin, not the eldest, and nobody who fled', () => {
+    const w = bareWorld({ seed: 'guard', size: 160 }), p = w.people, rows = createContext(w).residents(1)
+    const age = (list: number[]): number => list.reduce((n, r) => n + p.ageYears(r, w.tick), 0) / list.length
+    const fit = rows.filter((r) => canFight(w, r, 58)), soldier = fit.at(-1)!, keeper = fit.at(-2)!, runner = fit[0]!
+    p.occupation[soldier] = OCCUPATIONS.indexOf('soldier')
+    p.goal[keeper] = GOALS.indexOf('protect_kin'); p.action[keeper] = ACTIONS.indexOf('train')
+    for (const r of [soldier, keeper]) p.skills[r * N_SKILLS + SKILLS.indexOf('fighting')] = 160
+    p.skills[runner * N_SKILLS + SKILLS.indexOf('fighting')] = 255
+    p.action[runner] = ACTIONS.indexOf('flee')
+    const up = defenders(w, rows, 12)
+    expect(up).toHaveLength(12)
+    expect(up).toEqual(expect.arrayContaining([soldier, keeper]))
+    expect(up).not.toContain(runner)
+    expect(age(up)).toBeLessThan(age([...fit].sort((x, y) => p.bornTick[x]! - p.bornTick[y]!).slice(0, 12)))
+    const worth = (list: number[]): number => list.reduce((n, r) => n + fighterWorth(w, r), 0) / list.length
+    expect(worth(up)).toBeGreaterThan(worth(fit))
   })
 })

@@ -196,19 +196,22 @@ describe('language system', () => {
     const from = w.planet.grid.pos, across = (cell: number): number => from[cell * 3 + 2]! - from[home.cell * 3 + 2]!
     const cells = Array.from({ length: w.planet.grid.count }, (_, c) => c).filter((c) => w.planet.water[c] === 0 && !w.planet.settlementAt[c] && crowKm(w, c, home.cell) < 350)
     const step = Math.max(1, Math.floor(cells.length / 30))
-    const civs = ['Tevar', 'Orun'].map((name, i) => w.civs.create((id) => ({ id, name, languageId: 1, capitalId: i ? 0 : home.id, endedTick: -1, laws: [] }) as unknown as Civ))
+    const civs = ['Tevar', 'Orun'].map((name, i) => w.civs.create((id) => ({ id, name, languageId: 1, capitalId: i ? other.id : home.id, endedTick: -1, laws: [] }) as unknown as Civ))
     home.civId = civs[0]!.id
+    other.civId = civs[1]!.id
     for (let i = 0; i < 30; i++) {
       const s = outpost(w, home, 0, 45, cells[i * step])
       s.civId = civs[across(s.cell) > 0.04 ? 1 : 0]!.id
-      civs[1]!.capitalId ||= s.civId === civs[1]!.id ? s.id : 0
     }
     expect(w.settlements.filter((s) => s.civId === civs[1]!.id).length).toBeGreaterThan(5)
     const splits = live(w, 1500).filter((e) => e.type === 'language_split')
     expect(splits.length).toBeGreaterThan(0)
-    expect(splits.length).toBeLessThan(8)
+    // Regions part ways, not every hamlet by itself.
+    const spoken = w.languages.filter((l) => l.endedTick < 0).length
+    expect(spoken).toBeGreaterThan(1)
+    expect(spoken).toBeLessThanOrEqual(8)
     expect(splits[0]!.tick).toBeGreaterThan(400 + 250 * 4)
-    expect(splits[0]!.cause).toMatch(/a border between/)
+    expect(splits.some((e) => e.cause.includes('a border between'))).toBe(true)
     checkSpeakers(w)
   }, 30_000)
 

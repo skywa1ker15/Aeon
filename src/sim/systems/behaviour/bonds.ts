@@ -84,7 +84,7 @@ function tend(q: Outlook, v: Survey, r: number, rng: Rng): number {
     }
     if (kind === REL.friend && before >= 40 && stress[r] > 0.45 && p.personality[r * N_PERSONALITY + EMPATHY] < 100 && p.personality[r * N_PERSONALITY + AMBITION] > 150 && rng.chance(0.05)) {
       // A hard-pressed, ambitious and unfeeling friend takes advantage; the other never forgets.
-      p.relate(o, self, 'enemy', -70 - p.affinity(o, self))
+      p.bond(o, self, REL.enemy, -70 - p.affinity(o, self))
       p.remember(o, 'betrayal', -60, tick, self)
       stress[o] = Math.min(1, stress[o] + 0.1)
       kind = REL.rival
@@ -109,13 +109,13 @@ function tend(q: Outlook, v: Survey, r: number, rng: Rng): number {
 /** Hatred is mutual, and when both are people of standing their close relatives nearby are drawn in. */
 function openFeud(q: Outlook, v: Survey, a: number, b: number): void {
   const p = q.ctx.w.people
-  p.relate(b, p.id[a], 'enemy', Math.min(0, -75 - p.affinity(b, p.id[a])))
+  p.bond(b, p.id[a], REL.enemy, Math.min(0, -75 - p.affinity(b, p.id[a])))
   if (p.family[a] === p.family[b] || p.status[a] + p.status[b] < 0.9) return
   feud(q.ctx, v, a, b)
   for (const [x, y] of [[a, b], [b, a]]) {
     for (const id of [p.spouse[x], p.mother[x], p.father[x]]) {
       const o = p.row(id)
-      if (o >= 0 && !p.dead[o] && p.settlement[o] === v.s.id && o !== y) p.relate(o, p.id[y], 'rival', -45)
+      if (o >= 0 && !p.dead[o] && p.settlement[o] === v.s.id && o !== y) p.bond(o, p.id[y], REL.rival, -45)
     }
   }
 }
@@ -133,8 +133,8 @@ function court(q: Outlook, v: Survey, r: number, index: number, rng: Rng): void 
     if (p.relKind[at] !== REL.lover) continue
     const o = p.row(p.relId[at])
     if (o < 0 || p.dead[o] || p.spouse[o] !== 0 || p.settlement[o] !== p.settlement[r]) continue
-    p.relate(r, p.id[o], 'lover', 14)
-    p.relate(o, p.id[r], 'lover', 10)
+    p.bond(r, p.id[o], REL.lover, 14)
+    p.bond(o, p.id[r], REL.lover, 10)
     return
   }
   let best = -1, top = 0.05
@@ -145,8 +145,8 @@ function court(q: Outlook, v: Survey, r: number, index: number, rng: Rng): void 
     if (liking > top) { top = liking; best = o }
   }
   if (best < 0) return
-  p.relate(r, p.id[best], 'lover', 24)
-  p.relate(best, p.id[r], 'lover', 18)
+  p.bond(r, p.id[best], REL.lover, 24)
+  p.bond(best, p.id[r], REL.lover, 18)
 }
 
 /** Passes the teacher's main skill to someone younger who knows less of it. Knowledge of techniques is spread by technology. */
@@ -163,8 +163,8 @@ function teach(q: Outlook, v: Survey, r: number, index: number, rng: Rng): void 
     // Two or three lessons of a year's teaching: up to a sixth of the difference for a quick learner.
     p.skills[at] = clampByte(p.skills[at] + Math.max(2, Math.round((best - p.skills[at]) * 0.1 * (0.5 + p.traits[o * N_TRAITS + TRAIT.cognition] / 255))))
     if (!recalls(p, o, MEM.mentor)) p.remember(o, 'mentor', 30, tick, p.id[r])
-    p.relate(o, p.id[r], 'mentor', 12)
-    p.relate(r, p.id[o], 'student', 9)
+    p.bond(o, p.id[r], REL.mentor, 12)
+    p.bond(r, p.id[o], REL.student, 9)
     taught++
   }
 }
@@ -178,16 +178,16 @@ export function mingle(q: Outlook, v: Survey, r: number, index: number, age: num
   const self = p.id[r], spouse = p.spouse[r], whose = (self + q.ctx.year) % 3
   const id = whose === 0 ? p.mother[r] : whose === 1 ? p.father[r] : spouse, kin = p.row(id)
   if (kin >= 0 && !p.dead[kin] && p.settlement[kin] === v.s.id) {
-    p.relate(r, id, id === spouse ? 'lover' : 'kin', 12)
-    p.relate(kin, self, id === spouse ? 'lover' : 'kin', 10)
+    p.bond(r, id, id === spouse ? REL.lover : REL.kin, 12)
+    p.bond(kin, self, id === spouse ? REL.lover : REL.kin, 10)
   }
   if (v.rows.length > 1 && rng.next() < 0.35 + (0.5 * p.personality[r * N_PERSONALITY + SOCIABILITY]) / 255) {
     const o = acquaintance(v, index, rng)
     if (o !== r && w.tick - p.bornTick[o] >= 20 && spouse !== p.id[o] && !closeKin(p, r, o) && p.affinity(r, p.id[o]) === 0) {
       const first = 40 * rapport(w, r, o, q.creeds) + 24 * (rng.next() - 0.5)
       if (first > 8 || first < -14 / w.config.rates.conflict) {
-        p.relate(r, p.id[o], first > 0 ? 'friend' : 'rival', first)
-        p.relate(o, self, first > 0 ? 'friend' : 'rival', first * 0.8)
+        p.bond(r, p.id[o], first > 0 ? REL.friend : REL.rival, first)
+        p.bond(o, self, first > 0 ? REL.friend : REL.rival, first * 0.8)
       }
     }
   }

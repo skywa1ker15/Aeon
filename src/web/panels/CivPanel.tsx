@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { GOODS, TECHS } from '../../sim/constants.ts'
 import type { Civ, Government, Relation, Settlement, Treaty, War, World } from '../../sim/types.ts'
 import { civSummary } from '../../sim/history/narrative.ts'
+import { INSTITUTION_WORK } from '../../sim/systems/politics/institutions.ts'
 import { TECH_DEFS } from '../../sim/systems/technology.ts'
 import { useStore } from '../state/store.ts'
 import { Bars, Button, Empty, EntityLink, Note, Rows, Section, Tabs, cssColor, formatNumber, formatPercent, formatYear, humanize } from '../ui/kit.tsx'
@@ -154,7 +155,7 @@ function State({ w, rev, civ, members, people }: Props) {
         {civ.institutions.length ? (
           <ul className="cv-list cv-tight">{[...civ.institutions].sort((a, b) => b.strength - a.strength).map((x) => (
             <Item key={`${x.kind}-${x.foundedTick}-${x.settlementId}`} title={x.name || humanize(x.kind)} value={`strength ${Math.round(x.strength * 100)}`}>
-              {humanize(x.kind)} in <Ref w={w} kind="settlement" id={x.settlementId} none="no fixed place" />, founded in year {yearOf(x.foundedTick)}.
+              {humanize(x.kind)} in <Ref w={w} kind="settlement" id={x.settlementId} none="no fixed place" />, founded in year {yearOf(x.foundedTick)}. {INSTITUTION_WORK[x.kind]}
             </Item>
           ))}</ul>
         ) : <Empty>{living ? 'No institutions yet.' : 'It had no institutions.'}</Empty>}
@@ -237,6 +238,7 @@ function Economy({ w, rev, civ, members }: Props) {
           ['Treasury', formatNumber(civ.treasury)],
           ['Currency', c ? `${c.name}, since year ${yearOf(c.sinceTick)}` : living ? 'None. People barter.' : 'None. People bartered.'],
           ['Inflation', c ? `${(c.inflation * 100).toFixed(1)}% a year` : null],
+          ['Price level', c?.level === undefined ? null : `What cost 100 when this coinage began ${living ? 'costs' : 'cost'} ${formatNumber(Math.round(100 * c.level))} ${living ? 'now' : 'at the end'}`],
           ['Main goods made, by value', made.length ? sentenceList(made.map((g) => goodName(g.good))) : null],
           ['Main goods traded', topTraded.length ? sentenceList(topTraded) : null],
         ]} />
@@ -330,7 +332,8 @@ function Relations({ w, rev, civ }: Props) {
       </Section>
       {living && (
         <Section title="Other civilizations">
-          {relations.length ? <More items={relations} first={6} noun="civilizations">{(r) => <RelationItem key={r.id} w={w} r={r} civ={civ} treaties={treaties} />}</More> : <Empty>It has not met another civilization.</Empty>}
+          {civ.isolated && <p className="cv-prose">Cut off from every other people since year {yearOf(civ.touch?.tick ?? civ.isolated.tick)}. {sentence(civ.isolated.cause)} {civ.isolated.eventId > 0 && <EntityLink to={{ kind: 'event', id: civ.isolated.eventId }}>Read how it was noticed</EntityLink>}</p>}
+          {relations.length ? <More items={relations} first={6} noun="civilizations">{(r) => <RelationItem key={r.id} w={w} r={r} civ={civ} treaties={treaties} />}</More> : <Empty>{civ.touch ? 'None of those it has met is left.' : 'It has not met another civilization.'}</Empty>}
         </Section>
       )}
       {living && (

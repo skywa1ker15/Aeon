@@ -23,7 +23,11 @@ export function foul(w: World, cell: number, amount: number): void {
   let washed = (1 - FALLS - BLOWN) * amount, c = cell
   for (let i = 0; i < FARTHEST && washed > 1e-6 && water[c] === WATER_NONE && downstream[c] >= 0; i++) {
     c = downstream[c]
-    if (water[c] === WATER_NONE) { washed -= SETTLES * washed - settle(c, SETTLES * washed); continue }
+    if (water[c] === WATER_NONE) {
+      const mud = SETTLES * washed
+      washed -= mud - settle(c, mud)
+      continue
+    }
     const bay = reach(grid, c, 2).filter((n) => water[n] !== WATER_NONE)
     for (const n of bay) settle(n, washed / bay.length)
     washed = 0

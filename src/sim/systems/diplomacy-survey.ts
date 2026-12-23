@@ -1,13 +1,14 @@
 /** What every civ can see of the others once a year: strength, food, borders, trade, ore, displaced people. */
 import { CULTURE_AXES, FLAG, IDEOLOGY_AXES, MEMORY_KINDS, MODS, N_MEMORIES, N_PERSONALITY, N_SKILLS, PERSONALITY, SKILLS } from '../constants.ts'
 import type { DepositKind, EventType } from '../constants.ts'
-import { clamp01 } from '../core/dmath.ts'
+import { clamp, clamp01, exp } from '../core/dmath.ts'
 import { cellSizeKm, distanceKm } from '../core/geo.ts'
 import { MAX_NEIGHBORS } from '../core/grid.ts'
 import type { Civ, Relation, Settlement, SimContext, World } from '../types.ts'
 import { members } from './civilization.ts'
 import { knowsDeposit } from './exploration.ts'
-import { otherIn, pairKey, relationOf, relationsOf } from './diplomacy-relations.ts'
+import { otherIn, pairKey, relationOf, relationsOf, wordOf } from './diplomacy-relations.ts'
+import { rulerOf } from './politics/regent.ts'
 
 const ATTACK = MODS.indexOf('attack'), DEFENSE = MODS.indexOf('defense'), LAND_TRAVEL = MODS.indexOf('land_travel'), SEA_TRAVEL = MODS.indexOf('sea_travel')
 const LEADERSHIP = SKILLS.indexOf('leadership')
@@ -27,6 +28,15 @@ export function strengthOf(ctx: SimContext, civ: Civ, towns: Settlement[] = memb
   }
   if (people === 0) return 0
   return (civ.militaryStrength || levy) * (0.5 + (0.5 * fed) / people) * (0.6 + 0.4 * civ.government.stability) * (1 - 0.5 * civ.warWeariness) * (1 - 0.3 * civ.crisis)
+}
+
+/**
+ * How strong a leader takes the other side to be, as a multiple of what it can really field: 1 when judged rightly.
+ * Without news it is a guess that can be far off. Traders talk, and a fresh report from a spy leaves little to guess.
+ */
+export function reckoning(ctx: SimContext, rel: Relation, civId: number): number {
+  const doubt = 0.35 * (1 - 0.85 * wordOf(rel, civId, ctx.tick)) * (1 - 0.4 * Math.min(1, rel.trade / 100))
+  return clamp(exp(ctx.rng(`diplomacy:reckoning:${rel.id}:${civId}`).normal(0, doubt)), 0.5, 2)
 }
 
 /** 0 out of reach .. 1 next door, from the distance between capitals and how well either side travels. */
@@ -65,7 +75,7 @@ export interface PairFacts {
   border: number; borderCell: number
   /** Ore both know of, within two cells of the other side's land. */
   ore: { kind: DepositKind; cell: number }[]
-  /** Yearly trade between them, and routes one of them blocks: [blocked by a, blocked by b]. */
+  /** Yearly trade between them, and routes of the one that the other keeps shut: [shut by a, shut by b]. */
   volume: number; blocked: [number, number]
   /** Residents of a born in b's towns, and of b born in a's; of those, the ones carrying loss or war. */
   settled: [number, number]; displaced: [number, number]
@@ -94,7 +104,7 @@ const EXPANSION = IDEOLOGY_AXES.indexOf('expansion'), TRADITION = IDEOLOGY_AXES.
 
 export function mindOf(w: World, civ: Civ): Mind {
   const p = w.people
-  const row = p.isAlive(civ.leaderId) ? p.row(civ.leaderId) : -1
+  const ruler = rulerOf(w, civ), row = p.isAlive(ruler) ? p.row(ruler) : -1
   const trait = (k: number): number => (row < 0 ? 0.5 : p.personality[row * N_PERSONALITY + k]! / 255)
   const culture = w.cultures.get(civ.cultureId), creed = w.ideologies.get(civ.ideologyId)
   const lean = (axis: number): number => ((creed?.axes[axis] ?? 0) + 1) / 2
@@ -205,9 +215,9 @@ function surveyTrade(w: World, sv: Survey): void {
     if (x === y || !sv.towns.has(x) || !sv.towns.has(y)) continue
     const f = pairFacts(sv, w, x, y)
     f.volume += route.volume
-    const lo = Math.min(x, y)
-    if (route.blockedBy === lo) f.blocked[0]++
-    else if (route.blockedBy === Math.max(x, y)) f.blocked[1]++
+    // A route shut by a third party, a besieger or a hostile fleet, is a wrong done to both ends.
+    const by = route.blockedBy
+    if (by && sv.towns.has(by)) for (const end of [x, y]) if (end !== by) pairFacts(sv, w, end, by).blocked[by < end ? 0 : 1]++
   }
 }
 
