@@ -1,0 +1,30 @@
+/* Takes the height it is given; in an unsized container it settles at a readable height. */
+.feed { display: flex; flex-direction: column; gap: var(--s3); height: 100%; min-height: 0; min-width: 0 }
+.feed-filters { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3) }
+.feed-filters .k-field { gap: 4px; font-size: var(--t-small); min-width: 0 }
+.feed-filters .k-field select { font-size: 0.875rem; padding: 7px 8px; text-overflow: ellipsis }
+.feed-body { position: relative; flex: 1 1 440px; min-height: 160px; border-top: 1px solid var(--line) }
+.feed-list { position: absolute; inset: 0; overflow: hidden auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; outline: none }
+.feed-list > div { position: relative }
+.feed-list > div > * { position: absolute; left: 0; right: 0; box-sizing: border-box }
+
+.feed-year { margin: 0; padding: 11px 0 0 2px; font-size: 0.875rem; font-weight: 560; line-height: 1.4; color: var(--text); font-variant-numeric: tabular-nums }
+.feed-stuck { position: absolute; z-index: 1; top: 0; left: 0; right: 6px; display: flex; align-items: center; justify-content: space-between; height: 33px; padding: 0 6px 0 2px; background: var(--surface-solid); border-bottom: 1px solid var(--line) }
+
+.feed-event > button { appearance: none; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 8px 0 2px; border: 0; border-radius: var(--r1); background: none; color: var(--text-2); font: inherit; font-size: 0.875rem; text-align: left; cursor: pointer }
+.feed-event > button:hover { color: var(--text); background: var(--surface-raised) }
+.feed-event > button:focus-visible { outline-offset: -2px }
+.feed-event > button[data-major], .feed-event[data-open] > button { color: var(--text) }
+.feed-event > button[data-major] .feed-title { font-weight: 560 }
+.feed-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.feed-place { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); color: var(--text-3) }
+.feed-event[data-open] { background: var(--surface-raised); border-radius: var(--r1) }
+.feed-event > p { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin: 0; padding: 0 8px 0 26px; height: 38px; font-size: var(--t-small); color: var(--text-2) }
+.k-button.feed-small { font-size: var(--t-small); height: 28px; padding: 0 10px; border-radius: var(--r1); white-space: nowrap; max-width: 13rem; overflow: hidden; text-overflow: ellipsis }
+
+.feed-gap { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); border-block: 1px solid var(--line); padding: 0 8px 0 2px; font-size: var(--t-small); color: var(--text-2) }
+.feed-gap p { margin: 0; max-height: 100%; overflow: hidden auto }
+.feed-gap .k-button { flex: none }
+.feed-new { appearance: none; border: 0; padding: 4px 0; background: none; color: var(--sun); font: inherit; font-size: var(--t-small); font-variant-numeric: tabular-nums; cursor: pointer; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px }
+.feed-new:hover { text-decoration-color: currentColor }
+@media (pointer: coarse) { .k-button.feed-small { height: 36px } .feed-filters .k-field select { padding: 10px 8px } }

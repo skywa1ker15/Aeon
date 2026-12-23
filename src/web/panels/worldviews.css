@@ -1,0 +1,201 @@
+/* Worldview, nature and event records. Prefix: wv. Designed for a column of 340 to 420 px. */
+.wv { container: wv / inline-size; font-size: var(--t-body); color: var(--text) }
+:where(.wv) :where(h2, h3, p, ul, ol, dl, dd, figure) { margin: 0; padding: 0 }
+:where(.wv) :where(ul, ol) { list-style: none }
+.wv small, .wv em { font-style: normal; font-size: var(--t-small); color: var(--text-3) }
+.wv > .k-rows, .wv > .wv-prose { margin-bottom: var(--s5) }
+.wv-head { margin-bottom: var(--s5) }
+.wv-head h2 { font-size: var(--t-title); font-weight: 580; line-height: 1.2; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere }
+.wv-head p { margin-top: var(--s2); color: var(--text-2); line-height: 1.5; text-wrap: pretty }
+.wv-prose { line-height: 1.55; color: var(--text-2); text-wrap: pretty }
+:where(.wv-prose + *, * + .wv-prose) { margin-top: var(--s3) }
+:where(.k-section > h3 + .wv-prose, .wv-head + .wv-prose) { margin-top: 0 }
+.wv-story { font-size: var(--t-lead); line-height: 1.55; text-wrap: pretty }
+.wv .k-note { margin-top: var(--s3); max-width: 52ch }
+.wv .k-empty { padding: 0 }
+.wv-more { margin: var(--s2) 0 0 -14px; color: var(--text-2) }
+.wv-none { color: var(--text-3) }
+
+/* Lists */
+.wv-list > li { min-width: 0 }
+.wv-ruled > li { padding: 9px 0; line-height: 1.5; color: var(--text-2); border-bottom: 1px solid var(--line) }
+.wv-ruled > li:first-child { padding-top: 0 }
+.wv-ruled > li:last-child { border: 0; padding-bottom: 0 }
+.wv-paras { display: grid; gap: var(--s3) }
+.wv-paras > li { line-height: 1.55; color: var(--text-2) }
+.wv-paras strong, .wv-pairs strong { font-weight: 560; color: var(--text) }
+.wv-pairs > li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s4); padding: 5px 0 }
+.wv-pairs > li > strong, .wv-pairs > li > button { flex: none; max-width: 50% }
+.wv-pairs > li > span { text-align: right; line-height: 1.4; color: var(--text-2); text-wrap: balance }
+.wv-people { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); margin-bottom: var(--s4) }
+.wv-people + .wv-more { margin-top: calc(-1 * var(--s2)); margin-bottom: var(--s3) }
+.wv-story + .k-rows { margin-top: var(--s4) }
+.wv-dated > li { display: grid; grid-template-columns: 6.4rem 1fr; gap: var(--s3); padding: 5px 0 }
+.wv-dated > li > span { color: var(--text-3); font-variant-numeric: tabular-nums }
+.wv-dated > li > span::first-letter { text-transform: uppercase }
+.wv-entries { display: grid; gap: var(--s4) }
+.wv-entries dt { font-weight: 560; margin-bottom: 2px }
+.wv-entries dd { color: var(--text-2); line-height: 1.55 }
+
+/* Place with camera move */
+.wv-place { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s4) }
+.wv-list > li > .wv-place { padding: var(--s2) 0 }
+.wv-place > div { min-width: 0 }
+.wv-place p { margin-top: 2px; color: var(--text-2); line-height: 1.5 }
+.wv-place strong { font-weight: 560 }
+.wv-fly { appearance: none; flex: none; margin: -5px 0; padding: 5px 11px; font: inherit; font-size: var(--t-small); color: var(--text); background: transparent; border: 1px solid var(--line-strong); border-radius: var(--r1); cursor: pointer; transition: background .16s var(--ease) }
+.wv-fly:hover { background: var(--surface-raised) }
+.wv > .wv-place { margin-bottom: var(--s5) }
+
+/* Position between two poles */
+.wv-scale { display: grid; grid-template-columns: minmax(0, 7.6rem) 1fr minmax(0, 7.6rem); align-items: center; gap: var(--s3); padding: 6px 0; font-size: var(--t-small); line-height: 1.25 }
+.wv-scale span { color: var(--text-3) }
+.wv-scale span[data-on] { color: var(--text) }
+.wv-scale span:first-child { text-align: right }
+.wv-scale i { position: relative; height: 1px; background: var(--line-strong) }
+.wv-scale i::before { content: ''; position: absolute; left: 50%; top: -3px; width: 1px; height: 7px; background: var(--line-strong) }
+.wv-scale b { position: absolute; top: -5px; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: var(--sun) }
+.wv-scale s { position: absolute; top: -8px; width: 1.5px; height: 17px; background: var(--text-2) }
+/* Stretch on a fixed axis */
+.wv-range { margin: var(--s4) 0 var(--s2) }
+.wv-range > div { position: relative; height: 5px; border-radius: 3px; background: rgb(236 233 226 / .1) }
+.wv-range i { position: absolute; inset-block: 0; border-radius: 3px; background: var(--text-3) }
+.wv-range b { position: absolute; top: -4px; width: 13px; height: 13px; margin-left: -6.5px; box-sizing: border-box; border-radius: 50%; background: var(--sun); border: 2px solid var(--surface-solid) }
+.wv-range p { position: relative; height: 1.7em; margin-top: 7px; font-size: var(--t-small); color: var(--text-2); font-variant-numeric: tabular-nums }
+.wv-range span { position: absolute; transform: translateX(-50%); white-space: nowrap }
+
+/* Part within whole, by place */
+.wv .k-tabs { margin: 0 0 var(--s2) -10px }
+.wv-spread > li, .wv-regions > li { display: grid; grid-template-columns: 1fr auto; gap: 5px var(--s4); padding: 6px 0; align-items: baseline }
+.wv-spread > li > span:nth-child(2), .wv-regions > li > span { color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right }
+.wv-spread i, .wv-regions i { grid-column: 1 / -1; position: relative; height: 5px }
+.wv-spread s, .wv-spread b, .wv-regions b { position: absolute; inset-block: 0; left: 0; border-radius: 3px }
+.wv-spread s { background: rgb(236 233 226 / .14) }
+.wv-spread b, .wv-regions b { background: var(--sun) }
+.wv-regions em { margin-left: var(--s2) }
+.wv-regions > li > button em { display: inline-block }
+
+/* Family tree on a time axis */
+.wv-line > li { display: grid; grid-template-columns: minmax(0, 9.4rem) 1fr 3.1rem; gap: var(--s3); align-items: center; height: var(--row) }
+.wv-line > li > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.6 }
+.wv-line > li > strong { font-weight: 560 }
+.wv-line > li > span:last-child { text-align: right; font-size: var(--t-small); color: var(--text-2); font-variant-numeric: tabular-nums }
+.wv-line-track { position: relative; height: 100% }
+.wv-line-track i { position: absolute; top: calc(50% - 1px); height: 2px; background: var(--text-3) }
+.wv-line-track s { position: absolute; width: 1px; background: var(--text-3); opacity: .75 }
+.wv-line [data-now] i { top: calc(50% - 2px); height: 4px; border-radius: 2px; background: var(--sun) }
+.wv-line [data-gone]:not([data-now]) > :first-child, .wv-line [data-gone] > span:last-child { color: var(--text-3) }
+.wv-line [data-gone] i::after { content: ''; position: absolute; right: 0; top: -3px; width: 2px; height: 8px; background: inherit }
+.wv-axis { display: flex; justify-content: space-between; margin: 3px calc(3.1rem + var(--s3)) 0 calc(9.4rem + var(--s3)); padding-top: 5px; border-top: 1px solid var(--line); font-size: var(--t-small); color: var(--text-3); font-variant-numeric: tabular-nums }
+
+/* Speech */
+.wv-sounds, .wv-lex, .wv-seasons { width: 100%; border-collapse: collapse; font-size: var(--t-body) }
+.wv caption { text-align: left; color: var(--text-3); font-size: var(--t-small); padding-bottom: var(--s2) }
+.wv-sounds th, .wv-lex thead th, .wv-seasons th { text-align: left; font-weight: 400; font-size: var(--t-small); color: var(--text-3); vertical-align: baseline }
+.wv-sounds td, .wv-sounds th { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line) }
+.wv-sounds tbody td { font-size: var(--t-lead); white-space: pre }
+.wv-vowels { margin-top: var(--s5) }
+.wv-vowels svg { width: 100%; max-width: 300px; display: block }
+.wv-vowels path { fill: none; stroke: var(--line-strong) }
+.wv-vowels text { fill: var(--text); font-size: 13px; text-anchor: middle; paint-order: stroke; stroke: var(--surface-solid); stroke-width: 7px }
+.wv-vowels figcaption { font-size: var(--t-small); color: var(--text-3) }
+.wv-script { margin: var(--s5) 0; color: var(--text) }
+.wv-script .wv-written, .wv-signs .wv-written { max-width: 100%; display: block }
+.wv-script figcaption { margin-top: var(--s2); color: var(--text-3); font-size: var(--t-small) }
+.wv-written g { stroke-linecap: round; stroke-linejoin: round }
+.wv-signs { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: var(--s4) }
+.wv-signs span { display: block; margin-top: var(--s1); font-size: var(--t-body) }
+.wv-signs em { margin-left: var(--s2) }
+.wv-lex-tools { display: grid; grid-template-columns: 1fr 1.3fr; gap: var(--s3) }
+.wv-lex { margin-top: var(--s3) }
+.wv-lex th, .wv-lex td { padding: 6px var(--s3) 6px 0; border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: anywhere }
+.wv-lex tbody th { font-weight: 400; color: var(--text-2) }
+.wv-lex td[data-same] { color: var(--text-3) }
+.wv-dialects > li { display: grid; grid-template-columns: 1fr 1fr 5rem; gap: var(--s3); align-items: center; padding: 5px 0 }
+.wv-dialects i { height: 5px; border-radius: 3px; background: rgb(236 233 226 / .1) }
+.wv-dialects b { display: block; height: 100%; border-radius: 3px; background: var(--sun) }
+
+/* Building and cloth */
+.wv-making { display: grid; grid-template-columns: 200fr 90fr; gap: var(--s3); align-items: end }
+.wv-making svg { width: 100%; display: block }
+.wv-ground { stroke: var(--line-strong); fill: none }
+.wv-swatches { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); margin-top: var(--s4) }
+.wv-swatch { display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--t-small); color: var(--text-2) }
+.wv-swatch i { width: 26px; height: 16px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--line-strong) }
+
+/* Wildlife */
+.wv-specimen { display: flex; justify-content: center; margin-bottom: var(--s4); border-bottom: 1px solid var(--line-strong) }
+.wv-specimen[data-sea] { border-bottom: 0 }
+.wv-specimen svg { max-width: 100%; margin-bottom: -1px }
+.wv-creature { display: block; overflow: visible }
+.wv-web { text-align: center }
+.wv-web > p { color: var(--text-3); font-size: var(--t-small) }
+.wv-web > strong { display: block; font-weight: 580; padding: 1px 0; color: var(--sun) }
+.wv-web > p { margin: var(--s1) 0 }
+.wv-tier { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); --stem: 12px }
+.wv-tier[data-many] { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)) }
+.wv-tier li { position: relative; padding: 0 2px }
+.wv-tier[data-side='above'] li { padding-bottom: var(--stem) }
+.wv-tier[data-side='below'] li { padding-top: var(--stem) }
+.wv-tier li::before, .wv-tier li::after { content: ''; position: absolute; width: 50%; height: var(--stem) }
+.wv-tier li::before { left: 0 } .wv-tier li::after { left: 50%; border-left: 1px solid var(--line-strong) }
+.wv-tier[data-side='above'] li::before, .wv-tier[data-side='above'] li::after { bottom: 0; border-bottom: 1px solid var(--line-strong) }
+.wv-tier[data-side='below'] li::before, .wv-tier[data-side='below'] li::after { top: 0; border-top: 1px solid var(--line-strong) }
+.wv-tier li:first-child::before { border: 0 }
+.wv-tier li:last-child::after { border-bottom-color: transparent; border-top-color: transparent }
+.wv-tier[data-many] li::before, .wv-tier[data-many] li::after { content: none }
+.wv-tier button { appearance: none; width: 100%; display: grid; justify-items: center; gap: 1px; padding: var(--s2) 0; background: none; border: 0; border-radius: var(--r1); font: inherit; font-size: var(--t-small); line-height: 1.3; color: var(--text); cursor: pointer }
+.wv-tier button:hover { background: var(--surface-raised) }
+.wv-tier button span { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; overflow-wrap: anywhere }
+.wv-tier .wv-creature { max-width: 100% }
+.wv-web .wv-more { margin-left: 0 }
+.wv-wild > li { display: grid; grid-template-columns: 46px 1fr auto; gap: var(--s4); align-items: center; padding: 5px 0 }
+.wv-wild > li > span { font-variant-numeric: tabular-nums; color: var(--text-2) }
+.wv-hundred { width: 100%; display: block }
+.wv-hundred circle { fill: none; stroke: var(--text-3); stroke-width: 1 }
+.wv-hundred [data-dead] { fill: var(--bad); stroke: var(--bad) }
+.wv-seasons { margin-top: var(--s3) }
+.wv-seasons td, .wv-seasons th { padding: 6px 0; border-bottom: 1px solid var(--line) }
+.wv-seasons td, .wv-seasons thead th { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2) }
+.wv-seasons tr > [data-now] { color: var(--text); box-shadow: inset 0 -1px var(--sun) }
+
+/* Causes and effects */
+.wv-causes { position: relative; margin-top: var(--s4) }
+.wv-causes > svg { position: absolute; left: 0; top: 0; overflow: visible }
+.wv-causes path { fill: none; stroke: rgb(236 233 226 / .28); stroke-width: 1.5 }
+.wv-causes path[data-direct] { stroke: var(--sun) }
+.wv-causes circle { fill: var(--text-2) }
+.wv-causes circle[data-now] { fill: var(--sun) }
+.wv-causes li > * { display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; text-align: left; line-height: 1.35 }
+.wv-causes button:not(.k-button) { appearance: none; font: inherit; line-height: 1.35; color: var(--text-2); background: none; border: 0; border-radius: var(--r1); cursor: pointer }
+.wv-causes button:not(.k-button):hover { background: var(--surface-raised); color: var(--text) }
+.wv-causes strong { font-weight: 560 }
+.wv-causes small { display: block; margin-top: 1px }
+.wv-causes .wv-more { margin-left: 0 }
+.wv-earlier { display: grid; justify-items: start; gap: var(--s3) }
+
+/* War */
+.wv-sides { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); margin-bottom: var(--s5) }
+.wv-sides > div + div { border-left: 1px solid var(--line-strong); padding-left: var(--s4) }
+.wv-sides h3 { font-size: var(--t-small); font-weight: 400; color: var(--text-3); margin-bottom: var(--s1) }
+.wv-sides li { display: flex; gap: var(--s2); align-items: baseline; font-size: var(--t-lead); font-weight: 560; line-height: 1.4 }
+.wv-sides li i { flex: none; width: 9px; height: 9px; border-radius: 2px }
+.wv-sides p { margin-top: var(--s2); font-size: var(--t-small); color: var(--text-2) }
+.wv-versus { display: flex; justify-content: space-between; font-size: var(--t-small); color: var(--text-3) }
+.wv-battles > li { padding: var(--s2) 0; border-bottom: 1px solid var(--line) }
+.wv-battles > li:last-child { border: 0 }
+.wv-battles small { display: block }
+.wv-battles div { display: grid; grid-template-columns: 2.6rem 1fr 1fr 2.6rem; gap: var(--s2) 1px; align-items: center; margin-top: 5px; font-size: var(--t-small); font-variant-numeric: tabular-nums; color: var(--text-2) }
+.wv-battles div span:last-child { text-align: right }
+.wv-battles i { height: 7px }
+.wv-battles i b { display: block; height: 100%; background: var(--sun); border-radius: 2px }
+.wv-battles i:nth-child(2) b { margin-left: auto; background: var(--text-2) }
+.wv-armies > li + li { border-top: 1px solid var(--line) }
+
+@container wv (max-width: 350px) {
+  .wv-scale { grid-template-columns: minmax(0, 5.6rem) 1fr minmax(0, 5.6rem); gap: var(--s2) }
+  .wv-line > li { grid-template-columns: minmax(0, 6.6rem) 1fr 3rem; gap: var(--s2) }
+  .wv-axis { margin: 3px calc(3rem + var(--s2)) 0 calc(6.6rem + var(--s2)) }
+  .wv-lex-tools { grid-template-columns: 1fr }
+}
+@media (prefers-reduced-motion: reduce) { .wv * { transition: none } }

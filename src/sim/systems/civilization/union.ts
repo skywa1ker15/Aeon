@@ -1,0 +1,209 @@
+/** Coming together: new polities, settlements that join them, mergers and vassals. */
+import type { Civ, Settlement, SimContext, Treaty } from '../../types.ts'
+import { GOODS, TECH_INDEX } from '../../constants.ts'
+import { bitHas } from '../../core/bitset.ts'
+import { clamp01, log2, rateToChance } from '../../core/dmath.ts'
+import { distanceKm } from '../../core/geo.ts'
+import type { Rng } from '../../core/rng.ts'
+import { cultureDistance } from '../culture.ts'
+import { treatyBetween } from '../diplomacy.ts'
+import { addStock, takeStock } from '../economy.ts'
+import { languageDistance } from '../language.ts'
+import { changeGovernment } from '../politics.ts'
+import { dissolve, foundCiv, moveSettlement } from './registry.ts'
+import { axis, because, dominantPerson, eventIds, headcount, heaviest, isTownlike, livingCiv, plural } from './shared.ts'
+import type { Reason } from './shared.ts'
+import { closeTo, contactKm, longestContactKm, threatTo, tiesBetween, tradeIndex } from './ties.ts'
+import type { Ties } from './ties.ts'
+
+const FOOD = GOODS.indexOf('food')
+/** Living settlements by civ id. */
+export type Groups = Map<number, Settlement[]>
+
+/** Yearly chance that a close-knit group of 120 mobile people founds a polity. Tuned so that the first ones appear after some centuries. */
+const FOUNDING_RATE = 0.0025
+/** Ties that make common rule thinkable: same speech and customs, or one of them with kin, trade and a shared danger. */
+const COMMON_GROUND = 0.55
+
+/** Each free settlement weighs its ties once in this many years, a third of them every year. */
+const ROTATION = 3
+const isDue = (ctx: SimContext, s: Settlement): boolean => (s.id + ctx.year) % ROTATION === 0
+
+const independent = (ctx: SimContext): Settlement[] => ctx.settlements().filter((s) => s.civId === 0 && s.occupierId === 0 && s.population >= 8)
+
+/** Independent neighbours with enough in common unite; a large town may organise on its own. */
+export function formPolities(ctx: SimContext): void {
+  const { w } = ctx
+  const free = independent(ctx)
+  if (free.length === 0) return
+  const trade = tradeIndex(w)
+  const rng = ctx.rng('civ:formation')
+  const ruled = ctx.settlements().filter((s) => s.civId > 0)
+  const range = longestContactKm(ctx)
+  const taken = new Set<number>()
+  for (const seed of free) {
+    if (taken.has(seed.id) || !isDue(ctx, seed)) continue
+    if (isTownlike(seed) && seed.population >= 220 && foundCityState(ctx, seed, rng)) { taken.add(seed.id); continue }
+    const links = closeTo(w, seed, free, range)
+      .flatMap((s) => {
+        if (taken.has(s.id)) return []
+        const t = tiesBetween(ctx, seed, s, trade)
+        return t && t.score >= COMMON_GROUND ? [{ s, t }] : []
+      })
+      .sort((x, y) => y.t.score - x.t.score || x.s.id - y.s.id).slice(0, 5)
+    // The largest place takes the initiative, so each cluster is weighed once per rotation.
+    if (links.length === 0 || links.some(({ s }) => s.population > seed.population || (s.population === seed.population && s.id < seed.id))) continue
+    const group = [seed, ...links.map((l) => l.s)]
+    const people = headcount(group)
+    if (people < 50) continue
+    const leader = dominantPerson(ctx, group)
+    const threat = threatTo(ctx, seed) ?? threatTo(ctx, links[0]!.s)
+    const settled = headcount(group.filter((s) => !s.mobile)) / people
+    const order = 0.5 + 0.5 * axis(w, seed.cultureId, 'hierarchy') + 0.5 * axis(w, seed.cultureId, 'collectivism')
+    const example = ruled.some((s) => distanceKm(w.planet, s.cell, seed.cell) < contactKm(w, s, seed) * 2) ? 1.6 : 1
+    const rate = FOUNDING_RATE * (people / 120) * (1 + 2 * settled) * (threat ? 2.5 : 1) * (0.6 + 1.2 * leader.standing) * order * example
+    if (!rng.chance(rateToChance(rate, ROTATION))) continue
+    const reasons: Reason[] = [
+      ...links[0]!.t.reasons, ...(threat ? [threat] : []),
+      ...(leader.standing > 0.45 ? [{ weight: 0.3 * leader.standing, text: `the standing of ${leader.name}` }] : []),
+    ]
+    foundCiv(ctx, group, { leaderId: leader.id, cause: `What drew them together: ${because(reasons, 4)}`, causes: eventIds(heaviest(reasons, 4)) })
+    for (const s of group) taken.add(s.id)
+  }
+}
+
+function foundCityState(ctx: SimContext, s: Settlement, rng: Rng): boolean {
+  const written = bitHas(s.known, TECH_INDEX.writing) || bitHas(s.known, TECH_INDEX.law_codes)
+  if (!rng.chance(rateToChance(0.02 * (s.population / 300) * (written ? 1.5 : 1), ROTATION))) return false
+  const threat = threatTo(ctx, s)
+  foundCiv(ctx, [s], {
+    kind: 'city_state', leaderId: dominantPerson(ctx, [s]).id,
+    cause: `${s.name} had grown to ${s.population} people and needed common rules for land, stores and defence${threat ? `, all the more after ${threat.text}` : ''}`,
+    causes: threat ? eventIds([threat]) : [],
+  })
+  return true
+}
+
+// ───────── growth
+/** Settlements a polity can govern before new ones stop joining. */
+const CAPACITY: Record<Civ['kind'], number> = { tribe: 6, chiefdom: 10, city_state: 5, kingdom: 18, state: 32, empire: 60, federation: 40, league: 20 }
+export const capacityOf = (civ: Civ): number => CAPACITY[civ.kind]
+
+/** Independent settlements near a polity join it through shared ways, protection, a better life, family ties of rulers, or pressure. */
+export function attractNeighbours(ctx: SimContext, groups: Groups): void {
+  const { w } = ctx
+  const free = independent(ctx)
+  if (free.length === 0 || groups.size === 0) return
+  const trade = tradeIndex(w)
+  const rng = ctx.rng('civ:growth')
+  const range = longestContactKm(ctx)
+  for (const s of free) {
+    if (!isDue(ctx, s)) continue
+    let best: { civ: Civ; rate: number; reasons: Reason[] } | null = null
+    for (const [civId, list] of groups) {
+      const civ = w.civs.must(civId)
+      const room = 1 - list.length / capacityOf(civ)
+      if (civ.endedTick >= 0 || room <= 0) continue
+      let near: Settlement | undefined, km = Infinity
+      for (const m of closeTo(w, s, list, range)) { const d = distanceKm(w.planet, m.cell, s.cell); if (d < km) { km = d; near = m } }
+      if (!near) continue
+      const ties = tiesBetween(ctx, s, near, trade)
+      if (!ties) continue
+      const { rate, reasons } = pull(ctx, civ, list, s, ties)
+      if (rate * room > (best?.rate ?? 0)) best = { civ, rate: rate * room, reasons }
+    }
+    if (!best || !rng.chance(rateToChance(best.rate, ROTATION))) continue
+    moveSettlement(ctx, s, best.civ.id, `${s.name} was won over by ${because(best.reasons)}`, eventIds(heaviest(best.reasons)))
+    groups.get(best.civ.id)!.push(s)
+  }
+}
+
+/** Yearly rate at which a free settlement joins a civ, with what speaks for it. */
+function pull(ctx: SimContext, civ: Civ, list: readonly Settlement[], s: Settlement, ties: Ties): { rate: number; reasons: Reason[] } {
+  const { w } = ctx
+  const p = w.people
+  const plenty = list.reduce((n, m) => n + m.prosperity * m.population, 0) / Math.max(1, headcount(list))
+  const threat = threatTo(ctx, s)
+  const ruler = p.row(civ.leaderId), consort = ruler >= 0 ? p.row(p.spouse[ruler]!) : -1
+  const wed = [ruler, consort].some((r) => r >= 0 && p.birthSettlement[r] === s.id)
+  const size = headcount(list) / Math.max(1, s.population)
+  const pressure = clamp01(log2(size) / 5) * (0.3 + axis(w, civ.cultureId, 'martial')) * (w.planet.owner[s.cell] === civ.id ? 1.5 : 1) * w.config.rates.conflict
+  const reasons: Reason[] = [
+    ...ties.reasons,
+    ...(threat && size > 2 ? [{ ...threat, text: `protection from ${threat.text}` }] : []),
+    { weight: 0.4 * Math.max(0, plenty - s.prosperity), text: `the better living in ${civ.name}` },
+    ...(wed ? [{ weight: 0.2, text: `the marriage and family ties of ${p.fullName(ruler)}` }] : []),
+  ]
+  const attraction = reasons.reduce((n, r) => n + r.weight, 0)
+  reasons.push({ weight: 0.35 * pressure, text: `the pressure of ${civ.name}, ${Math.round(size)} times its size` })
+  return { rate: 0.1 * Math.max(0, attraction - 0.5) * (0.5 + civ.government.legitimacy) + 0.012 * pressure, reasons }
+}
+
+// ───────── mergers
+/** One civ takes in another whole. Used for federations, dynastic unions and annexed vassals. */
+export function mergeCivs(ctx: SimContext, keep: Civ, gone: Civ, cause: string, causes: number[] = [], federal = false): number {
+  const event = dissolve(ctx, gone, cause, causes, keep.id)
+  if (event && federal && keep.government.kind !== 'federation') changeGovernment(ctx, keep, 'federation', `Union with ${gone.name} on equal terms`, [event])
+  return event
+}
+
+/** Allies of long standing federate and ruling houses joined by marriage or inheritance unite. */
+export function mergePolities(ctx: SimContext): void {
+  const { w } = ctx
+  const rng = ctx.rng('civ:mergers')
+  for (const r of [...w.relations.all()]) {
+    const a = livingCiv(w, r.a), b = livingCiv(w, r.b)
+    if (!a || !b || r.atWar || r.opinion < 30 || a.overlordId || b.overlordId) continue
+    const [keep, gone] = a.population >= b.population ? [a, b] : [b, a]
+    const custom = 1 - clamp01(cultureDistance(w, a.cultureId, b.cultureId)), speech = 1 - clamp01(languageDistance(w, a.languageId, b.languageId))
+    const dynasty = dynasticLink(ctx, keep, gone)
+    if (dynasty) {
+      if (rng.chance(rateToChance(0.04 * (0.3 + 0.7 * custom), 1))) mergeCivs(ctx, keep, gone, dynasty)
+      continue
+    }
+    const pact: Treaty | undefined = treatyBetween(w, a.id, b.id, 'alliance')
+    const years = pact ? Math.floor((ctx.tick - pact.signedTick) / 4) : 0
+    if (!pact || years < 20 || custom + speech < 1.3 || r.opinion < 50) continue
+    const equals = gone.population > keep.population * 0.4
+    if (!rng.chance(rateToChance(0.012 * (years / 40) * (r.opinion / 60) * (custom + speech - 1), 1))) continue
+    mergeCivs(ctx, keep, gone, `${plural(years, 'year')} of alliance under the ${pact.name} and ${custom > 0.95 ? 'the same customs' : 'similar customs'} on both sides`, [pact.eventId], equals)
+  }
+}
+
+/** Words for a union of ruling houses, or '' when there is none. */
+function dynasticLink(ctx: SimContext, keep: Civ, gone: Civ): string {
+  if (keep.government.succession !== 'heir' || gone.government.succession !== 'heir') return ''
+  const p = ctx.w.people
+  const x = p.row(keep.leaderId), y = p.row(gone.leaderId)
+  if (x < 0 || y < 0) return ''
+  if (x === y) return `${p.fullName(x)} had come to rule both ${keep.name} and ${gone.name}`
+  if (p.spouse[x] === p.id[y]) return `${p.fullName(x)} of ${keep.name} and ${p.fullName(y)} of ${gone.name} are married`
+  for (const parent of [p.mother[y]!, p.father[y]!]) {
+    if (parent > 0 && parent === p.id[x]) return `${p.fullName(y)} of ${gone.name} is a child of ${p.fullName(x)}, who rules ${keep.name}`
+    if (parent > 0 && (parent === p.mother[x] || parent === p.father[x])) return `${p.fullName(x)} of ${keep.name} and ${p.fullName(y)} of ${gone.name} are children of the same parent`
+  }
+  return ''
+}
+
+// ───────── vassals
+/** Share of the capital's food store that a vassal sends each year. Diplomacy moves the tribute in coin. */
+const FOOD_TRIBUTE = 0.05
+
+/** Vassals deliver tribute in kind, and after a generation or more of it similar peoples are annexed. */
+export function runVassals(ctx: SimContext): void {
+  const { w } = ctx
+  const rng = ctx.rng('civ:vassals')
+  for (const v of ctx.civs()) {
+    const lord = livingCiv(w, v.overlordId)
+    if (!lord) { v.overlordId = 0; continue }
+    const from = w.settlements.get(v.capitalId), to = w.settlements.get(lord.capitalId)
+    if (from && to && from.foodSecurity >= 1) {
+      const food = takeStock(ctx, from, 'food', from.stock[FOOD]! * FOOD_TRIBUTE)
+      if (food > 0) addStock(ctx, to, 'food', food)
+    }
+    const bond = treatyBetween(w, v.id, lord.id, 'vassalage')
+    const years = bond ? Math.floor((ctx.tick - bond.signedTick) / 4) : 0
+    if (!bond || years < 30 || lord.crisis > 0.4 || lord.population < v.population * 2 || cultureDistance(w, v.cultureId, lord.cultureId) > 0.35) continue
+    if (rng.chance(rateToChance(0.015, 1))) mergeCivs(ctx, lord, v, `${plural(years, 'year')} of tribute and shared customs had left ${v.name} little rule of its own`, [bond.eventId])
+  }
+}

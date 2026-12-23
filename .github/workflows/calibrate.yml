@@ -1,0 +1,54 @@
+name: Calibrate
+
+# Runs many worlds side by side for thousands of years and prints how each developed.
+# Start it by hand, or by changing scripts/calibration.json on a branch.
+on:
+  workflow_dispatch:
+  push:
+    paths: [scripts/calibration.json]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: calibrate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      seeds: ${{ steps.read.outputs.seeds }}
+      years: ${{ steps.read.outputs.years }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        run: |
+          echo "seeds=$(jq -c .seeds scripts/calibration.json)" >> "$GITHUB_OUTPUT"
+          echo "years=$(jq -r .years scripts/calibration.json)" >> "$GITHUB_OUTPUT"
+  world:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        seed: ${{ fromJSON(needs.plan.outputs.seeds) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Run the world
+        env:
+          SEED: ${{ matrix.seed }}
+          YEARS: ${{ needs.plan.outputs.years }}
+        run: |
+          # Each entry is a comma-separated group of seeds; one process per seed, all at once.
+          IFS=, read -ra seeds <<< "$SEED"
+          for s in "${seeds[@]}"; do node scripts/probe.ts --seeds "$s" --years "$YEARS" --every 100 > "probe-$s.txt" 2>&1 & done
+          wait
+          cat probe-*.txt
+          grep -h '^SUMMARY' probe-*.txt >> "$GITHUB_STEP_SUMMARY" || true

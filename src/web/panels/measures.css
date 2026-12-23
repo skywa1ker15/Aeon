@@ -1,0 +1,171 @@
+/* Measures view. One continuous page on the night ground: hairlines separate figures, no cards. */
+.ms-root { box-sizing: border-box; max-width: 1320px; margin: 0 auto; padding: var(--s6) var(--s6) 120px; color: var(--text); font-size: var(--t-body) }
+.ms-top { max-width: 56rem }
+.ms-top h1 { margin: 0; font-size: clamp(1.625rem, 1.2rem + 1.7vw, var(--t-display)); line-height: 1.16; letter-spacing: -0.012em; font-weight: 520; text-wrap: balance }
+.ms-top p { margin: var(--s4) 0 0; max-width: 68ch; font-size: var(--t-lead); line-height: 1.55; color: var(--text-2) }
+.ms-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: var(--s4); margin: var(--s6) 0 var(--s5); padding: var(--s2) 0; background: var(--ground); border-bottom: 1px solid var(--line) }
+.ms-bar .k-tabs { margin-left: -10px; padding: 3px; min-width: 0 }
+.ms-scope { display: flex; align-items: center; gap: var(--s2); flex: none; color: var(--text-2) }
+.ms-root select { font: inherit; color: var(--text); background: #0f1213; border: 1px solid var(--line-strong); border-radius: var(--r1); padding: 8px 10px; max-width: 100%; text-overflow: ellipsis }
+.ms-root select:focus-visible, .ms-root button:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px }
+.ms-root select option, .ms-root select optgroup { background: var(--surface-solid); color: var(--text) }
+
+.ms-panel > h2 { margin: 0; max-width: 58ch; font-size: var(--t-title); line-height: 1.3; font-weight: 540; text-wrap: balance }
+.ms-lead { margin: var(--s2) 0 0; color: var(--text-2) }
+.ms-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--s7) var(--s6); margin-top: var(--s5) }
+.ms-block { grid-column: span 6; min-width: 0; border-top: 1px solid var(--line-strong); padding-top: var(--s4) }
+.ms-block[data-span='4'] { grid-column: span 4 }
+.ms-block[data-span='5'] { grid-column: span 5 }
+.ms-block[data-span='7'] { grid-column: span 7 }
+.ms-block[data-span='8'] { grid-column: span 8 }
+.ms-block[data-span='12'] { grid-column: span 12 }
+.ms-block h3 { margin: 0 0 var(--s2); font-size: var(--t-lead); font-weight: 580 }
+.ms-block h4 { margin: var(--s5) 0 var(--s2); font-size: var(--t-body); font-weight: 580 }
+.ms-say { margin: 0 0 var(--s4); max-width: 62ch; color: var(--text-2); line-height: 1.5; text-wrap: pretty }
+.ms-scope-note { margin: var(--s2) 0 var(--s3); max-width: 62ch; color: var(--text-3); font-size: var(--t-small); line-height: 1.5 }
+.ms-faint { color: var(--text-3) }
+.ms-bad { color: var(--bad) }
+.ms-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.ms-more { appearance: none; border: 0; background: none; color: var(--text-2); font: inherit; font-size: var(--t-small); padding: 8px 0; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px }
+.ms-more:hover { color: var(--text); text-decoration-color: var(--sun) }
+.ms-readout { margin: var(--s3) 0 0; min-height: 3em; max-width: 68ch; color: var(--text-2); line-height: 1.5 }
+.ms-readout b { color: var(--text); font-weight: 580 }
+
+.ms-facts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s4) var(--s6); margin: var(--s4) 0 var(--s3) }
+.ms-facts div { display: flex; flex-direction: column-reverse }
+.ms-facts dt { color: var(--text-3); font-size: var(--t-small); max-width: 18ch; line-height: 1.35 }
+.ms-facts dd { margin: 0; font-size: 1.75rem; line-height: 1.2; font-weight: 500 }
+
+/* Kit bars, with room for names and links. */
+.ms-root .k-meter { grid-template-columns: minmax(6.5rem, 10rem) minmax(0, 1fr) 3.75rem; padding: 4px 0 }
+.ms-root .k-meter > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ms-root .k-meter .k-link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom }
+.ms-root .k-rows dd { overflow-wrap: anywhere; min-width: 0 }
+
+/* Time charts */
+.ms-key { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); margin: 0 0 var(--s1); color: var(--text-2); font-size: var(--t-small) }
+.ms-key span { display: inline-flex; align-items: center; gap: var(--s2) }
+.ms-key i { width: 16px; height: 2px; border-radius: 1px }
+.ms-ends { display: flex; justify-content: space-between; align-items: baseline; margin: 0; color: var(--text-3); font-size: var(--t-small); font-variant-numeric: tabular-nums }
+
+.ms-ends-mid { display: inline-flex; align-items: baseline; gap: var(--s4) }
+
+/* Tables */
+.ms-table { min-width: 0; overflow-x: auto }
+.ms-table table, .ms-sum { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+.ms-table th { padding: 6px var(--s4) 6px 0; text-align: left; font-weight: 400; color: var(--text-3); font-size: var(--t-small); white-space: nowrap }
+.ms-table td { padding: 7px var(--s4) 7px 0; border-top: 1px solid var(--line); color: var(--text-2); vertical-align: top }
+.ms-table td:first-child { color: var(--text) }
+.ms-table :is(th, td):last-child { padding-right: 0 }
+.ms-table .ms-num { text-align: right }
+.ms-table tr.ms-on td { background: rgb(236 233 226 / .05) }
+.ms-sum th { text-align: left; font-weight: 400; color: var(--text-2); padding: 7px 0 }
+.ms-sum td { text-align: right; padding: 7px 0; width: 1px; white-space: nowrap; font-size: var(--t-lead) }
+.ms-sum td:nth-child(2) { padding-right: var(--s2); color: var(--text-3) }
+.ms-sum tfoot :is(th, td) { border-top: 1px solid var(--line-strong); color: var(--text); font-weight: 580 }
+
+/* Goods */
+.ms-goods { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: var(--s6) }
+.ms-goods h4 { margin-top: var(--s1) }
+.ms-lasts { display: flex; align-items: center; gap: var(--s3); white-space: nowrap }
+.ms-lasts i { width: 72px; height: 5px; border-radius: 3px; background: rgb(236 233 226 / .1); overflow: hidden }
+.ms-lasts b { display: block; height: 100%; border-radius: 3px; background: var(--sun) }
+
+/* Age pyramid */
+.ms-pyramid-head { display: grid; grid-template-columns: 1fr 2.5rem 1fr; margin: 0 0 var(--s2); color: var(--text-2); font-size: var(--t-small); text-align: center }
+.ms-pyramid-head span:first-child { text-align: right }
+.ms-pyramid-head span:last-child { text-align: left }
+.ms-pyramid button { appearance: none; display: grid; grid-template-columns: 1fr 2.5rem 1fr; align-items: center; width: 100%; height: 17px; padding: 0; border: 0; background: none; font: inherit; color: var(--text-3); cursor: pointer }
+.ms-pyramid button span { font-size: 0.75rem; line-height: 1; font-variant-numeric: tabular-nums }
+.ms-pyramid button i { display: flex; height: 13px }
+.ms-pyramid button i:first-child { justify-content: flex-end }
+.ms-pyramid button b { display: block; height: 100%; border-radius: 0 3px 3px 0; opacity: .72 }
+.ms-pyramid button i:first-child b { border-radius: 3px 0 0 3px }
+.ms-pyramid button[aria-pressed='true'] { background: rgb(236 233 226 / .07) }
+.ms-pyramid button[aria-pressed='true'] b { opacity: 1 }
+
+/* Change from the founders */
+.ms-diverge { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: var(--s6) }
+.ms-diverge li { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) 3rem; align-items: center; gap: var(--s3); padding: 4px 0; break-inside: avoid; color: var(--text-2) }
+.ms-diverge li > span:last-child { text-align: right; font-variant-numeric: tabular-nums }
+.ms-diverge i { position: relative; height: 9px }
+.ms-diverge i::after { content: ''; position: absolute; left: 50%; top: -5px; bottom: -5px; width: 1px; background: var(--line-strong) }
+.ms-diverge b { position: absolute; top: 1px; height: 7px; border-radius: 2px }
+
+/* Matrix */
+.ms-matrix { overflow-x: auto; padding: 3px }
+.ms-matrix table { border-collapse: separate; border-spacing: 2px; width: 100%; table-layout: fixed }
+.ms-matrix[data-lower] table { width: auto }
+.ms-matrix th { font-weight: 400; font-size: var(--t-small); color: var(--text-2); text-align: left; padding: 0 var(--s2) 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.ms-matrix th small { color: var(--text-3); font-size: inherit; margin-left: 2px }
+.ms-matrix thead th { padding: 0 2px var(--s1); vertical-align: bottom; text-align: center }
+.ms-matrix thead .k-link { max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+.ms-matrix thead td, .ms-matrix:not([data-lower]) tbody th { width: 8.25rem }
+.ms-matrix td { padding: 0 }
+.ms-matrix[data-lower] td { width: 56px }
+.ms-matrix[data-lower] th { padding-left: var(--s1) }
+.ms-matrix td button { appearance: none; box-sizing: border-box; display: block; width: 100%; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: rgb(236 233 226 / .035); color: var(--text); font: inherit; font-size: var(--t-small); font-variant-numeric: tabular-nums; text-align: center; cursor: pointer }
+.ms-matrix td button.ms-strong { border-color: var(--text) }
+.ms-matrix td button.ms-active { box-shadow: 0 0 0 2px var(--ground), 0 0 0 3.5px var(--sun) }
+
+/* Scatter */
+.ms-plot { position: relative }
+.ms-axis { margin: 0; color: var(--text-3); font-size: var(--t-small) }
+.ms-axis-x { display: flex; justify-content: space-between; padding: 0 20px; margin-top: calc(var(--s4) * -1); position: relative }
+.ms-corner { position: absolute; color: var(--text-3); font-size: 0.75rem; pointer-events: none }
+.ms-dot { appearance: none; position: absolute; display: grid; place-items: center; min-width: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; transform: translate(-50%, -50%); cursor: pointer }
+.ms-dot i { border-radius: 50%; background: var(--sun); opacity: .82; box-shadow: 0 0 0 2px var(--ground); transition: opacity .16s var(--ease) }
+.ms-dot[data-dim] i { opacity: .34 }
+.ms-dot:hover i, .ms-dot[data-on] i { opacity: 1; box-shadow: 0 0 0 2px var(--ground), 0 0 0 3.5px var(--text) }
+.ms-dot-name { position: absolute; z-index: 1; color: var(--text-2); font-size: var(--t-small); line-height: 18px; white-space: nowrap; pointer-events: none }
+
+/* Technology graph */
+.ms-pick { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: var(--s5); align-items: end; margin-bottom: var(--s5) }
+.ms-pick .ms-say { margin: 0 }
+.ms-graph { overflow-x: auto; padding: 4px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent }
+.ms-graph > div { position: relative }
+.ms-graph button { appearance: none; box-sizing: border-box; position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 0 var(--s3); text-align: left; border: 1px solid var(--line-strong); border-radius: var(--r1); background: var(--surface-solid); color: var(--text); font: inherit; font-size: var(--t-small); line-height: 1.25; cursor: pointer; transition: border-color .16s var(--ease) }
+.ms-graph button span, .ms-graph button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ms-graph button small { font-size: 0.75rem; color: var(--text-3) }
+.ms-graph button[data-unknown] { background: none; border-color: var(--line); color: var(--text-2) }
+.ms-graph button:hover { border-color: var(--text-3) }
+.ms-graph button[aria-current] { background: var(--sun); border-color: var(--sun); color: var(--sun-ink); font-weight: 580 }
+.ms-graph button[aria-current] small { color: var(--sun-ink); font-weight: 400 }
+
+/* Food web */
+.ms-web { position: relative }
+.ms-web button { appearance: none; position: absolute; display: grid; place-items: center; width: 60px; height: 60px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-2); font: inherit; transform: translate(-50%, -50%); cursor: pointer }
+.ms-web button i { border-radius: 50%; background: var(--c3); box-shadow: 0 0 0 2px var(--ground) }
+.ms-web button[aria-pressed='true'] i { background: var(--sun) }
+.ms-web button span { position: absolute; width: max-content; max-width: 5.6rem; font-size: 0.75rem; line-height: 1.2; text-align: center; background: var(--ground); padding: 0 3px }
+.ms-web button[aria-pressed='true'] span { color: var(--text) }
+.ms-web button small { display: block; font-size: inherit; color: var(--text-3); font-variant-numeric: tabular-nums }
+
+@media (max-width: 1000px) {
+  .ms-root { padding: var(--s5) var(--s5) 120px }
+  .ms-block, .ms-block[data-span] { grid-column: 1 / -1 }
+  .ms-grid { grid-template-columns: minmax(0, 1fr); gap: var(--s6) }
+  .ms-bar { flex-wrap: wrap }
+  .ms-bar .k-tabs { flex: 1 1 100% }
+  /* The choice of civilization sits above the sections and scrolls away; only the sections stay in reach. */
+  .ms-bar:has(.ms-scope) { top: -58px; row-gap: var(--s2) }
+  .ms-scope { order: -1; flex: 1 1 100% }
+  .ms-scope select { height: 42px }
+  .ms-pick { grid-template-columns: 1fr; gap: var(--s3) }
+}
+@media (max-width: 640px) {
+  .ms-root { padding: var(--s4) var(--s4) 120px }
+  .ms-wide { display: none }
+  .ms-goods { grid-template-columns: 1fr; gap: var(--s4) }
+  .ms-diverge { columns: 1 }
+  .ms-scope select { flex: 1; min-width: 0 }
+  .ms-lasts i { width: 40px }
+  .ms-table :is(th, td) { padding-right: var(--s3) }
+  .ms-matrix:not([data-lower]) table { width: auto; min-width: 100% }
+  .ms-matrix:not([data-lower]) thead th { width: 4rem }
+  .ms-matrix[data-lower] td { width: 30px }
+  .ms-matrix[data-lower] table { border-spacing: 1px }
+  .ms-matrix[data-lower] td button { font-size: 0.75rem }
+  .ms-matrix:not([data-lower]) :is(thead td, tbody th) { width: 7.25rem }
+}
+@media (prefers-reduced-motion: reduce) { .ms-root * { transition: none !important } }

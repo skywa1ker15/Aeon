@@ -1,0 +1,232 @@
+import { describe, expect, it } from 'vitest'
+import { GOODS, N_GOODS, N_NEEDS, OCCUPATIONS, TECH_INDEX } from '../../src/sim/constants.ts'
+import type { Good, Occupation, Tech } from '../../src/sim/constants.ts'
+import { bitSet } from '../../src/sim/core/bitset.ts'
+import { cellsWithin, findPath } from '../../src/sim/core/grid.ts'
+import { createContext } from '../../src/sim/engine.ts'
+import { addStock, auditStocks, carriage, economySystem, gini, takeStock } from '../../src/sim/systems/economy.ts'
+import type { Civ, Settlement, World } from '../../src/sim/types.ts'
+import { bareWorld } from '../helpers.ts'
+
+type Labour = Partial<Record<Occupation, number>>
+const good = (g: Good): number => GOODS.indexOf(g)
+const BAND: Tech[] = ['fire', 'stone_tools', 'hafting', 'shelter', 'sewn_clothing']
+const FARM: Tech[] = [...BAND, 'agriculture', 'pottery', 'weaving']
+const FORAGERS: Labour = { forager: 0.38, hunter: 0.06, crafter: 0.05 }
+const FARMERS: Labour = { farmer: 0.36, forager: 0.05, crafter: 0.05, builder: 0.02 }
+
+/** Mild weather all year and a country in full leaf. */
+function world(size: number, techs: Tech[], seed = 'economy'): World {
+  const w = bareWorld({ size, techs, seed })
+  w.planet.temp.fill(1500)
+  w.planet.vegetation.fill(0.75)
+  return w
+}
+/** Runs only the economy: labour is a fixed share of the people, plants grow back as environment lets them. */
+function run(w: World, seasons: number, labour: Labour | ((s: Settlement) => Labour), each?: (w: World) => void): void {
+  const handler = economySystem.handlers!['economy:arrive']!
+  for (let i = 0; i < seasons; i++) {
+    w.tick++
+    const ctx = createContext(w)
+    const v = w.planet.vegetation
+    for (let c = 0; c < v.length; c++) if (!w.planet.water[c] && v[c]! < 0.75) v[c] = v[c]! + (0.75 - v[c]!) * 0.3
+    for (const s of w.settlements) {
+      s.labor.fill(0)
+      for (const [k, share] of Object.entries(typeof labour === 'function' ? labour(s) : labour)) s.labor[OCCUPATIONS.indexOf(k as Occupation)] = share * s.population
+    }
+    for (let e = w.queue.popDue(w.tick); e; e = w.queue.popDue(w.tick)) handler(ctx, e.payload)
+    economySystem.run!(ctx)
+    each?.(w)
+  }
+}
+/** A minimal civ around one settlement. */
+function civ(w: World, s: Settlement, o: Partial<Civ> = {}): Civ {
+  const c = w.civs.create((id) => ({
+    id, name: `${s.name} League`, demonym: s.name, kind: 'state', color: 0x808080, foundedTick: 0, endedTick: -1, endCause: '', parentId: 0, overlordId: 0, capitalId: s.id, cultureId: s.cultureId, languageId: s.languageId, religionId: s.religionId, ideologyId: 0,
+    government: { kind: 'monarchy', sinceTick: 0, legitimacy: 0.6, corruption: 0.1, stability: 0.6, taxRate: 0.1, term: 0, nextContestTick: -1, succession: 'heir' }, leaderId: 0, leaders: [], laws: [], institutions: [], factions: [], treasury: 0, currency: null,
+    population: s.population, area: 1, known: s.known, mapId: s.mapId, militaryStrength: 0, soldiers: 0, warWeariness: 0, output: 0, growth: 0, crisis: 0, series: { tick: [], population: [], area: [], output: [], tech: [], stability: [] }, ...o,
+  }))
+  s.civId = c.id
+  return c
+}
+/** Moves the second settlement three cells from the first, so that they can meet. */
+function neighbours(w: World): [Settlement, Settlement] {
+  const [a, b] = [w.settlements.must(1), w.settlements.must(2)]
+  const cell = cellsWithin(w.planet.grid, a.cell, 3, (c) => w.planet.water[c] === 0).at(-1)!
+  w.planet.settlementAt[b.cell] = 0
+  b.cell = cell
+  w.planet.settlementAt[cell] = b.id
+  const m = w.maps.must(a.mapId)
+  m.cells[cell >>> 5]! |= 1 << (cell & 31)
+  return [a, b]
+}
+const events = (w: World, type: string) => w.history.pending.filter((e) => e.type === type)
+
+describe('economy', () => {
+  it('takes only what is there, records it, and shrugs off bad amounts', () => {
+    const w = world(20, BAND), ctx = createContext(w), s = w.settlements.must(1)
+    addStock(ctx, s, 'copper', 5)
+    expect(takeStock(ctx, s, 'copper', 8)).toBeCloseTo(5)
+    expect(takeStock(ctx, s, 'copper', 1)).toBe(0)
+    addStock(ctx, s, 'copper', NaN)
+    addStock(ctx, s, 'copper', -3)
+    expect(takeStock(ctx, s, 'copper', NaN)).toBe(0)
+    expect(s.stock[good('copper')]).toBe(0)
+    expect(w.economy.extracted[good('copper')]).toBeCloseTo(5)
+    expect(w.economy.consumed[good('copper')]).toBeCloseTo(5)
+  })
+
+  it('lets a band of 40 roughly feed itself, while 120 people strip the same land and starve', () => {
+    const small = world(40, BAND), large = world(120, BAND)
+    run(small, 40, FORAGERS)
+    run(large, 40, FORAGERS)
+    const a = small.settlements.must(1), b = large.settlements.must(1)
+    expect(a.foodSecurity).toBeGreaterThan(0.85)
+    expect(a.hungerSeasons).toBe(0)
+    expect(b.foodSecurity).toBeLessThan(0.75)
+    expect(large.planet.vegetation[b.cell]).toBeLessThan(small.planet.vegetation[a.cell]! - 0.15)
+    const famine = events(large, 'famine')[0]!
+    expect(famine.settlements).toContain(1)
+    expect(famine.cause).toMatch(/120 people lived off land that fed \d+/)
+  })
+
+  it('accounts for every unit and never leaves negative or invalid numbers', () => {
+    const w = world(150, [...FARM, 'animal_husbandry', 'copper_working', 'mining'])
+    neighbours(w)
+    run(w, 120, { ...FARMERS, miner: 0.03, trader: 0.02, herder: 0.04, healer: 0.01, artist: 0.01 }, (x) => {
+      for (const s of x.settlements) for (let g = 0; g < N_GOODS; g++) {
+        expect(s.stock[g]! >= 0 && Number.isFinite(s.stock[g]!)).toBe(true)
+        expect(s.price[g]! > 0 && s.price[g]! <= 8).toBe(true)
+      }
+    })
+    expect(auditStocks(w)).toEqual([])
+    for (const s of w.settlements) for (const x of [s.prosperity, s.inequality]) expect(x >= 0 && x <= 1).toBe(true)
+    expect([...w.people.wealth.subarray(0, w.people.count)].every((x) => x >= 0 && Number.isFinite(x))).toBe(true)
+  })
+
+  it('opens fields at the expense of forest and wears their soil', () => {
+    const w = world(150, FARM), s = w.settlements.must(1), p = w.planet
+    run(w, 120, FARMERS)
+    const near = cellsWithin(p.grid, s.cell, 1)
+    const farmed = near.reduce((n, c) => n + p.farmed[c]!, 0)
+    expect(farmed).toBeGreaterThan(0.3)
+    expect(near.some((c) => p.farmed[c]! > 0.2 && p.soil[c]! < 0.595)).toBe(true)
+    for (const c of near) expect(p.farmed[c]! + p.forest[c]!).toBeLessThanOrEqual(1.0001)
+    expect(s.produced[good('food')]).toBeGreaterThan(s.population * 0.8)
+  })
+
+  it('turns a drought into failed harvests, dear food and a famine that names the drought, then into relief', () => {
+    const w = world(400, FARM), s = w.settlements.must(1)
+    run(w, 60, FARMERS)
+    const before = { price: s.price[0]!, security: s.foodSecurity }
+    expect(before.security).toBeGreaterThan(0.95)
+    const drought = createContext(w).emit({ type: 'drought', importance: 2, title: 'Drought in the north', description: 'No rain fell.', cause: 'A dry spell', cell: s.cell })
+    w.hazards.create((id) => ({ id, kind: 'drought', cell: s.cell, cells: cellsWithin(w.planet.grid, s.cell, 3), startTick: w.tick, endTick: w.tick + 40, severity: 0.8, eventId: drought, name: 'The Long Drought' }))
+    w.planet.moisture.fill(0.16)
+    run(w, 10, FARMERS)
+    const famine = events(w, 'famine').find((e) => e.settlements[0] === s.id)!
+    expect(famine.causes).toContain(drought)
+    expect(famine.cause).toContain('Long Drought')
+    expect(s.price[0]).toBeGreaterThan(before.price * 1.5)
+    expect(s.foodSecurity).toBeLessThan(0.7)
+    expect(s.accounts!.famineId).toBe(famine.id)
+    w.hazards.remove(1)
+    w.planet.moisture.fill(0.55)
+    run(w, 30, FARMERS)
+    expect(s.accounts!.famineId).toBe(0)
+    expect(famine.consequences.some((x) => x.startsWith('Food was sufficient again'))).toBe(true)
+  })
+
+  it('feeds the high-ranked first only where society is unequal', () => {
+    const gap = (hierarchy: number): number => {
+      const w = world(60, BAND), s = w.settlements.must(1), p = w.people
+      w.cultures.must(s.cultureId).axes[1] = hierarchy
+      const rows = createContext(w).residents(s.id).filter((r) => p.ageYears(r, w.tick) >= 20)
+      rows.forEach((r, i) => { p.status[r] = i % 2 ? 0.9 : 0.1 })
+      s.stock[0] = 20
+      run(w, 1, {})
+      const mean = (odd: number): number => { const xs = rows.filter((_, i) => i % 2 === odd); return xs.reduce((n, r) => n + p.needs[r * N_NEEDS]!, 0) / xs.length }
+      return mean(1) - mean(0)
+    }
+    expect(gap(1)).toBeGreaterThan(20)
+    expect(gap(0)).toBeCloseTo(0)
+  })
+
+  it('digs metal only from a real deposit and reports when it runs out', () => {
+    const w = world(120, [...FARM, 'mining', 'copper_working']), s = w.settlements.must(1), other = w.settlements.must(2)
+    const d = w.planet.deposits.create((id) => ({ id, cell: s.cell, kind: 'copper', initial: 60, remaining: 60, discovered: false }))
+    run(w, 60, { ...FARMERS, miner: 0.06 })
+    expect(d.discovered).toBe(true)
+    expect(d.remaining).toBe(0)
+    expect(w.economy.extracted[good('copper')]).toBeCloseTo(60, 1)
+    expect(other.produced[good('copper')]).toBe(0)
+    expect(events(w, 'discovery')[0]!.people).toHaveLength(1)
+    expect(events(w, 'resource_depleted')).toHaveLength(1)
+  })
+
+  it('carries goods from plenty to want with a living trader, and stops when war breaks out', () => {
+    const w = world(120, FARM), [a, b] = neighbours(w)
+    const ca = civ(w, a), cb = civ(w, b)
+    const relation = w.relations.create((id) => ({ id, a: ca.id, b: cb.id, opinion: 10, tension: 5, trust: 30, trade: 0, contactTick: 0, atWar: 0, rivalry: false, lastReason: '' }))
+    a.stock[good('salt')] = 900
+    b.stock[good('cloth')] = 900
+    const labour: Labour = { ...FARMERS, trader: 0.03 }
+    run(w, 24, labour)
+    const route = w.tradeRoutes.all()[0]!
+    expect(route.path.at(-1) === a.cell || route.path.at(-1) === b.cell).toBe(true)
+    expect(route.volume).toBeGreaterThan(0)
+    expect(route.goods).toEqual(expect.arrayContaining([good('salt'), good('cloth')]))
+    expect(b.stock[good('salt')]).toBeGreaterThan(1)
+    expect(w.caravans.all().every((c) => c.amount > 0 && w.people.isAlive(c.traderId))).toBe(true)
+    expect(auditStocks(w)).toEqual([])
+    expect(events(w, 'trade_route')[0]!.cause).toMatch(/times as much in/)
+    const war = createContext(w).emit({ type: 'war_declared', importance: 3, title: 'War', description: 'War.', cause: 'A quarrel' })
+    w.wars.create((id) => ({ id, name: 'Salt War', goal: 'trade', kind: 'interstate', attackers: [ca.id], defenders: [cb.id], startTick: w.tick, endTick: -1, score: 0, casualties: { attackers: 0, defenders: 0, civilians: 0 }, battles: [], outcome: '', causeEventId: 0, eventId: war, guerrilla: 0 }))
+    relation.atWar = 1
+    run(w, 6, labour)
+    expect(route.closedTick).toBeGreaterThan(0)
+    expect(events(w, 'trade_route').at(-1)!.causes).toContain(war)
+    expect(auditStocks(w)).toEqual([])
+  })
+
+  it('mints a currency from trade and debases it when soldiers cannot be paid', () => {
+    const w = world(150, [...FARM, 'currency']), [a, b] = neighbours(w)
+    const c = civ(w, a)
+    b.civId = c.id
+    run(w, 60, { ...FARMERS, trader: 0.04 }, (x) => {
+      // Two places with different plenty keep having reasons to trade.
+      x.settlements.must(1).stock[good('salt')] = 400
+      x.settlements.must(2).stock[good('gold')] = 40
+    })
+    expect(c.currency).not.toBeNull()
+    expect(events(w, 'currency')).toHaveLength(1)
+    expect(c.currency!.inflation).toBeLessThan(0.1)
+    expect(c.treasury).toBeGreaterThan(0)
+    c.soldiers = 250
+    c.treasury = 0
+    run(w, 12, { ...FARMERS, trader: 0.04 }, () => { c.treasury = 0 })
+    expect(c.currency!.inflation).toBeGreaterThan(0.2)
+    expect(events(w, 'currency').at(-1)!.cause).toContain('250 soldiers')
+  })
+
+  it('crosses open sea only with ocean-going ships', () => {
+    const w = world(20, BAND), g = w.planet.grid
+    const from = w.settlements.must(1).cell
+    const sea = cellsWithin(g, from, 60).find((c) => w.planet.water[c] === 1)!
+    expect(findPath(g, from, sea, carriage(w, 0), 4000)).toBeNull()
+    expect(findPath(g, from, sea, carriage(w, 2), 4000)).not.toBeNull()
+  })
+
+  it('gives the same result from the same state', () => {
+    const make = (): World => { const w = world(80, FARM, 'same'); bitSet(w.settlements.must(1).known, TECH_INDEX.dyeing); neighbours(w); run(w, 40, { ...FARMERS, trader: 0.02 }); return w }
+    const [x, y] = [make(), make()]
+    for (const id of [1, 2]) { expect([...x.settlements.must(id).stock]).toEqual([...y.settlements.must(id).stock]); expect([...x.settlements.must(id).price]).toEqual([...y.settlements.must(id).price]) }
+    expect([...x.people.wealth.subarray(0, x.people.count)]).toEqual([...y.people.wealth.subarray(0, y.people.count)])
+  })
+
+  it('measures inequality as a Gini coefficient', () => {
+    expect(gini(Float64Array.of(2, 2, 2, 2))).toBeCloseTo(0)
+    expect(gini(Float64Array.of(0, 0, 0, 8))).toBeCloseTo(0.75)
+    expect(gini(new Float64Array(5))).toBe(0)
+  })
+})

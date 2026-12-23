@@ -12,7 +12,9 @@ import { makePlates, randomDirection, strength, traceBorders, type Plates } from
 
 export const MIN_ELEVATION = -9000
 export const MAX_ELEVATION = 7500
-const ATTEMPTS = 8
+/** Coastline drafts to try, and how many of them to build in full. */
+const DRAFTS = 12
+const BUILDS = 3
 
 /** What the crust is made of and has been through. Every array is 0..1 per cell. Drives rocks and ore. */
 export interface Geology {
@@ -31,6 +33,18 @@ export interface Geology {
 }
 
 interface Vent { cell: number; vigor: number }
+/** Plates and coastlines, before any mountains. */
+interface Outline {
+  plates: Plates
+  /** Position of each cell when sorted from most to least continental, 0..1. Cells below the land share become land. */
+  rank: Float32Array
+  crust: Float32Array
+  /** Share of the planet covered by continental shelf. */
+  shelf: number
+  score: number
+  /** Stream for the relief that goes with this outline. */
+  rng: Rng
+}
 interface Relief { height: Float32Array; geology: Geology; stress: Float32Array; vents: Vent[]; plates: Plates }
 
 /** Allocates the planet and fills elevation, plate, stress, rock, seaLevel, volcanoes and deposits. Climate layers are left at zero for hydrology. */
@@ -38,19 +52,27 @@ export function generateTerrain(gridLevel: number, rng: Rng, rules: PhysicalRule
   const g = getGrid(gridLevel)
   const n = g.count
   const landShare = rng.range(0.265, 0.435)
-
-  // Some rolls give one supercontinent or a drowned world: draw again from the next stream, or keep the best roll.
-  let relief: Relief | undefined, best = -1
-  for (let i = 0; i < ATTEMPTS && best < 1; i++) {
-    const r = shapeCrust(g, rng.fork(`relief ${i}`), landShare, rules)
-    const score = geographyScore(g, r.height, landShare)
-    if (score > best) { best = score; relief = r }
-  }
-  const { height, geology, stress, vents, plates } = relief!
-
   const radiusKm = Math.round(rng.range(1000, 1400))
   const spacingKm = Math.sqrt((4 * Math.PI) / n) * radiusKm
-  erode(g, height, quantile(height, 1 - landShare), spacingKm)
+
+  // Some rolls give one supercontinent or a drowned world. Bad coastlines are dropped before the costly relief is built
+  // on them; if every draft is bad, the least bad one is used.
+  let relief: Relief | undefined, spare: Outline | undefined, best = -1, builds = 0
+  const build = (o: Outline): void => {
+    const r = shapeCrust(g, o, landShare, rules)
+    erode(g, r.height, quantile(r.height, 1 - landShare), spacingKm)
+    const sea = quantile(r.height, 1 - landShare)
+    const score = geographyScore(g, (c) => r.height[c]! > sea, 8)
+    if (score > best) { best = score; relief = r }
+    builds++
+  }
+  for (let i = 0; i < DRAFTS && builds < BUILDS && best < 1; i++) {
+    const o = drawOutline(g, rng.fork(`draft ${i}`), landShare)
+    if (o.score === 1) build(o)
+    else if (!spare || o.score > spare.score) spare = o
+  }
+  if (builds === 0) build(spare!)
+  const { height, geology, stress, vents, plates } = relief!
   const elevation = settle(g, height, landShare)
 
   const p: Planet = {
@@ -65,7 +87,7 @@ export function generateTerrain(gridLevel: number, rng: Rng, rules: PhysicalRule
   const vr = rng.fork('eruptions')
   for (const v of vents) {
     if (elevation[v.cell]! <= 0) continue
-    // Lively volcanoes last erupted a few centuries before the first people, quiet ones many millennia ago.
+    // Lively volcanoes last erupted within three centuries of the first people, quiet ones up to millennia before.
     p.volcanoes.push({ cell: v.cell, name: '', vigor: v.vigor, lastEruptionTick: -Math.round(vr.range(60, 1200) / (v.vigor * v.vigor)) })
   }
   placeDeposits(p, geology, rng.fork('deposits'))
@@ -78,12 +100,16 @@ export function generateTerrain(gridLevel: number, rng: Rng, rules: PhysicalRule
  */
 export function raiseTerrain(p: Planet, cell: number, rings: number, deltaMetres: number): number[] {
   const g = p.grid
-  const cells = cellsWithin(g, cell, Math.max(0, Math.floor(rings)))
-  const reach = (Math.max(0, Math.floor(rings)) + 1) * Math.sqrt((4 * Math.PI) / g.count) * 1.08
+  const steps = Math.max(0, Math.floor(rings))
+  const cells = cellsWithin(g, cell, steps)
+  // Measured rather than assumed: cells near the twelve pentagons are packed closer.
+  let edge = 0
+  for (const c of cells) edge = Math.max(edge, chord(g, c, cell))
+  const reach = steps > 0 ? edge * (1 + 1 / steps) : 1
   const changed: number[] = []
   for (const c of cells) {
-    const t = Math.min(1, chord(g, c, cell) / reach)
-    const next = Math.round(clamp(p.elevation[c]! + deltaMetres * (1 - t * t) ** 2, MIN_ELEVATION, MAX_ELEVATION))
+    const lift = deltaMetres * (1 - smoothstep(0, 1, chord(g, c, cell) / reach))
+    const next = Math.round(clamp(p.elevation[c]! + lift, MIN_ELEVATION, MAX_ELEVATION))
     if (next === p.elevation[c]) continue
     p.elevation[c] = next
     changed.push(c)
@@ -91,16 +117,11 @@ export function raiseTerrain(p: Planet, cell: number, rings: number, deltaMetres
   return changed
 }
 
-/** Plates, crust, mountain building, ocean floor and hotspots, before erosion. */
-function shapeCrust(g: Grid, rng: Rng, landShare: number, rules: PhysicalRules): Relief {
-  const n = g.count, pos = g.pos
-  const spacing = Math.sqrt((4 * Math.PI) / n)
-  const wide = (w: number): number => Math.max(w, spacing * 0.62) // features never fall between cells of a coarse grid
-  const shape = new Noise(rng.fork('shape')), detail = new Noise(rng.fork('detail'))
+/** Where continental crust lies: overlapping old cores carried by some plates, with ragged edges. */
+function drawOutline(g: Grid, rng: Rng, landShare: number): Outline {
+  const n = g.count
   const plates = makePlates(g, rng.fork('plates'), new Noise(rng.fork('warp')))
-
-  // 1. Where continental crust lies: overlapping old cores carried by some plates, with ragged edges.
-  const affinity = continents(g, plates, rng.fork('cores'), shape)
+  const affinity = continents(g, plates, rng.fork('cores'), new Noise(rng.fork('coast')))
   const order = ascending(affinity)
   const shelf = rng.range(0.05, 0.1), slope = rng.range(0.05, 0.08)
   const rank = new Float32Array(n), crust = new Float32Array(n)
@@ -109,14 +130,25 @@ function shapeCrust(g: Grid, rng: Rng, landShare: number, rules: PhysicalRules):
     rank[c] = i / n
     crust[c] = 1 - smoothstep(landShare + shelf, landShare + shelf + slope, i / n)
   }
+  // Mountains and silt close shallow straits, so those count as land here.
+  return { plates, rank, crust, shelf, rng, score: geographyScore(g, (c) => rank[c]! < landShare + 0.03, 0) }
+}
 
-  // 2. How the plates meet.
+/** Mountain building, ocean floor and hotspots on a given outline, before erosion. */
+function shapeCrust(g: Grid, outline: Outline, landShare: number, rules: PhysicalRules): Relief {
+  const n = g.count, pos = g.pos
+  const { plates, rank, crust, shelf, rng } = outline
+  const spacing = Math.sqrt((4 * Math.PI) / n)
+  const wide = (w: number): number => Math.max(w, spacing * 0.62) // features never fall between cells of a coarse grid
+  const shape = new Noise(rng.fork('shape')), detail = new Noise(rng.fork('detail'))
+
+  // 1. How the plates meet.
   const b = traceBorders(g, plates, crust)
   const closing = spread(g, b.cells.filter((c) => b.closing[c]! > 0.12), plates.id)
   const opening = spread(g, b.cells.filter((c) => b.closing[c]! < -0.12), plates.id)
   const border = spread(g, b.cells)
 
-  // 3. Heights. Lower gravity lets mountains stand taller; a livelier interior builds them faster.
+  // 2. Heights. Lower gravity lets mountains stand taller; a livelier interior builds them faster.
   const uplift = clamp(9.81 / Math.max(1, rules.gravity), 0.6, 1.35) * clamp(0.85 + 0.15 * rules.geologicalActivity, 0.7, 1.2)
   const height = new Float32Array(n), stress = new Float32Array(n)
   const geology: Geology = { crust, arc: new Float32Array(n), fold: new Float32Array(n), rift: new Float32Array(n), hot: new Float32Array(n), basin: new Float32Array(n) }
@@ -143,7 +175,7 @@ function shapeCrust(g: Grid, rng: Rng, landShare: number, rules: PhysicalRules):
       const line = shape.fbm(x + 3, y + 3, z, 1.3, 3) / wide(0.075)
       const old = exp(-line * line) * smoothstep(-0.05, 0.25, shape.fbm(x, y + 21, z, 1.5, 2))
       ground = 45 + 420 * t * (1 - 0.7 * basin) + (0.25 + 0.75 * smoothstep(0, 0.12, t)) * (170 * wobble + 620 * hilly * crests * crests)
-        + inland * 950 * high * (0.8 + 0.4 * wobble) + 1900 * uplift * old * crests * smoothstep(0, 0.1, t)
+        + inland * 800 * high * (0.8 + 0.4 * wobble) + 1600 * uplift * old * crests * smoothstep(0, 0.1, t)
       fold = 0.75 * old * smoothstep(0, 0.1, t)
       basin *= 1 - fold
     } else {
@@ -165,7 +197,7 @@ function shapeCrust(g: Grid, rng: Rng, landShare: number, rules: PhysicalRules):
         const w = b.rides[s] ? 0.085 : 0.055
         const belt = gaussian(d, 0.02, wide(w))
         const table = b.rides[s] ? smoothstep(0.05, 0.1, d) * (1 - smoothstep(0.17, 0.25, d)) : 0
-        ground += uplift * collide * (5200 * belt * gap + 2100 * table)
+        ground += uplift * collide * (5200 * belt * gap + 1700 * table)
         basin = Math.max(basin, 0.85 * collide * gaussian(d, b.rides[s] ? 0.29 : 0.19, 0.045))
         fold = Math.max(fold, collide * Math.max(belt, 0.5 * table))
       }
@@ -204,7 +236,11 @@ function shapeCrust(g: Grid, rng: Rng, landShare: number, rules: PhysicalRules):
     stress[c] = 0.02 + 0.03 * (wobble + 1) + 0.12 * fold + 0.93 * strain * exp(-border.dist[c]! / 0.085)
   }
 
-  const vents = [...hotspots(g, plates, rng.fork('hotspots'), height, geology, stress), ...chooseVents(g, rng.fork('vents'), height, geology)]
+  const activity = clamp(rules.geologicalActivity, 0, 2)
+  const vents = [
+    ...hotspots(g, plates, rng.fork('hotspots'), activity, height, geology, stress),
+    ...chooseVents(g, rng.fork('vents'), Math.round(60 * activity), height, geology),
+  ]
   blur(g, stress, 2)
   return { height, geology, stress, vents, plates }
 }
@@ -253,10 +289,10 @@ function continents(g: Grid, plates: Plates, rng: Rng, noise: Noise): Float32Arr
 }
 
 /** Plumes that stay put while a plate drifts over them: a live volcano and a trail of older, lower, finally drowned ones. */
-function hotspots(g: Grid, plates: Plates, rng: Rng, height: Float32Array, geology: Geology, stress: Float32Array): Vent[] {
+function hotspots(g: Grid, plates: Plates, rng: Rng, activity: number, height: Float32Array, geology: Geology, stress: Float32Array): Vent[] {
   const spacing = Math.sqrt((4 * Math.PI) / g.count)
   const vents: Vent[] = []
-  for (let i = rng.int(5, 10); i > 0; i--) {
+  for (let i = Math.round(rng.int(5, 10) * activity); i > 0; i--) {
     let [x, y, z] = randomDirection(rng)
     let cell = nearestCell(g, x, y, z)
     const plate = plates.id[cell]!
@@ -291,7 +327,7 @@ function hotspots(g: Grid, plates: Plates, rng: Rng, height: Float32Array, geolo
 }
 
 /** Volcanoes along arcs and rifts: strongest magma first, spaced apart, each building its own cone. */
-function chooseVents(g: Grid, rng: Rng, height: Float32Array, geology: Geology): Vent[] {
+function chooseVents(g: Grid, rng: Rng, most: number, height: Float32Array, geology: Geology): Vent[] {
   const pull = new Float32Array(g.count)
   for (let c = 0; c < g.count; c++) {
     const magma = Math.max(geology.arc[c]!, 0.75 * geology.rift[c]!)
@@ -300,7 +336,7 @@ function chooseVents(g: Grid, rng: Rng, height: Float32Array, geology: Geology):
   const order = ascending(pull)
   const gap = Math.max(0.075, Math.sqrt((4 * Math.PI) / g.count) * 1.5)
   const vents: Vent[] = []
-  for (let i = g.count - 1; i >= 0 && vents.length < 60; i--) {
+  for (let i = g.count - 1; i >= 0 && vents.length < most; i--) {
     const cell = order[i]!
     if (pull[cell] === 0) break
     if (vents.some((v) => chord(g, v.cell, cell) < gap)) continue
@@ -311,15 +347,13 @@ function chooseVents(g: Grid, rng: Rng, height: Float32Array, geology: Geology):
   return vents
 }
 
-/** 1 for a good world map: at least three continents, none holding nearly all land, and a scatter of islands. */
-function geographyScore(g: Grid, height: Float32Array, landShare: number): number {
-  const sea = quantile(height, 1 - landShare)
-  const sizes = components(g, (c) => height[c]! > sea).map((x) => x.length).sort((a, b) => b - a)
-  const land = sizes.reduce((a, b) => a + b, 0)
+/** 1 for a good world map: at least three continents, enough islands and, counting double, no supercontinent. */
+function geographyScore(g: Grid, isLand: (c: number) => boolean, islandsWanted: number): number {
+  const sizes = components(g, isLand).map((x) => x.length)
   const continents = sizes.filter((s) => s > 0.012 * g.count).length
-  const biggest = sizes[0]! / land
+  const biggest = Math.max(...sizes) / sizes.reduce((a, b) => a + b, 0)
   const islands = sizes.length - continents
-  return (Math.min(3, continents) / 3 + (biggest < 0.68 ? 1 : (1 - biggest) / 0.32) + Math.min(1, islands / 8)) / 3
+  return (Math.min(3, continents) / 3 + 2 * Math.min(1, (1 - biggest) / 0.32) + (islands < islandsWanted ? islands / islandsWanted : 1)) / 4
 }
 
 /** Shifts heights so that the chosen share stands above sea level 0, eases extremes into range and fills puddles. */
@@ -328,6 +362,8 @@ function settle(g: Grid, height: Float32Array, landShare: number): Int16Array {
   const out = new Int16Array(g.count)
   for (let c = 0; c < g.count; c++) {
     let h = height[c]! - sea
+    // Rain and rivers flatten uplands far more than the highest crests: most land is low, little of it is high.
+    if (h > 0) h *= lerp(0.6, 1, Math.min(1, h / 5000))
     if (h > 5000) h = 5000 + 2500 * (1 - exp(-(h - 5000) / 2500))
     if (h < -6000) h = -6000 - 3000 * (1 - exp((h + 6000) / 3000))
     // No cell sits exactly at sea level, so "above" and "below" always agree everywhere.
@@ -352,8 +388,8 @@ function classifyRock(p: Planet, geo: Geology, noise: Noise): void {
     if (geo.crust[c]! < 0.45) p.rock[c] = Math.max(geo.hot[c]!, geo.arc[c]!) > 0.4 && p.elevation[c]! > -1500 ? volcanic : oceanic
     else if (lava > 0.5) p.rock[c] = volcanic
     else if (geo.arc[c]! > 0.3) p.rock[c] = igneous
-    else if (geo.fold[c]! > 0.32) p.rock[c] = grain > 0.22 ? igneous : metamorphic
-    else if (shield > 0.13) p.rock[c] = grain > 0 ? igneous : metamorphic
+    else if (geo.fold[c]! > 0.46) p.rock[c] = grain > 0.12 ? igneous : metamorphic
+    else if (shield > 0.17) p.rock[c] = grain > 0 ? igneous : metamorphic
     // Limestone grows in warm shallow seas, now or long ago.
     else if (noise.fbm(x + 29, y, z, 4, 3) + 0.12 * (1 - Math.abs(y) * 1.6) > 0.13) p.rock[c] = limestone
     else p.rock[c] = sedimentary

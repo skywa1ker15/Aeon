@@ -1,0 +1,64 @@
+# Applies god commands from the owner to the shared world. The website has no login, so this is
+# the only way in: GitHub shows "Run workflow" to people with write access, and the first step
+# narrows that to the owner and AEON_ADMINS.
+name: Owner command
+run-name: Owner command from ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commands:
+        description: 'Command text copied from the God view of the website (JSON).'
+        type: string
+        required: true
+      note:
+        description: 'Why you are doing this. Kept in the public intervention log.'
+        type: string
+        required: false
+
+permissions: {}
+
+# Same group as the scheduled runs: a command waits for a running simulation, never overlaps it.
+concurrency:
+  group: aeon-world
+  queue: max
+
+jobs:
+  command:
+    name: Check, apply and save
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Check who is asking
+        run: bash scripts/ci/authorise.sh
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+          ADMINS: ${{ vars.AEON_ADMINS }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      # The typed text only ever travels through environment variables and a file, never through the shell's parser.
+      - run: bash scripts/ci/command.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMANDS: ${{ inputs.commands }}
+          NOTE: ${{ inputs.note }}
+          ACTOR: ${{ github.actor }}
+
+  site:
+    name: Website
+    needs: command
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml

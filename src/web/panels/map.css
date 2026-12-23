@@ -1,0 +1,84 @@
+/* Planetary map. The sheet fills its parent; the rail stands beside it, or below it on narrow screens. */
+.mv { display: grid; grid-template-columns: 304px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; min-height: min(440px, 100dvh); background: var(--ground); color: var(--text) }
+.mv-stage { grid-column: 2; grid-row: 1; position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0 }
+.mv-host { position: relative; min-height: 0; overflow: hidden; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none }
+.mv-host[data-drag] { cursor: grabbing }
+.mv-host:focus-visible { outline: 2px solid var(--sun); outline-offset: -3px }
+.mv-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none }
+.mv-fail { padding: var(--s6) }
+.mv-hidden { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+
+.mv-rail { grid-column: 1; grid-row: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; border-right: 1px solid var(--line); background: var(--surface-solid); font-size: var(--t-body) }
+.mv-block { padding: var(--s4); border-top: 1px solid var(--line); display: grid; gap: var(--s3) }
+.mv-block:first-child { border-top: 0 }
+.mv-block h3 { margin: 0; font-size: var(--t-small); font-weight: 500; color: var(--text-3) }
+.mv-block h3.mv-title { font-size: var(--t-lead); font-weight: 560; color: var(--text) }
+.mv-block .k-tabs { margin: -4px -6px }
+.mv-block .k-tabs button { font-size: var(--t-small); padding: 7px 9px }
+.mv-block .k-empty { padding: 0 }
+.mv-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 1px var(--s1); margin: 3px -8px 0 }
+.mv-choices button { appearance: none; border: 0; background: none; color: var(--text-2); font: inherit; text-align: left; padding: 5px 8px; border-radius: var(--r1); cursor: pointer; transition: background .16s var(--ease), color .16s var(--ease) }
+.mv-choices button:hover { color: var(--text); background: rgb(236 233 226 / .06) }
+.mv-choices button[aria-pressed='true'] { color: var(--text); background: rgb(236 233 226 / .13); font-weight: 560 }
+
+.mv-ramp { display: grid; gap: 5px; font-size: var(--t-small); color: var(--text-2) }
+.mv-ramp i { display: block; height: 10px; border-radius: 2px }
+.mv-ramp > div { position: relative; height: 1.3em; font-variant-numeric: tabular-nums }
+.mv-ramp > div span { position: absolute; top: 0; white-space: nowrap }
+.mv-column { margin: 0 0 -6px; font-size: var(--t-small); color: var(--text-3); text-align: right }
+.mv-items { list-style: none; margin: 0 -8px; padding: 0 }
+.mv-long { max-height: 340px; overflow-y: auto; scrollbar-width: thin }
+.mv-items button, .mv-items div { appearance: none; border: 0; background: none; font: inherit; color: var(--text); width: 100%; box-sizing: border-box; display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: var(--s2); padding: 4px 8px; border-radius: var(--r1); text-align: left }
+.mv-items button { cursor: pointer }
+.mv-items button:hover { background: rgb(236 233 226 / .06) }
+.mv-items [data-off] { color: var(--text-3) }
+.mv-items [data-off] i { opacity: .35 }
+.mv-items i { width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(236 233 226 / .14) }
+.mv-items span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.mv-items b { font-weight: 400; color: var(--text-2); font-variant-numeric: tabular-nums }
+.mv-more { font-size: var(--t-small); justify-self: start }
+.mv-marks { gap: 2px }
+.mv-marks h3 { margin-bottom: 4px }
+.mv-marks label { display: grid; grid-template-columns: auto 26px 1fr auto; align-items: center; gap: 10px; padding: 4px 0; cursor: pointer }
+.mv-marks input { width: 16px; height: 16px; margin: 0; accent-color: var(--text-2) }
+.mv-marks input:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px }
+.mv-marks b { font-weight: 400; color: var(--text-3); font-size: var(--t-small); font-variant-numeric: tabular-nums }
+
+.mv-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s2) var(--s5); padding: var(--s2) var(--s4); border-top: 1px solid var(--line); font-size: var(--t-small); color: var(--text-2) }
+.mv-bar > div { display: flex; align-items: center; gap: var(--s1) }
+.mv-bar button { appearance: none; border: 0; background: none; color: var(--text); font: inherit; min-width: 34px; min-height: 34px; padding: 0 9px; border-radius: var(--r1); cursor: pointer }
+.mv-bar button:hover:not(:disabled) { background: var(--surface-raised) }
+.mv-bar button:disabled { color: var(--text-3); cursor: default }
+.mv-bar [aria-label='Zoom'] button:nth-child(-n + 2) { font-size: var(--t-title); line-height: 1; padding: 0 }
+.mv-meridian input { width: clamp(120px, 18vw, 280px); accent-color: var(--sun); margin: 0 var(--s2) }
+.mv-meridian input:focus-visible { outline: 2px solid var(--sun); outline-offset: 4px; border-radius: 2px }
+.mv-meridian output { min-width: 5ch; font-variant-numeric: tabular-nums; color: var(--text) }
+
+.mv-tip { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; max-width: 264px; padding: 9px 12px; border-radius: var(--r2); background: var(--surface-solid); border: 1px solid var(--line-strong); font-size: var(--t-small); line-height: 1.4 }
+.mv-tip[hidden] { display: none }
+.mv-tip strong { display: block; font-size: var(--t-body); font-weight: 560 }
+.mv-tip p { margin: 1px 0 0; color: var(--text-2) }
+.mv-dim, .mv-tip .mv-dim { color: var(--text-3) }
+.mv-tip .mv-hazard { color: #f0c493 }
+.mv-place { position: absolute; left: var(--s4); bottom: calc(52px + var(--s4)); z-index: 1; max-width: min(400px, calc(100% - 2 * var(--s4))); box-sizing: border-box; padding: 14px var(--s4); font-size: var(--t-body) }
+.mv-place h3 { margin: 0 0 2px; font-size: var(--t-lead); font-weight: 560 }
+.mv-place p { margin: 0 0 2px; color: var(--text-2) }
+.mv-place .mv-dim { font-size: var(--t-small); color: var(--text-3) }
+.mv-place > div { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3) }
+.mv-place .k-button { padding: 7px 12px }
+
+@media (max-width: 860px) {
+  .mv { display: block; overflow-y: auto; min-height: 0 }
+  .mv-stage { position: sticky; top: 0; z-index: 1; height: 56dvh; min-height: 340px; background: var(--ground) }
+  .mv-rail { border-right: 0; overflow: visible; border-top: 1px solid var(--line) }
+  .mv-choices button, .mv-items button, .mv-items div, .mv-marks label { min-height: 40px }
+  .mv-bar { padding: 2px var(--s3); gap: 0 }
+  .mv-bar button { min-width: 40px; min-height: 40px }
+  .mv-meridian { flex: 1 0 100%; min-height: 36px }
+  .mv-meridian button { display: none }
+  .mv-meridian input { width: auto; flex: 1; min-width: 60px }
+  .mv-place { left: var(--s2); right: var(--s2); bottom: calc(82px + var(--s2)); max-width: none; padding: 10px 12px }
+  .mv-place .mv-dim { display: none }
+  .mv-place > div { margin-top: var(--s2) }
+}
+@media (prefers-reduced-motion: reduce) { .mv-choices button { transition: none } }

@@ -1,18 +1,61 @@
-import type { System } from '../types.ts'
-/** STUB */
-export const diplomacySystem: System = { name: 'diplomacy' }
-import type { Relation, SimContext, Treaty, World } from '../types.ts'
-/** Relation between two civs, order-independent; undefined before first contact. */
-export function relationOf(w: World, a: number, b: number): Relation | undefined {
-  const lo = Math.min(a, b), hi = Math.max(a, b)
-  return w.relations.find((r) => r.a === lo && r.b === hi)
+/**
+ * Relations between civs: who knows whom, how they feel, what they sign and when they fight.
+ * Once a year every pair drifts with its circumstances and every leader may take one step.
+ */
+import { TICKS_PER_YEAR } from '../constants.ts'
+import type { SimContext, System } from '../types.ts'
+import { borderIncident, cleanUp, drift, followWars, meetNeighbours } from './diplomacy-climate.ts'
+import { considerEmbargo, considerIndependence, considerMarriage, considerPacts, demandSubmission, expire, upholdTreaties } from './diplomacy-pacts.ts'
+import { survey } from './diplomacy-survey.ts'
+import type { Survey } from './diplomacy-survey.ts'
+import { considerPeace, considerWar } from './diplomacy-war.ts'
+import { warAppetite } from './politics.ts'
+
+export { adjustOpinion, contact, relationOf, treatiesBetween, treatyBetween } from './diplomacy-relations.ts'
+export { strengthOf, threatOf } from './diplomacy-survey.ts'
+export { breakTreaty, signTreaty } from './diplomacy-treaties.ts'
+export { followWars } from './diplomacy-climate.ts'
+
+/** The council season: relations settle after the harvest. */
+const COUNCIL_SEASON = 2
+
+/** One step per civ and year, the gravest matter first. A people without a living leader takes none. */
+function decide(ctx: SimContext, sv: Survey): void {
+  const { w } = ctx
+  for (const me of sv.civs) {
+    if (me.endedTick >= 0 || !w.people.isAlive(me.leaderId) || !sv.towns.get(me.id)!.length) continue
+    if (considerPeace(ctx, sv, me) || considerWar(ctx, sv, me) || considerIndependence(ctx, sv, me)) continue
+    const m = sv.minds.get(me.id)!
+    const rng = ctx.rng(`diplomacy:initiative:${me.id}`)
+    if (!rng.chance(0.12 + 0.2 * m.ambition + 0.15 * m.sociability)) continue
+    if (considerPacts(ctx, sv, me)) continue
+    if (rng.chance(0.5) && considerMarriage(ctx, sv, me)) continue
+    if (demandSubmission(ctx, sv, me, warAppetite(ctx, me))) continue
+    considerEmbargo(ctx, sv, me)
+  }
 }
-/** Gets or creates the relation, emitting first contact. STUB */
-export function contact(_ctx: SimContext, _a: number, _b: number, _how: string): Relation { throw new Error('not built') }
-/** STUB */
-export function adjustOpinion(_ctx: SimContext, _a: number, _b: number, _opinion: number, _tension: number, _reason: string): void {}
-/** STUB */
-export function signTreaty(_ctx: SimContext, _kind: Treaty['kind'], _memberIds: number[], _years: number, _terms: string[], _cause: string, _causes: number[] = []): Treaty { throw new Error('not built') }
-/** Active treaty of a kind between two civs. */
-export const treatyBetween = (w: World, a: number, b: number, kind: Treaty['kind']): Treaty | undefined =>
-  w.treaties.find((t) => t.kind === kind && t.endedTick < 0 && t.members.includes(a) && t.members.includes(b))
+
+export const diplomacySystem: System = {
+  name: 'diplomacy',
+  run(ctx) {
+    const { w } = ctx
+    if (w.relations.size > 0 || w.wars.size > 0) followWars(ctx)
+    if (ctx.tick % TICKS_PER_YEAR !== COUNCIL_SEASON) return
+    cleanUp(ctx)
+    if (ctx.civs().length < 2) return
+    const sv = survey(ctx)
+    meetNeighbours(ctx, sv)
+    for (const rel of w.relations) {
+      drift(ctx, sv, rel)
+      borderIncident(ctx, sv, rel)
+    }
+    upholdTreaties(ctx, sv)
+    decide(ctx, sv)
+  },
+  handlers: {
+    'diplomacy:expire': (ctx, payload) => {
+      let sv: Survey | undefined
+      expire(ctx, () => (sv ??= survey(ctx)), Number(payload['treatyId']))
+    },
+  },
+}

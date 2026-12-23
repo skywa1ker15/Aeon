@@ -1,5 +1,4 @@
 /** The dice behind a world's beginning: who, how many, how related, how far apart, and in what conditions. */
-import { WATER_NONE } from '../constants.ts'
 import { ruggedness } from '../core/geo.ts'
 import { smoothstep } from '../core/dmath.ts'
 import type { Rng } from '../core/rng.ts'
@@ -23,7 +22,7 @@ export interface Condition {
 }
 export const CONDITIONS: Record<ConditionKey, Condition> = {
   mild: { key: 'mild', anomaly: [-0.6, 0.6], co2: [255, 285], aerosol: [0, 0], game: [0.85, 1.15], plants: [0.9, 1.1], stores: [0.8, 1.8] },
-  ice_age_end: { key: 'ice_age_end', anomaly: [-4.5, -2], co2: [190, 225], aerosol: [0, 0], game: [0.65, 1], plants: [0.7, 0.9], stores: [0.7, 1.5] },
+  ice_age_end: { key: 'ice_age_end', anomaly: [-4.5, -2], co2: [205, 240], aerosol: [0, 0], game: [0.65, 1], plants: [0.7, 0.9], stores: [0.7, 1.5] },
   warm_spell: { key: 'warm_spell', anomaly: [0.9, 2.1], co2: [285, 315], aerosol: [0, 0], game: [0.9, 1.2], plants: [0.85, 1.1], stores: [0.8, 1.6] },
   abundance: { key: 'abundance', anomaly: [-0.3, 0.8], co2: [260, 290], aerosol: [0, 0], game: [1.25, 1.8], plants: [1.08, 1.25], stores: [1.6, 3] },
   lean: { key: 'lean', anomaly: [-1, 1], co2: [250, 290], aerosol: [0, 0], game: [0.5, 0.78], plants: [0.6, 0.82], stores: [0.4, 0.9] },

@@ -44,6 +44,8 @@ export interface World {
   ledger: PopulationLedger
   /** Every owner intervention, forever. */
   interventions: Intervention[]
+  /** Parties in the field and event ids of world and people firsts. Written by exploration; absent until first used. */
+  exploration?: { nextId: number; parties: Expedition[]; firsts: Record<string, number> }
 }
 
 export interface WorldMeta {
@@ -151,6 +153,10 @@ export interface Planet {
   deposits: EntityTable<Deposit>
   volcanoes: { cell: number; name: string; vigor: number; lastEruptionTick: number }[]
   features: GeoFeature[]
+  /** Allegiances changed since `owner` was last computed. */
+  ownerStale?: boolean
+  /** Springs and lakes made by the owner. They return whenever the land is reshaped. */
+  imposed?: { springs: { cell: number; flow: number }[]; lakes: number[] }
 }
 export interface Region {
   index: number
@@ -160,6 +166,10 @@ export interface Region {
   marine: boolean
   /** 0..1 carrying-capacity health of the habitat. */
   habitat: number
+  /** Ecology's survey of the region: climate, plant cover, damage, hunting. Layout in systems/ecology/regions.ts. */
+  eco?: Float32Array
+  /** Event id of the habitat_loss it has not recovered from, 0 or absent = none. */
+  lossEvent?: number
 }
 export interface Deposit { id: number; cell: number; kind: DepositKind; initial: number; remaining: number; discovered: boolean }
 export interface GeoFeature {
@@ -182,7 +192,16 @@ export interface ClimateState {
   /** El Nino like oscillation -1..1. */
   oscillation: number
   iceVolume: number
+  /** Working memory of the environment system: oscillation speed, sea level at the last coastline update, last announced
+   * climate stage, total forest (cell equivalents), and how many ppm of today's CO2 came from each source. */
+  dynamics?: { oscillationRate: number; coastLevel: number; stage: number; forest: number; volcanoes: number; clearing: number; burning: number }
+  /** Weather record kept by disasters: per region and season (stride 4) the 30-year normal rain and temperature, the last four seasons of rain, and per region the usual size of temperature swings, last season's snow and the run of dry seasons. `sites` are the cells read, three per region, -1 at sea. */
+  record?: { seasons: number; rain: Float32Array; temp: Float32Array; lastRain: Float32Array; lastTemp: Float32Array; tempSpread: Float32Array; snow: Float32Array; dry: Uint8Array; sites: Int32Array }
+  /** Regional weather set by the owner, already contained in the normals of its cells. */
+  imposed?: ImposedWeather[]
 }
+/** A weather regime set by the owner. The amounts added to `precip` and `tempMean` are kept so that they can be taken out again. */
+export interface ImposedWeather { cells: Uint32Array; rain: number; warmer: number; sinceTick: number; untilTick: number; eventId: number; place: string; rainAdded: Int32Array; tempAdded: Int16Array }
 /** An active natural event. Finished ones are removed after their consequences are applied. */
 export interface Hazard {
   id: number; kind: HazardKind; cell: number; cells: number[]; startTick: number; endTick: number
@@ -190,6 +209,8 @@ export interface Hazard {
   severity: number
   eventId: number
   name: string
+  /** Running account for lasting effects and the closing line. `imposed` hazards last until endTick whatever the weather does. */
+  tally?: { imposed: boolean; deaths: number; homes: number; food: number; people: number }
 }
 
 // ───────────────────────── life
@@ -220,6 +241,10 @@ export interface Species {
   pop: Float32Array
   /** For the renderer. bodyPlan picks the mesh family; colours are 0xRRGGBB. */
   look: { bodyPlan: 'quadruped' | 'cat' | 'bear' | 'bird' | 'fish' | 'whale' | 'rodent' | 'reptile' | 'insect'; size: number; color: number; accent: number; horns: number; tail: number; mane: number }
+  /** What has been killing it lately, by cause. Layout in systems/ecology/regions.ts. */
+  losses?: Float32Array
+  /** Its largest cut-off population: a region inside it and when the separation was first seen. */
+  isolated?: { region: number; sinceTick: number }
 }
 
 export interface Disease {
@@ -246,6 +271,20 @@ export interface Disease {
   totalCases: number
   totalDeaths: number
   eventId: number
+  /** Settlements where it circulates now, with real counts. Removed when the last case there is over. */
+  outbreaks?: {
+    settlementId: number; startTick: number; current: number; peak: number; cases: number; deaths: number
+    /** Event that announced it as an epidemic, 0 while minor. */
+    eventId: number
+    /** Settlement it was carried from, 0 = arose here. */
+    fromId: number
+    how: string; causes: number[]; quarantined: boolean; peaked: boolean
+  }[]
+  /** The present run of linked outbreaks, from first case to last. */
+  wave?: { startTick: number; cases: number; deaths: number; reached: number; eventId: number; pandemicId: number }
+  lastCaseTick?: number
+  /** People ever inoculated or vaccinated against it. */
+  vaccinated?: number
 }
 
 // ───────────────────────── society
@@ -302,6 +341,16 @@ export interface Settlement {
   hungerSeasons: number
   /** Settlement-level history for charts, one sample per 5 years, thinned to 200. */
   series: { tick: number[]; population: number[]; prosperity: number[] }
+  /** Local variant of the culture axes. Cultures are averages of these; isolation lets them drift apart. */
+  folkways?: Float32Array
+  /** Tick when the community reached its present cell. Missing = since founding. */
+  arrivedTick?: number
+  /** Construction in progress: BUILDINGS index and worker-seasons already put in. */
+  works?: { building: number; labor: number } | null
+  /** Economy's running accounts: food gathered in each of the last four seasons as a share of need, smoothed yearly output in units of food now and at the last yearly reckoning, and the event id of a famine still going on (0 = none). */
+  accounts?: { yields: number[]; output: number; lastOutput: number; famineId: number }
+  /** Main second language and the 0..1 share of residents who can use it. Written by language. */
+  secondLanguage?: { languageId: number; share: number }
 }
 
 export interface Government {
@@ -341,7 +390,7 @@ export interface Civ {
   government: Government
   leaderId: number
   /** Everyone who has led it. */
-  leaders: { personId: number; name: string; fromTick: number; toTick: number; how: string; end: string }[]
+  leaders: { personId: number; name: string; fromTick: number; toTick: number; how: string; end: string; /** Mother and father ids, so that brothers and sisters can inherit. */ parents?: [number, number] }[]
   laws: { law: Law; sinceTick: number }[]
   institutions: Institution[]
   factions: Faction[]
@@ -370,11 +419,18 @@ export interface Culture {
   color: number
   /** Generated descriptions, each grounded in axes, environment and technology. */
   art: string; music: string; architecture: string; cuisine: string; clothing: string
-  customs: string[]; celebrations: { name: string; season: number; about: string }[]
+  /** eventId is set when the celebration remembers a recorded event. */
+  customs: string[]; celebrations: { name: string; season: number; about: string; eventId?: number }[]
   philosophy: string; morals: string
   /** For the renderer. */
   style: { roof: 'thatch' | 'flat' | 'gable' | 'dome' | 'tiered' | 'conical'; wall: number; trim: number; cloth: number; clothAccent: number; ornament: number }
   adherents: number
+  /** Best-known works by real people, at most 24. */
+  works?: { title: string; form: string; personId: number; by: string; tick: number; settlementId: number; eventId: number; merit: number }[]
+  /** Latest golden age; endTick is -1 while it lasts. */
+  goldenAge?: { sinceTick: number; endTick: number; eventId: number; settlementId: number }
+  /** Axes as they stood when the last shift was recorded. */
+  recordedAxes?: Float32Array
 }
 export interface Language {
   id: number; name: string; familyId: number; parentId: number; foundedTick: number; endedTick: number
@@ -390,6 +446,16 @@ export interface Language {
   /** Ordered sound changes since the parent language, human-readable. */
   changes: string[]
   speakers: number
+  /** Which syllable carries the stress. */
+  stress?: 'initial' | 'penultimate' | 'final'
+  /** Settlement whose speech is the standard that dialects are measured against. */
+  standardId?: number
+  /** Concept -> id of the language the word was borrowed from. */
+  loans?: Record<string, number>
+  /** Composed names -> literal meaning, such as "Taruvel" -> "white river". */
+  nameMeanings?: Record<string, string>
+  /** Goes up whenever the lexicon changes. */
+  revision?: number
 }
 export interface Religion {
   id: number; name: string; parentId: number; foundedTick: number; endedTick: number
@@ -403,11 +469,35 @@ export interface Religion {
   institution: string
   sacredCells: { cell: number; name: string; why: string }[]
   adherents: number
+  /** Founding event, settlement of its leader or largest following, and the most followers it ever had. */
+  eventId?: number; seatId?: number; peakAdherents?: number
 }
 export interface Ideology { id: number; name: string; foundedTick: number; endedTick: number; parentId: number; axes: Float32Array; founderId: number; summary: string; adherents: number }
 
 /** A shared geographic understanding: one per civ, or per independent settlement. */
-export interface KnowledgeMap { id: number; /** Bitset over cells. */ cells: Uint32Array; count: number }
+export interface KnowledgeMap { id: number; /** Bitset over cells. */ cells: Uint32Array; count: number; /** Culture ids of other peoples met so far. */ met?: number[] }
+/** A party in the field. The scheduled "exploration:return" event decides who comes back and what they learned. */
+export interface Expedition {
+  id: number
+  leaderId: number
+  /** Person ids, leader included. */
+  members: number[]
+  settlementId: number
+  purpose: 'land' | 'riches' | 'peoples' | 'wonder' | 'circumnavigation'
+  mode: 'land' | 'sea' | 'air'
+  departTick: number
+  returnTick: number
+  /** Cells in travel order from home to the farthest point; a circumnavigation ends at home. */
+  path: number[]
+  /** Food carried / food needed, 0..1 */
+  supplies: number
+  /** Seaworthiness of the craft: 0.35 raft (all a land party has) .. 1 ship .. 8 aircraft. */
+  quality: number
+  leaderName: string
+  /** Why they went, and the departure event or the hardship that drove them out. */
+  cause: string
+  causes: number[]
+}
 
 export interface Relation {
   id: number; a: number; b: number
@@ -419,6 +509,8 @@ export interface Relation {
   atWar: number
   rivalry: boolean
   lastReason: string
+  /** What the two peoples hold for or against each other; fades over 60 years. `against` = civ blamed, 0 = nobody. */
+  memories?: { tick: number; kind: 'incident' | 'war' | 'breach' | 'marriage' | 'refusal' | 'hunger' | 'rivalry'; opinion: number; reason: string; eventId: number; against: number }[]
 }
 export interface Treaty { id: number; kind: 'peace' | 'alliance' | 'trade' | 'non_aggression' | 'border' | 'vassalage' | 'research' | 'embargo'; members: number[]; name: string; signedTick: number; expiresTick: number; endedTick: number; terms: string[]; eventId: number }
 export interface War {
@@ -435,8 +527,10 @@ export interface War {
   eventId: number
   /** 0 conventional .. 1 fully guerrilla */
   guerrilla: number
+  /** Soldiers lost to hunger, cold, disease and shipwreck on campaign: attackers, defenders. Not part of `casualties`. */
+  campaignDeaths?: [number, number]
 }
-export interface Army { id: number; civId: number; warId: number; name: string; commanderId: number; soldiers: number[]; cell: number; targetCell: number; path: number[]; homeId: number; supplies: number; morale: number; training: number; state: 'mustering' | 'marching' | 'besieging' | 'occupying' | 'returning' | 'guerrilla' }
+export interface Army { id: number; civId: number; warId: number; name: string; commanderId: number; soldiers: number[]; cell: number; targetCell: number; path: number[]; homeId: number; supplies: number; morale: number; training: number; state: 'mustering' | 'marching' | 'besieging' | 'occupying' | 'returning' | 'guerrilla'; /** Share of soldiers with made weapons 0..1, size when last raised, and tick of the last change of state. */ equipment?: number; raised?: number; stateTick?: number }
 
 export interface TradeRoute { id: number; from: number; to: number; path: number[]; /** Rolling yearly value. */ volume: number; goods: number[]; openedTick: number; closedTick: number; bySea: boolean; blockedBy: number }
 export interface Caravan { id: number; routeId: number; good: number; amount: number; departTick: number; arriveTick: number; from: number; to: number; traderId: number }
@@ -462,6 +556,20 @@ export interface GeneticsState {
   nextLine: number
   populations: { cultureId: number; size: number; diversity: number; divergence: number; isolation: number; inflow: number }[]
   series: { tick: number[]; diversity: number[]; fst: number[] }
+  /** Working memory of the genetics system, filled on its first run. */
+  memory?: {
+    startTick: number
+    /** Mean inherited value per trait at the start and at the last evolution event about it. */
+    founder: Float32Array; reported: Float32Array
+    /** Standard deviation of the inherited values among the founders. */
+    spread: Float32Array
+    /** Breeding population every 5 years, newest last. */
+    breeders: number[]
+    /** Recent largest size per culture (0 = all people) and the settlements it lived in then. */
+    peaks: { cultureId: number; size: number; tick: number; homes: number[] }[]
+    /** Genetic distance (Fst) between two cultures when first measured, last in contact or last reported, and how often it was reported. */
+    pairs: { a: number; b: number; tick: number; fst: number; reports: number }[]
+  }
 }
 export interface EconomyState {
   /** Money or barter value of world output last year. */
@@ -474,6 +582,8 @@ export interface EconomyState {
   consumed: Float64Array
   spoiled: Float64Array
   series: { tick: number[]; output: number[]; trade: number[]; inequality: number[] }
+  /** Goods held when the books were opened: opening + extracted - consumed - spoiled = everything in store and on the road. */
+  opening?: Float64Array
 }
 
 // ───────────────────────── history
@@ -510,6 +620,12 @@ export interface HistoryState {
   eras: { name: string; fromTick: number; toTick: number; why: string }[]
   /** Dedup keys -> tick, pruned yearly. */
   keys: Record<string, number>
+  /** Chronicle's notes: deaths and person-years by age band over roughly the last twelve years (for life expectancy), world readings every five years for sixty years and the subject of the open era (for era detection). */
+  watch?: {
+    ageDeaths: number[]; ageYears: number[]
+    marks: { tick: number; population: number; civs: number; byCause: number[]; diseases: [number, number][]; milestones: number[] }[]
+    era: { kind: string; key: string }
+  }
 }
 /** Permanent record of a person after death. */
 export interface PersonRecord {

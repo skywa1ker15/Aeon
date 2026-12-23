@@ -1,0 +1,203 @@
+/* One frame around the planet. Columns and hairlines are shared by the header, the panels and the timeline. */
+.sh-root {
+  --left: 340px; --right: 420px; --head: 60px;
+  --glass: rgb(16 19 20 / 0.87);
+  position: fixed; inset: 0; overflow: hidden; pointer-events: none;
+  display: grid; grid-template-columns: var(--left) minmax(0, 1fr) var(--right); grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+  font-size: var(--t-body);
+}
+.sh-root > * { pointer-events: auto }
+.sh-root h1, .sh-root .sh-bar h2, .sh-root .sh-plate p { margin: 0 }
+/* Centred on the open view: it reaches as far under the header as under the timeline. */
+.sh-planet { position: absolute; grid-row: 3; grid-column: 1 / -1; inset: calc(-1 * var(--head)) 0 }
+.sh-planet canvas { display: block }
+.sh-glass { background: var(--glass); backdrop-filter: blur(22px) saturate(1.2) }
+.sh-root[data-quality='low'] .sh-glass { background: rgb(16 19 20 / 0.97); backdrop-filter: none }
+.sh-root[data-quality='low'] .sh-time > * { background: var(--surface-solid); backdrop-filter: none }
+.sh-grow { flex: 1 }
+
+/* Quiet text control used in the header, the record bar and notes. */
+.sh-tool { appearance: none; border: 0; background: none; color: var(--text-2); font: inherit; min-height: 36px; padding: 0 10px; border-radius: var(--r1); cursor: pointer; white-space: nowrap; transition: color .16s var(--ease), background .16s var(--ease) }
+.sh-tool[aria-expanded='true'] { color: var(--text); background: rgb(236 233 226 / .08) }
+@media (hover: hover) { .sh-tool:hover { color: var(--text); background: rgb(236 233 226 / .08) } }
+.sh-tool[aria-pressed='true'] { color: var(--sun) }
+.sh-root kbd, .sh-search kbd { font: inherit; font-size: var(--t-small); color: var(--text-2); border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 5px; margin-left: 8px }
+
+/* ── Header */
+.sh-head { grid-column: 1 / -1; grid-row: 1; z-index: 40; height: var(--head); display: flex; align-items: stretch; justify-content: space-between; border-bottom: 1px solid var(--line); padding-top: env(safe-area-inset-top) }
+.sh-plate { width: var(--left); box-sizing: border-box; padding: 0 var(--s4) 0 20px; display: flex; gap: 18px; align-items: center; min-width: 0; border-right: 1px solid var(--line) }
+.sh-plate h1, .sh-plate p { display: grid; gap: 1px; font-size: var(--t-small); font-weight: 400; line-height: 1.3; min-width: 0 }
+.sh-plate h1 { flex: none; max-width: 104px }
+.sh-plate span, .sh-plate time { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums }
+/* The second half wraps out of sight instead of being cut mid-word. */
+.sh-plate .sh-fresh { display: flex; flex-wrap: wrap; height: 1.3em; white-space: pre }
+.sh-mark { font-weight: 660; letter-spacing: 0.01em; color: var(--text) !important; font-size: 1.1875rem; line-height: 1.2 }
+.sh-plate time { color: var(--text); font-size: var(--t-body); font-weight: 560; line-height: 1.42 }
+.sh-tools { display: flex; align-items: center; gap: 2px; padding: 0 10px }
+.sh-nav { grid-row: 1; grid-column: 1 / -1; z-index: 41; justify-self: start; margin: env(safe-area-inset-top) 0 0 calc(var(--left) + 6px); height: var(--head); display: flex }
+.sh-nav button { appearance: none; border: 0; background: none; position: relative; font: inherit; color: var(--text-2); padding: 0 13px; cursor: pointer; white-space: nowrap; transition: color .16s var(--ease) }
+.sh-nav button:hover, .sh-nav button[aria-current], .sh-nav button[data-current] { color: var(--text) }
+.sh-nav button:is([aria-current], [data-current])::after { content: ''; position: absolute; left: 13px; right: 13px; bottom: 0; height: 2px; background: var(--sun) }
+.sh-nav button:focus-visible { outline-offset: -4px }
+.sh-nav .sh-nav-more, .sh-phone { display: none !important }
+
+/* ── Which world is on screen, when it is not the live one */
+.sh-strip { grid-column: 1 / -1; grid-row: 2; z-index: 39; display: flex; align-items: center; gap: var(--s4); padding: 7px 20px; background: #1d1811; border-bottom: 1px solid rgb(223 164 92 / .38); font-size: var(--t-small) }
+.sh-strip p { margin: 0; color: var(--text) }
+.sh-strip .k-link { flex: none; font-weight: 560; padding: 4px 0 }
+.sh-strip[data-tone='bad'] { background: #211512; border-color: var(--bad) }
+
+/* ── The open view of the planet */
+.sh-window { grid-column: 1 / -1; grid-row: 3; z-index: 10; pointer-events: none !important; position: relative; display: flex; flex-direction: column; align-items: center; padding: var(--s3); min-height: 0 }
+.sh-root:has(.sh-side[data-side='left']) .sh-window { grid-column-start: 2 }
+.sh-root[data-inspecting] .sh-window { grid-column-end: 3 }
+/* The lower note sits on the planet's axis although the event list is open. */
+.sh-root:has(.sh-side[data-side='left']) .sh-orient { margin-right: var(--left) }
+.sh-window :is(.sh-note, .sh-orient) { pointer-events: auto }
+.sh-notes { align-self: stretch; display: flex; flex-wrap: wrap; gap: var(--s2) }
+.sh-note { margin: 0; display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; background: var(--glass); border: 1px solid var(--line); border-radius: var(--r2); font-size: var(--t-small); color: var(--text) }
+.sh-note .sh-tool { font-size: inherit; margin-right: -8px }
+.sh-feed-open { appearance: none; font: inherit; font-size: var(--t-small); cursor: pointer }
+.sh-feed-open:hover { border-color: var(--line-strong) }
+.sh-message { grid-column: 1 / -1; grid-row: 3; z-index: 45; place-self: end center; margin-bottom: var(--s3); max-width: min(640px, calc(100% - 24px)); box-sizing: border-box; padding: 6px 14px; background: #1b2021; border-color: var(--line-strong); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.sh-orient { margin-top: auto; flex: none; max-width: 560px; box-sizing: border-box; display: flex; align-items: center; gap: var(--s3); padding: 14px 12px 14px 20px; border: 1px solid var(--line); border-radius: var(--r2) }
+.sh-root:is([data-inspecting], :has(.sh-message)) .sh-orient { display: none }
+.sh-orient p { margin: 0; text-wrap: pretty }
+.sh-orient .sh-tool { color: var(--sun); font-weight: 560 }
+
+/* ── Docked panels */
+.sh-side { grid-row: 3; z-index: 20; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; animation: sh-in .22s var(--ease) }
+.sh-side[data-side='left'] { grid-column: 1; border-right: 1px solid var(--line) }
+.sh-side[data-side='right'] { grid-column: 3; z-index: 32; border-left: 1px solid var(--line) }
+.sh-side[data-away] { visibility: hidden }
+.sh-handle { display: none }
+.sh-bar { flex: none; display: flex; align-items: center; min-height: 48px; padding: 0 10px 0 20px; border-bottom: 1px solid var(--line) }
+.sh-bar h2 { font-size: var(--t-body); font-weight: 560 }
+.sh-back { margin-left: -10px; min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.sh-side-body { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; outline: none; scrollbar-width: thin; scrollbar-color: rgb(236 233 226 / .22) transparent }
+.sh-side[data-side='right'] .sh-side-body { padding: 20px }
+.sh-side[data-side='left'] .sh-side-body { padding: 14px 10px 0 20px }
+@keyframes sh-in { from { opacity: 0; transform: translateY(8px) } }
+
+/* ── Full views */
+.sh-stage { grid-column: 1 / -1; grid-row: 3; z-index: 30; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; position: relative; background: var(--ground); outline: none; animation: sh-in .24s var(--ease); scrollbar-width: thin; scrollbar-color: rgb(236 233 226 / .22) transparent }
+.sh-root[data-inspecting] .sh-stage { grid-column-end: 3 }
+.sh-stage-close { position: absolute; right: 10px; top: 10px; z-index: 5 }
+
+/* The timeline brings its own glass; solid ground under it hides where the planet's canvas ends. */
+.sh-time { grid-column: 1 / -1; grid-row: 4; z-index: 25; min-width: 0; background: var(--ground) }
+
+/* ── Popovers */
+.sh-pop { position: relative }
+.sh-pop-panel { position: absolute; right: 0; top: calc(100% + 10px); width: 288px; max-height: calc(100dvh - 100px); overflow: hidden auto; box-sizing: border-box; padding: 18px 20px; background: #151919; border: 1px solid var(--line-strong); border-radius: var(--r2); box-shadow: 0 18px 50px rgb(0 0 0 / .45); animation: sh-in .16s var(--ease) }
+.sh-set { border: 0; margin: 0; padding: 0; min-width: 0 }
+.sh-set + .sh-set { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line) }
+.sh-set legend, .sh-legend { padding: 0; margin: 0 0 6px; font-size: var(--t-body); font-weight: 560 }
+.sh-set + .sh-set legend { float: left; width: 100% }
+.sh-set + .sh-set legend + * { clear: both }
+.sh-check { display: flex; align-items: center; gap: 10px; min-height: 34px; cursor: pointer; color: var(--text) }
+.sh-check input, .sh-choice input { accent-color: #d6d3cb; width: 16px; height: 16px; margin: 0; flex: none }
+.sh-choices { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px }
+.sh-choice { display: flex; align-items: center; gap: 10px; min-height: 34px; cursor: pointer }
+.sh-keys dl { display: grid; grid-template-columns: 48px 1fr; gap: 6px; margin: 0; color: var(--text-2) }
+.sh-keys dd { margin: 0 }
+.sh-keys kbd { margin: 0 }
+
+/* ── Search */
+.sh-search { width: min(620px, calc(100vw - 24px)); max-height: min(640px, calc(100dvh - 96px)); margin: 72px auto auto; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r2); background: #131717; color: var(--text); font-size: var(--t-body); overflow: hidden; box-shadow: 0 24px 80px rgb(0 0 0 / .5) }
+.sh-search[open] { animation: sh-in .16s var(--ease) }
+.sh-search::backdrop { background: rgb(5 6 7 / .55) }
+.sh-search-in { display: flex; flex-direction: column; max-height: inherit }
+.sh-search-bar { display: flex; align-items: center; padding: 6px 10px 6px 20px; border-bottom: 1px solid var(--line) }
+.sh-search-bar input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--t-lead); height: 48px; outline: none }
+.sh-search-bar:has(input:focus-visible) { box-shadow: inset 0 -1px 0 var(--sun) }
+.sh-search-bar input::placeholder { color: var(--text-3) }
+.sh-search ul { list-style: none; margin: 0; padding: 6px 10px 10px; overflow: hidden auto; overscroll-behavior: contain }
+.sh-hit-group { padding: 12px 10px 4px; font-size: var(--t-small); color: var(--text-2) }
+.sh-search [role='option'] { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s4); padding: 8px 10px; border-radius: var(--r1); cursor: pointer }
+.sh-search [role='option'] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sh-search [role='option'] span:last-child { flex: none; max-width: 60%; font-size: var(--t-small); color: var(--text-2) }
+.sh-search [role='option'][aria-selected='true'] { background: rgb(236 233 226 / .1) }
+.sh-search-foot { margin: 0; padding: 10px 20px 12px; border-top: 1px solid var(--line); font-size: var(--t-small); color: var(--text-2) }
+
+/* ── Before there is a world */
+.sh-threshold { pointer-events: auto; position: absolute; inset: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(32px, 6vw, 96px); align-content: start; padding: 28vh clamp(24px, 7vw, 120px) 48px; box-sizing: border-box }
+.sh-threshold .sh-mark { font-size: clamp(4rem, 13vw, 12rem); font-weight: 600; letter-spacing: -0.035em; line-height: .8 }
+.sh-threshold > div { max-width: 460px }
+.sh-threshold h2 { margin: 0 0 10px; font-size: var(--t-title); font-weight: 560; line-height: 1.25 }
+.sh-threshold-status { margin: 0 0 var(--s4); font-size: var(--t-lead); color: var(--text-2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.sh-threshold-status[data-lead] { text-wrap: balance; color: var(--text); font-size: var(--t-title); font-weight: 560; line-height: 1.25 }
+.sh-threshold form { display: grid; gap: var(--s4); margin-top: var(--s5); padding-top: var(--s5); border-top: 1px solid var(--line) }
+.sh-threshold form p { margin: 0; color: var(--text-2) }
+.sh-threshold .k-button[data-tone='quiet'] { border-color: var(--line-strong) }
+.sh-row { display: flex; flex-wrap: wrap; gap: var(--s2) }
+
+.sh-fault { padding: 20px; max-width: 46ch }
+.sh-fault p { margin: 0 0 var(--s2) }
+.sh-fault .sh-fault-why { color: var(--text-2); font-size: var(--t-small); overflow-wrap: anywhere }
+.sh-side-body .sh-fault { padding: 0 }
+.sh-planet .sh-fault { position: absolute; inset: 0; margin: auto; height: max-content }
+
+.sh-more { list-style: none; margin: 0 0 18px; padding: 0 }
+.sh-more button { appearance: none; width: 100%; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: var(--t-lead); text-align: left; padding: 14px 0; cursor: pointer }
+.sh-more button[aria-current] { color: var(--sun) }
+.sh-side[data-side='left'] .sh-side-body:has(> .sh-more) { padding: 0 20px 20px }
+
+/* ── Narrow desktops: one panel at a time, tighter header */
+@media (max-width: 1240px) {
+  .sh-root { --left: 300px; --right: 390px }
+  .sh-nav { margin-left: 258px }
+  .sh-nav button { padding: 0 9px }
+  .sh-nav button::after { left: 9px !important; right: 9px !important }
+  .sh-plate { width: 250px; padding-right: 6px; gap: 14px }
+  .sh-tools { padding: 0 6px }
+  .sh-tools .sh-tool { padding: 0 8px }
+  .sh-wide-only { display: none }
+  .sh-root[data-inspecting] .sh-side[data-side='left'] { display: none }
+  .sh-root[data-inspecting] .sh-window { grid-column-start: 1 }
+  .sh-root .sh-window .sh-orient { margin-inline: 0 }
+}
+@media (min-width: 1400px) { .sh-root { --left: 356px } }
+@media (min-width: 1700px) { .sh-root { --left: 380px; --right: 460px } }
+
+/* ── Tablets upright and phones: panels become sheets above a bottom bar */
+@media (max-width: 900px) {
+  .sh-root { --head: 54px; --bar: 50px; grid-template-columns: minmax(0, 1fr) }
+  .sh-head { height: calc(var(--head) + env(safe-area-inset-top)) }
+  .sh-plate { width: auto; flex: 1; border: 0; padding: 0 8px 0 max(16px, env(safe-area-inset-left)); gap: 14px }
+  .sh-plate h1 { max-width: 84px }
+  .sh-tool { min-height: 44px }
+  .sh-tools { padding-right: max(4px, env(safe-area-inset-right)) }
+  .sh-pop-panel { position: fixed; right: 8px; top: calc(var(--head) + env(safe-area-inset-top) + 6px); max-width: calc(100vw - 16px) }
+  .sh-check, .sh-choice { min-height: 44px }
+  .sh-nav { grid-row: 5; margin: 0; justify-self: stretch; height: calc(var(--bar) + env(safe-area-inset-bottom)); padding: 0 6px env(safe-area-inset-bottom); background: #0f1213; border-top: 1px solid var(--line) }
+  .sh-nav button { flex: 1 1 auto; padding: 0 4px; font-size: .875rem }
+  .sh-nav button:is([aria-current], [data-current])::after { left: 50% !important; right: auto !important; width: 24px; margin-left: -12px; top: 0; bottom: auto }
+  .sh-window, .sh-root:has(.sh-side[data-side='left']) .sh-window, .sh-root[data-inspecting] .sh-window, .sh-stage, .sh-root[data-inspecting] .sh-stage { grid-column: 1 }
+  .sh-root .sh-window .sh-orient { margin-inline: 0 }
+  .sh-root:has(.sh-side) .sh-orient { display: none }
+  .sh-time .tl { padding-bottom: 0 }
+  .sh-note { min-height: 40px }
+  .sh-orient { padding: 12px 4px 12px 16px }
+  .sh-stage { grid-row: 3 / 5 }
+  .sh-stage-close { display: none }
+  .sh-root:not([data-view='observe']) .sh-time { visibility: hidden }
+  .sh-side[data-side='left'], .sh-side[data-side='right'], .sh-root[data-inspecting] .sh-side[data-side='left'] { display: flex; position: absolute; grid-area: auto; left: 0; right: 0; bottom: calc(var(--bar) + env(safe-area-inset-bottom)); height: 54dvh; max-height: calc(100dvh - var(--bar) - var(--head) - env(safe-area-inset-bottom) - env(safe-area-inset-top)); z-index: 34; border: 0; border-top: 1px solid var(--line-strong); border-radius: var(--r3) var(--r3) 0 0; background: var(--surface-solid); backdrop-filter: none; transition: height .24s var(--ease) }
+  .sh-side[data-side='right'] { z-index: 36 }
+  .sh-side[data-tall] { height: 100dvh; border-radius: 0 }
+  .sh-handle { display: block; flex: none; appearance: none; border: 0; background: none; width: 100%; height: 22px; cursor: grab; touch-action: none; position: relative }
+  .sh-handle::after { content: ''; position: absolute; left: 50%; top: 9px; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: rgb(236 233 226 / .32) }
+  .sh-bar { min-height: 44px; padding: 0 6px 0 16px }
+  .sh-side[data-side='right'] .sh-side-body { padding: 16px }
+  .sh-threshold { grid-template-columns: minmax(0, 1fr); padding-top: max(40px, 9vh) }
+  .sh-search { margin-top: 12px; max-height: calc(100dvh - 24px) }
+}
+@media (max-width: 640px) {
+  .sh-not-phone, .sh-nav [data-more] { display: none !important }
+  .sh-nav .sh-nav-more, .sh-phone { display: block !important }
+  .sh-nav button { flex-basis: 0 }
+  .sh-back span { display: none }
+  .sh-back { min-width: max-content }
+  .sh-search [role='option'] { padding: 11px 10px }
+  .sh-strip { padding: 8px 16px; align-items: flex-start }
+}

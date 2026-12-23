@@ -1,0 +1,140 @@
+/* Written history, comparison and the flow of civilizations. */
+.hist-root { box-sizing: border-box; height: 100%; max-height: 100dvh; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--ground); color: var(--text); container-type: inline-size }
+.hist-scroll { overflow-y: auto; min-width: 0; padding: 0 var(--s6) var(--s7); overscroll-behavior: contain }
+.hist-modes { padding: var(--s5) 0 0; margin-left: -10px }
+.hist-top { padding: var(--s5) 0 var(--s4) }
+.hist-top h1 { margin: 0; font-size: var(--t-display); font-weight: 520; letter-spacing: -0.02em; line-height: 1.12; text-wrap: balance }
+.hist-top > p, .hist-lead { margin: var(--s2) 0 0; color: var(--text-2); font-size: var(--t-body); line-height: 1.55; max-width: 38em }
+.hist-controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3) var(--s4); margin-top: var(--s5) }
+.hist-controls > * { flex: 0 1 212px; min-width: 0 }
+.hist-controls > .k-button { flex: 0 0 auto }
+.hist-controls :is(input, select) { height: 42px }
+.hist-status p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin: var(--s4) 0 0; color: var(--text-2); font-size: var(--t-body) }
+.hist-blank { padding: var(--s4) 0 }
+
+/* Search field with its matches */
+.hist-picker { position: relative }
+.hist-picker ul { position: absolute; z-index: 8; left: 0; right: 0; min-width: 260px; top: calc(100% + 4px); max-height: 320px; overflow-y: auto; margin: 0; padding: var(--s1); list-style: none; background: var(--surface-solid); border: 1px solid var(--line-strong); border-radius: var(--r2) }
+.hist-picker li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s4); padding: 9px 10px; border-radius: var(--r1); cursor: pointer; font-size: var(--t-body) }
+.hist-picker li small { color: var(--text-3); font-size: var(--t-small); white-space: nowrap }
+.hist-picker li:hover, .hist-picker li[data-at] { background: var(--surface-raised) }
+.hist-picker li[aria-selected='true'] { color: var(--sun) }
+.hist-picker .hist-none { color: var(--text-3); cursor: default; background: none }
+
+/* Period: two handles over the population curve */
+.hist-period { margin-top: var(--s5) }
+.hist-strip { position: relative; height: 64px; margin: 0 7px }
+.hist-strip svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block }
+.hist-chosen { fill: rgb(236 233 226 / .05) }
+.hist-area { fill: rgb(236 233 226 / .07) }
+.hist-area[data-on] { fill: rgb(236 233 226 / .2) }
+.hist-line { fill: none; stroke: var(--text-3); stroke-width: 1; vector-effect: non-scaling-stroke }
+.hist-base, .hist-mark, .hist-grid { stroke: var(--line-strong); fill: none; vector-effect: non-scaling-stroke }
+.hist-mark { stroke-dasharray: 2 4 }
+.hist-strip input { appearance: none; position: absolute; inset: 0 -7px; width: calc(100% + 14px); height: 100%; margin: 0; background: none; pointer-events: none }
+.hist-strip input::-webkit-slider-runnable-track { height: 64px; background: none }
+.hist-strip input::-webkit-slider-thumb { appearance: none; pointer-events: auto; width: 14px; height: 64px; border: 0; cursor: ew-resize; background: linear-gradient(var(--sun), var(--sun)) center / 2px 100% no-repeat, linear-gradient(var(--sun), var(--sun)) center / 10px 22px no-repeat; border-radius: 3px }
+.hist-strip input::-moz-range-track { background: none }
+.hist-strip input::-moz-range-thumb { pointer-events: auto; width: 14px; height: 64px; border: 0; cursor: ew-resize; background: linear-gradient(var(--sun), var(--sun)) center / 2px 100% no-repeat, linear-gradient(var(--sun), var(--sun)) center / 10px 22px no-repeat; border-radius: 3px }
+.hist-strip input:focus-visible { outline: none }
+.hist-strip input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--text); outline-offset: 1px }
+.hist-strip input:focus-visible::-moz-range-thumb { outline: 2px solid var(--text); outline-offset: 1px }
+.hist-period > p, .hist-axis { display: flex; justify-content: space-between; gap: var(--s4); margin: 6px 0 0; color: var(--text-3); font-size: var(--t-small); font-variant-numeric: tabular-nums }
+
+/* The text */
+.hist-book { display: grid; grid-template-columns: 244px minmax(0, 1fr); gap: var(--s7); border-top: 1px solid var(--line); margin-top: var(--s3) }
+.hist-contents { position: sticky; top: 0; align-self: start; max-height: calc(100svh - 200px); overflow-y: auto; box-sizing: border-box; padding: var(--s6) 0 var(--s5); margin-left: -10px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent }
+.hist-contents h2 { margin: 0 0 var(--s2) 10px; font-size: var(--t-body); font-weight: 520; color: var(--text-3) }
+.hist-contents ol, .hist-jump ol { list-style: none; margin: 0; padding: 0 }
+.hist-jump ol { margin-left: -10px }
+.hist-contents button, .hist-jump button { appearance: none; width: 100%; display: grid; gap: 2px; border: 0; background: none; color: var(--text-2); font: inherit; font-size: var(--t-body); line-height: 1.35; text-align: left; padding: 8px 10px; border-radius: var(--r1); cursor: pointer }
+.hist-contents button:hover, .hist-jump button:hover { color: var(--text) }
+.hist-contents button[aria-current] { color: var(--text); background: var(--surface-raised) }
+.hist-contents small, .hist-jump small { color: var(--text-3); font-size: var(--t-small); font-variant-numeric: tabular-nums }
+.hist-jump { display: none }
+.hist-text { padding: var(--s6) 0 40vh; min-width: 0 }
+.hist-text section { padding-top: var(--s3); margin-bottom: 56px; scroll-margin-top: var(--s5) }
+.hist-text h2 { margin: 0; padding-left: 88px; font-size: 1.875rem; font-weight: 520; letter-spacing: -0.012em; line-height: 1.2; max-width: 30ch; text-wrap: balance; outline: none }
+.hist-when { margin: 6px 0 var(--s5); padding-left: 88px; color: var(--text-3); font-size: var(--t-body); font-variant-numeric: tabular-nums }
+.hist-par { position: relative; padding-left: 88px; margin-bottom: 1.35rem }
+/* 31em of this face holds about 70 characters. */
+.hist-par p { margin: 0; max-width: 31em; font-size: 1.1875rem; line-height: 1.68; color: #dedbd3; text-wrap: pretty; hanging-punctuation: first }
+.hist-at { position: absolute; left: 0; top: 0.38em; font-size: var(--t-body); color: var(--text-3); font-variant-numeric: tabular-nums }
+.hist-par a { color: inherit; text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 1px; text-underline-offset: 4px; transition: text-decoration-color .15s var(--ease), color .15s var(--ease) }
+.hist-par p:hover a { text-decoration-color: var(--line-strong) }
+.hist-par a:hover { color: var(--text); text-decoration-color: var(--sun) }
+.hist-par a[aria-current] { color: var(--sun) }
+.hist-tally p { max-width: 38em; color: var(--text-3); font-size: var(--t-body); line-height: 1.6 }
+.hist-tally .k-link { font-size: var(--t-body); color: var(--text-2) }
+.hist-tally > .k-link { margin-top: 6px; padding: 4px 0 }
+.hist-tally ul { list-style: none; margin: var(--s2) 0 0; padding: 0; max-width: 38rem }
+.hist-tally li { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: var(--s2); padding: 5px 0; font-size: var(--t-body) }
+.hist-tally li span { color: var(--text-3); font-variant-numeric: tabular-nums }
+
+/* Comparison: measures beside charts on one time scale */
+.hist-compare { padding-bottom: var(--s6) }
+.hist-compare > .k-tabs, .hist-beside .k-tabs { margin-left: -10px }
+.hist-beside { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); gap: var(--s7); max-width: 1320px; margin-top: var(--s4) }
+[data-side='0'] { --side: var(--c1) }
+[data-side='1'] { --side: var(--c2) }
+.hist-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--t-body) }
+.hist-table th, .hist-table td { text-align: right; font-weight: 400; padding: 9px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; vertical-align: baseline }
+.hist-table tbody th { text-align: left; color: var(--text-2) }
+.hist-table thead td { width: 38%; border-bottom-color: var(--line-strong) }
+.hist-table thead th { padding: 0 0 var(--s3) var(--s4); text-align: left; vertical-align: bottom; border-bottom-color: var(--line-strong) }
+.hist-table thead input { border-bottom: 2px solid var(--side) !important; text-overflow: ellipsis; appearance: textfield }
+.hist-table thead input::-webkit-inner-spin-button { display: none }
+.hist-table thead th:last-child .hist-picker ul { left: auto }
+.hist-years { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2) }
+.hist-table + .k-note { margin-top: var(--s3) }
+.hist-charts { display: grid; gap: var(--s5); margin-top: var(--s4) }
+.hist-charts figure { margin: 0; min-width: 0 }
+.hist-charts figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px var(--s4); margin-bottom: var(--s2) }
+.hist-charts h3 { margin: 0; font-size: var(--t-body); font-weight: 560 }
+.hist-charts h3 span { font-weight: 400; color: var(--text-3) }
+.hist-charts figcaption p { display: flex; flex-wrap: wrap; gap: 2px var(--s4); margin: 0; font-size: var(--t-small); font-variant-numeric: tabular-nums }
+.hist-charts figcaption span[data-side] { color: var(--side) }
+.hist-charts figcaption b { font-weight: 560; color: var(--text) }
+.hist-series { fill: none; stroke: var(--side); stroke-width: 1.75; vector-effect: non-scaling-stroke; stroke-linejoin: round }
+.hist-cursor { stroke: var(--text-3); vector-effect: non-scaling-stroke }
+
+/* Splits and mergers */
+.hist-descent .hist-lead { margin: 0 }
+.hist-readout { min-height: 3em; margin: var(--s4) 0 var(--s3); font-size: var(--t-body); line-height: 1.5; max-width: 44em }
+.hist-flow { overflow-x: auto; margin: 0 calc(-1 * var(--s2)); padding: 0 var(--s2) }
+.hist-flow svg { display: block }
+.hist-year { fill: var(--text-3); font-size: 13px; font-variant-numeric: tabular-nums }
+.hist-grid { stroke: var(--line) }
+.hist-civ { cursor: pointer; outline: none }
+.hist-civ path { opacity: .82; transition: opacity .15s var(--ease) }
+.hist-civ text { fill: var(--text-2); font-size: 13px; paint-order: stroke; stroke: var(--ground); stroke-width: 4px; stroke-linejoin: round }
+.hist-civ:hover path, .hist-civ:focus-visible path, .hist-civ[data-on] path { opacity: 1; stroke: var(--text); stroke-width: 1.5 }
+.hist-civ:hover text, .hist-civ:focus-visible text, .hist-civ[data-on] text { fill: var(--text) }
+.hist-more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); font-size: var(--t-body); color: var(--text-2) }
+
+@container (max-width: 1020px) {
+  .hist-beside { grid-template-columns: minmax(0, 1fr); max-width: 720px }
+  .hist-book { grid-template-columns: 196px minmax(0, 1fr); gap: var(--s6) }
+  .hist-text h2, .hist-when, .hist-par { padding-left: 0 }
+  .hist-at { position: static; display: block; margin-bottom: 2px; font-size: var(--t-small) }
+}
+@container (max-width: 760px) {
+  .hist-scroll { padding: 0 var(--s4) var(--s6) }
+  .hist-modes { padding-top: var(--s4) }
+  .hist-top { padding-top: var(--s4) }
+  .hist-top h1 { font-size: 1.75rem }
+  .hist-controls > * { flex: 1 1 calc(50% - var(--s4)) }
+  .hist-controls > .k-button { flex: 1 1 100% }
+  .hist-book { display: block }
+  .hist-contents { display: none }
+  .hist-jump { display: block; border-bottom: 1px solid var(--line) }
+  .hist-jump summary { padding: 14px 0; font-size: var(--t-body); color: var(--text-2); cursor: pointer }
+  .hist-jump summary:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px }
+  .hist-jump ol { padding-bottom: var(--s3) }
+  .hist-text { padding-top: var(--s5) }
+  .hist-text h2 { font-size: 1.5rem }
+  .hist-par p { font-size: 1.0938rem; line-height: 1.64 }
+  .hist-table thead td { width: 34% }
+  .hist-table thead th { padding-left: var(--s2) }
+}
+@media (prefers-reduced-motion: reduce) { .hist-par a, .hist-civ path { transition: none } }

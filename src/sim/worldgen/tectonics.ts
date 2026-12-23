@@ -60,9 +60,9 @@ export function makePlates(g: Grid, rng: Rng, warp: Noise): Plates {
   const id = new Uint8Array(g.count)
   for (let c = 0; c < g.count; c++) {
     const x = g.pos[c * 3]!, y = g.pos[c * 3 + 1]!, z = g.pos[c * 3 + 2]!
-    const wx = x + 0.55 * warp.fbm(x, y, z, 1.7, 5, 0.55)
-    const wy = y + 0.55 * warp.fbm(x + 11.3, y, z, 1.7, 5, 0.55)
-    const wz = z + 0.55 * warp.fbm(x, y + 17.9, z, 1.7, 5, 0.55)
+    const wx = x + 0.55 * warp.fbm(x, y, z, 1.7, 4, 0.55)
+    const wy = y + 0.55 * warp.fbm(x + 11.3, y, z, 1.7, 4, 0.55)
+    const wz = z + 0.55 * warp.fbm(x, y + 17.9, z, 1.7, 4, 0.55)
     let best = Infinity
     for (let i = 0; i < count; i++) {
       const s = seeds[i]!

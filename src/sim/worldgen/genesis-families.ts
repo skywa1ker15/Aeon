@@ -1,5 +1,5 @@
 /** Plans the families of a founding group: elders, couples, children, and kinship that runs across its bands. */
-import { clamp, lerp } from '../core/dmath.ts'
+import { clamp, lerp, smoothstep } from '../core/dmath.ts'
 import type { Rng } from '../core/rng.ts'
 
 export interface PersonPlan {
@@ -22,6 +22,7 @@ export interface GroupPlan { people: PersonPlan[]; families: number }
 
 const YEAR = 4
 const ADULT_WOMAN = 17 * YEAR, ADULT_MAN = 20 * YEAR
+const OLDEST = 80 * YEAR
 /** Youngest age at which a founder can have become a parent. */
 const MIN_PARENT = 16 * YEAR
 
@@ -35,7 +36,7 @@ function survival(age: number): number {
 }
 
 /**
- * Builds exactly `size` living people. Each lineage starts from an elder couple; their grown children
+ * Builds exactly `size` living people. Each lineage starts from a root couple of any age; their grown children
  * marry into other lineages or take partners whose own parents are dead, and those couples have children.
  */
 export function planGroup(rng: Rng, size: number): GroupPlan {
@@ -96,13 +97,13 @@ export function planGroup(rng: Rng, size: number): GroupPlan {
   }
 
   while (living < size) {
-    // Root couple. Some elders are widowed and some are already gone.
+    // Root couple of any generation; the older they are, the likelier that one or both have died.
     const household = households++
-    const age = (44 + 25 * rng.next() * rng.next() + rng.range(0, 3)) * YEAR
-    const fate = rng.next()
-    const mother = stranger(0, age, household, fate >= 0.35)
+    const age = rng.range(27, 75) * YEAR
+    const loss = 0.9 * smoothstep(28, 82, age / YEAR)
+    const mother = stranger(0, age, household, !rng.chance(loss))
     if (mother < 0) break
-    const father = stranger(1, age + rng.range(-2, 9) * YEAR, household, fate < 0.15 || fate >= 0.5)
+    const father = stranger(1, clamp(age + rng.range(-2, 9) * YEAR, ADULT_MAN, OLDEST), household, !rng.chance(loss))
     if (father < 0) break
     people[father]!.lineage = people[mother]!.lineage
     if (people[mother]!.alive && people[father]!.alive) { people[mother]!.spouse = father; people[father]!.spouse = mother }

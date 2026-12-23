@@ -1,0 +1,68 @@
+/* Directory of everyone and everything that has a record. */
+.dir-root { box-sizing: border-box; height: 100%; max-height: 100dvh; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--ground); color: var(--text); container-type: inline-size }
+.dir-frame { min-height: 0; display: grid; grid-template-columns: 216px minmax(0, 1fr) }
+.dir-rail { padding: var(--s6) var(--s3) var(--s5) var(--s5); border-right: 1px solid var(--line); overflow-y: auto }
+.dir-rail ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px }
+.dir-rail button { appearance: none; box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); border: 0; background: none; color: var(--text-2); font: inherit; font-size: var(--t-body); text-align: left; padding: 10px 12px; border-radius: var(--r1); cursor: pointer }
+.dir-rail button:hover { color: var(--text) }
+.dir-rail button[aria-current] { color: var(--text); background: var(--surface-raised) }
+.dir-rail small { font-size: var(--t-small); color: var(--text-3); font-variant-numeric: tabular-nums }
+
+.dir-main { overflow-y: auto; min-width: 0; padding: 0 var(--s5) var(--s6); scrollbar-gutter: stable; overscroll-behavior: contain }
+.dir-top { padding: var(--s6) 0 var(--s4) }
+.dir-top h1 { margin: 0; font-size: var(--t-display); font-weight: 520; letter-spacing: -0.02em; line-height: 1.1 }
+.dir-top > p { margin: var(--s2) 0 0; color: var(--text-2); font-size: var(--t-body); line-height: 1.55; max-width: 40em }
+.dir-filters { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s4); align-items: end; margin-top: var(--s5) }
+.dir-filters .k-field { flex: 0 1 184px; min-width: 0 }
+.dir-filters .k-field:first-child { flex: 1 1 220px; max-width: 320px }
+.dir-filters .k-tabs { flex: 0 0 auto; max-width: 100%; margin-bottom: 1px }
+.dir-filters .k-field :is(input, select) { height: 42px }
+.dir-order { display: none }
+.dir-check { display: flex; align-items: center; gap: var(--s2); font-size: var(--t-body); color: var(--text-2); min-height: 40px; cursor: pointer }
+.dir-check input { width: 17px; height: 17px; margin: 0; accent-color: var(--sun) }
+.dir-check input:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px }
+.dir-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s4); margin: var(--s4) 0 0; font-size: var(--t-small); color: var(--text-3); font-variant-numeric: tabular-nums }
+
+.dir-table { font-size: var(--t-body) }
+.dir-head, .dir-row { display: grid; column-gap: var(--s5); align-items: center; padding: 0 var(--s3); margin: 0 calc(-1 * var(--s3)) }
+.dir-head { position: sticky; top: 0; z-index: 2; background: var(--ground); border-bottom: 1px solid var(--line-strong); color: var(--text-3); font-size: var(--t-small); min-height: 40px }
+.dir-head button { appearance: none; border: 0; background: none; font: inherit; color: inherit; padding: 10px 0; cursor: pointer; white-space: nowrap }
+.dir-head button:hover, .dir-head button[data-on] { color: var(--text) }
+.dir-head svg { margin-left: 5px; vertical-align: 1px }
+.dir-body { position: relative }
+.dir-row { position: absolute; left: 0; right: 0; height: 44px; border-radius: var(--r1) }
+.dir-row::after { content: ''; position: absolute; left: var(--s3); right: var(--s3); bottom: 0; border-bottom: 1px solid var(--line) }
+.dir-row:hover { background: rgb(236 233 226 / .045) }
+.dir-row[data-on] { background: var(--surface-raised) }
+.dir-row[data-on] .dir-name > span { color: var(--sun) }
+.dir-row:has(.dir-name:focus-visible) { outline: 2px solid var(--sun); outline-offset: -2px }
+.dir-first { display: flex; align-items: center; gap: 10px; min-width: 0; height: 100% }
+.dir-swatch { flex: none; width: 9px; height: 9px; border-radius: 50% }
+.dir-name { appearance: none; border: 0; background: none; font: inherit; color: var(--text); padding: 0; text-align: left; cursor: pointer; min-width: 0; display: grid; line-height: 1.3 }
+/* The whole row answers to the name's button. */
+.dir-name::before { content: ''; position: absolute; inset: 0; z-index: 1 }
+.dir-name:focus-visible { outline: none }
+.dir-name > span, .dir-name > small, .dir-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dir-name > small { font-size: var(--t-small); color: var(--text-3) }
+.dir-cell { color: var(--text-2); font-variant-numeric: tabular-nums }
+.dir-end { text-align: right }
+.dir-span { display: block; width: 100%; overflow: visible }
+.dir-span path { fill: none; vector-effect: non-scaling-stroke }
+.dir-life { stroke: var(--text); stroke-width: 2.5 }
+.dir-life[data-ended] { stroke: var(--text-3); stroke-width: 1.75 }
+.dir-link { stroke: rgb(236 233 226 / .3); stroke-width: 1 }
+.dir-scale { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; white-space: nowrap }
+
+@container (max-width: 1100px) { .dir-order { display: contents } }
+@container (max-width: 860px) {
+  .dir-frame { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) }
+  .dir-rail { padding: var(--s3) var(--s4) var(--s2); border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none }
+  .dir-rail ul { display: flex; gap: var(--s1) }
+  .dir-rail button { width: auto; white-space: nowrap; gap: var(--s2) }
+  .dir-main { padding: 0 var(--s4) var(--s5); scrollbar-gutter: auto }
+  .dir-top { padding-top: var(--s5) }
+  .dir-top h1 { font-size: 1.75rem }
+  .dir-filters { margin-top: var(--s4) }
+  .dir-filters .k-field { flex: 1 1 calc(50% - var(--s4)) }
+  .dir-filters .k-field:first-child { flex: 1 1 calc(50% - var(--s4)); max-width: none }
+}

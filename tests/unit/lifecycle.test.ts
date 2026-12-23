@@ -1,0 +1,284 @@
+import { describe, expect, it } from 'vitest'
+import { CULTURE_AXES, DEATH_CAUSES, FLAG, GENOME_BYTES, LOCI, MODS, N_NEEDS, N_PERSONALITY, N_RELATIONS, N_TRAITS, NEEDS, OCCUPATIONS, PERSONALITY, RELATION_KINDS, TECH_WORDS, TRAITS } from '../../src/sim/constants.ts'
+import { Rng } from '../../src/sim/core/rng.ts'
+import { createContext, recount } from '../../src/sim/engine.ts'
+import { areCloseKin } from '../../src/sim/systems/genetics.ts'
+import { lifecycleSystem, marry, spawnPerson, TUNE } from '../../src/sim/systems/lifecycle.ts'
+import type { SimContext, World } from '../../src/sim/types.ts'
+import { bareWorld } from '../helpers.ts'
+
+const FOOD = NEEDS.indexOf('food'), WARMTH = NEEDS.indexOf('warmth')
+const deaths = (w: World, cause: (typeof DEATH_CAUSES)[number]): number => w.ledger.deathsByCause[DEATH_CAUSES.indexOf(cause)]!
+const living = (w: World): number[] => Array.from({ length: w.people.count }, (_, r) => r).filter((r) => !w.people.dead[r])
+const balance = (w: World): number => w.ledger.founders + w.ledger.births + w.ledger.created - w.ledger.deaths - w.ledger.removed
+
+/** Runs only this system. `before` sets needs and other columns that belong to systems which are not running. */
+function live(w: World, years: number, before: (ctx: SimContext) => void = () => {}, after: (ctx: SimContext) => void = () => {}): void {
+  for (let t = 0; t < years * 4; t++) {
+    w.tick++
+    const p = w.people
+    p.needs.fill(225, 0, p.count * N_NEEDS)
+    const ctx = createContext(w)
+    before(ctx)
+    lifecycleSystem.run!(ctx)
+    after(ctx)
+    p.sweep()
+    recount(w)
+  }
+}
+const setNeed = (w: World, need: number, value: number): void => { for (let r = 0; r < w.people.count; r++) w.people.needs[r * N_NEEDS + need] = value }
+const adults = (w: World, sex: 0 | 1, sid = 1): number[] => living(w).filter((r) => w.people.sex[r] === sex && w.people.settlement[r] === sid && w.people.ageYears(r, w.tick) >= 20)
+
+describe('spawnPerson', () => {
+  it('fills in children from their parents and newcomers from the place, by the local descent rule', () => {
+    const w = bareWorld()
+    const p = w.people
+    const mother = adults(w, 0).find((r) => p.spouse[r]! > 0)!, father = p.row(p.spouse[mother]!)
+    const kids = p.children[mother]!, births = w.ledger.births
+    const row = spawnPerson(w, new Rng(5), { settlementId: 1, ageYears: 0, mother: p.id[mother]!, father: p.id[father]!, as: 'birth' })
+    expect(w.ledger.births).toBe(births + 1)
+    expect(p.children[mother]).toBe(kids + 1)
+    expect([p.mother[row], p.father[row]]).toEqual([p.id[mother], p.id[father]])
+    expect(p.mtLine[row]).toBe(p.mtLine[mother])
+    expect(p.given[row]).not.toBe('')
+    expect(p.family[row]).toBe(p.family[father])
+    expect([p.culture[row], p.language[row], p.religion[row], p.settlement[row]]).toEqual([1, 1, 1, 1])
+    // Each half of the genome is one gamete: every allele comes from one of that parent's two strands, bar a rare mutation.
+    const strands = (child: number, parent: number, half: number): number => {
+      let same = 0
+      for (let l = 0; l < LOCI; l++) {
+        const allele = p.genome[child * GENOME_BYTES + half * LOCI + l]
+        if (allele === p.genome[parent * GENOME_BYTES + l] || allele === p.genome[parent * GENOME_BYTES + LOCI + l]) same++
+      }
+      return same
+    }
+    expect(strands(row, mother, 0)).toBeGreaterThan(LOCI - 5)
+    expect(strands(row, father, 1)).toBeGreaterThan(LOCI - 5)
+    expect(p.affinity(row, p.id[mother]!)).toBeGreaterThan(0)
+
+    const adult = spawnPerson(w, new Rng(1), { settlementId: 1, ageYears: 30, as: 'created' })
+    expect([...p.knowledge.subarray(adult * TECH_WORDS, (adult + 1) * TECH_WORDS)]).toEqual([...w.settlements.must(1).known])
+    expect(p.skills[adult * 16]!).toBeGreaterThan(15)
+    expect(p.flags[adult]! & FLAG.godMade).toBeTruthy()
+    expect(w.ledger.created).toBe(1)
+
+    const axes = w.cultures.must(1).axes
+    axes[CULTURE_AXES.indexOf('martial')] = 0.1
+    axes[CULTURE_AXES.indexOf('kinship')] = 0.9
+    p.family[mother] = 'Motherline'
+    const child = spawnPerson(w, new Rng(2), { settlementId: 1, ageYears: 0, mother: p.id[mother]!, father: p.spouse[mother]!, as: 'birth' })
+    expect(p.family[child]).toBe('Motherline')
+    expect(balance(w)).toBe(living(w).length)
+  })
+})
+
+describe('marriage', () => {
+  it('links both partners, ends earlier marriages and records leaders', () => {
+    const w = bareWorld()
+    const p = w.people
+    const ctx = createContext(w)
+    const [a, other] = adults(w, 0).filter((r) => p.spouse[r]! > 0) as [number, number]
+    const left = p.row(p.spouse[a]!), b = p.row(p.spouse[other]!)
+    p.flags[b]! |= FLAG.leader
+    marry(ctx, a, b)
+    expect(p.spouse[a]).toBe(p.id[b])
+    expect(p.spouse[b]).toBe(p.id[a])
+    expect([p.spouse[left], p.spouse[other]]).toEqual([0, 0])
+    const event = w.history.recent.findLast((e) => e.title.endsWith('married'))!
+    expect(event.importance).toBe(1)
+    expect(event.cause.length).toBeGreaterThan(10)
+    expect(event.people).toEqual([p.id[a], p.id[b]])
+  })
+
+  it('never joins close kin, and lets the widowed marry again', () => {
+    const w = bareWorld({ seed: 'kin', size: 40 })
+    const widows = new Set<number>()
+    let weddings = 0, remarried = 0
+    live(w, 60, undefined, () => {
+      const p = w.people
+      for (const e of w.history.pending) {
+        if (e.type === 'death') { const r = p.row(p.spouse[p.row(e.people[0]!)]!); if (r >= 0) widows.add(p.id[r]!) }
+        if (e.type !== 'marriage' || !e.title.endsWith('married')) continue
+        const [a, b] = e.people.map((id) => p.row(id)) as [number, number]
+        weddings++
+        if (e.people.some((id) => widows.has(id))) remarried++
+        expect(areCloseKin(w, a, b)).toBe(false)
+        expect(p.sex[a]).not.toBe(p.sex[b])
+      }
+      w.history.pending.length = 0
+    })
+    expect(weddings).toBeGreaterThan(20)
+    expect(remarried).toBeGreaterThan(2)
+  })
+})
+
+describe('causes and consequences', () => {
+  it('hunger kills, prevents conception and points back at its cause', () => {
+    const fed = bareWorld({ seed: 'hunger', size: 150 }), hungry = bareWorld({ seed: 'hunger', size: 150 })
+    let drought = 0
+    live(fed, 4)
+    live(hungry, 4, (ctx) => {
+      setNeed(ctx.w, FOOD, 45)
+      drought ||= ctx.emit({ type: 'drought', importance: 2, title: 'Drought around Orun', description: 'No rain fell for two seasons.', cause: 'Test drought.' })
+      ctx.signals.hardship.set(1, drought)
+    })
+    expect(deaths(fed, 'starvation')).toBe(0)
+    expect(deaths(hungry, 'starvation')).toBeGreaterThan(20)
+    expect(hungry.people.count).toBeLessThan(fed.people.count * 0.85)
+    expect(hungry.ledger.births).toBeLessThan(fed.ledger.births / 2)
+    const event = hungry.history.pending.find((e) => e.type === 'death' && e.cause === 'starvation' && e.settlements[0] === 1)!
+    expect(event.causes).toContain(drought)
+  })
+
+  it('cold selects for people whose bodies tolerate it', () => {
+    const w = bareWorld({ seed: 'cold', size: 400 })
+    const p = w.people, trait = TRAITS.indexOf('cold_adapt')
+    for (let r = 0; r < p.count; r++) p.traits[r * N_TRAITS + trait] = r % 2 ? 230 : 30
+    w.planet.temp.fill(-2000)
+    live(w, 2, () => setNeed(w, WARMTH, 25))
+    const born = 400
+    const hardy = living(w).filter((r) => p.bornTick[r]! <= born && p.traits[r * N_TRAITS + trait]! === 230).length
+    const tender = living(w).filter((r) => p.bornTick[r]! <= born && p.traits[r * N_TRAITS + trait]! === 30).length
+    expect(deaths(w, 'exposure')).toBeGreaterThan(50)
+    expect(hardy).toBeGreaterThan(tender * 1.2)
+  })
+
+  it('medicine and clean living save infants, and farming brings births closer together', () => {
+    const try25 = (medicine: number, sanitation: number, farming: boolean): World => {
+      const w = bareWorld({ seed: 'ways', size: 200 })
+      live(w, 25, () => {
+        for (const s of w.settlements) {
+          s.mods[MODS.indexOf('medicine')] = medicine
+          s.sanitation = sanitation
+          s.mobile = !farming
+          s.labor[OCCUPATIONS.indexOf(farming ? 'farmer' : 'forager')] = 50
+        }
+      })
+      return w
+    }
+    const infantDeaths = (w: World): number => deaths(w, 'infancy') / w.ledger.births
+    const foragers = try25(1, 0.5, false)
+    expect(infantDeaths(foragers)).toBeGreaterThan(0.12)
+    expect(infantDeaths(foragers)).toBeLessThan(0.28)
+    expect(infantDeaths(try25(4, 0.95, false))).toBeLessThan(0.04)
+    expect(try25(1, 0.5, true).ledger.births).toBeGreaterThan(foragers.ledger.births * 1.08)
+  })
+
+  it('hatred can end in murder, which the family of the victim remembers', () => {
+    const w = bareWorld({ seed: 'feud', size: 80 })
+    const p = w.people
+    const [killer, victim] = adults(w, 1) as [number, number]
+    const killerId = p.id[killer]!, victimId = p.id[victim]!
+    const widow = p.spouse[victim]!
+    w.config.rates.conflict = 400
+    p.personality[killer * N_PERSONALITY + PERSONALITY.indexOf('aggression')] = 255
+    p.relate(killer, victimId, 'enemy', -90)
+    for (let year = 0; year < 5 && deaths(w, 'murder') === 0; year++) live(w, 1)
+    const event = w.history.pending.find((e) => e.type === 'death' && e.people[1] === killerId)
+    expect(event?.people).toEqual([victimId, killerId])
+    expect(event?.cause).toContain('killed by')
+    const row = p.row(widow)
+    if (row >= 0) expect(p.affinity(row, killerId)).toBeLessThan(0)
+  })
+
+  it('orphans end up with a grown carer who lives with them', () => {
+    const w = bareWorld({ seed: 'orphans', size: 100 })
+    const p = w.people
+    const small = living(w).filter((r) => p.settlement[r] === 1 && p.ageYears(r, w.tick) < 9 && p.mother[r]! > 0).map((r) => p.id[r]!)
+    expect(small.length).toBeGreaterThan(3)
+    live(w, 1.5, (ctx) => { if (ctx.tick === 401) for (const id of small) for (const parent of [p.mother[p.row(id)]!, p.father[p.row(id)]!]) if (p.isAlive(parent)) ctx.kill(p.row(parent), 'accident') })
+    let checked = 0
+    for (const id of small) {
+      const r = p.row(id)
+      if (r < 0) continue
+      const carers = Array.from({ length: N_RELATIONS }, (_, i) => r * N_RELATIONS + i)
+        .filter((at) => p.relKind[at] === RELATION_KINDS.indexOf('kin')).map((at) => p.row(p.relId[at]!)).filter((c) => c >= 0 && p.settlement[c] === p.settlement[r])
+      expect(carers.length).toBeGreaterThan(0)
+      checked++
+    }
+    expect(checked).toBeGreaterThan(2)
+  })
+})
+
+describe('eighty years with enough of everything', () => {
+  const run = (seed: string): { w: World; births: Map<number, number[]>; events: number } => {
+    const w = bareWorld({ seed, size: 150 })
+    const births = new Map<number, number[]>()
+    let events = 0
+    live(w, 80, undefined, () => {
+      for (const e of w.history.pending) {
+        events++
+        expect(e.cause).not.toBe('')
+        if (e.type !== 'birth') continue
+        expect(e.importance).toBe(0)
+        const list = births.get(e.people[1]!)
+        if (list) list.push(e.tick)
+        else births.set(e.people[1]!, [e.tick])
+      }
+      w.history.pending.length = 0
+    })
+    return { w, births, events }
+  }
+  const { w, births } = run('eighty')
+  const p = w.people
+
+  it('keeps the ledger balanced and families consistent, and grows slowly', () => {
+    expect(balance(w)).toBe(p.count)
+    expect(w.settlements.all().reduce((n, s) => n + s.population, 0)).toBe(p.count)
+    expect(p.count).toBeGreaterThan(300)
+    expect(p.count).toBeLessThan(300 * 4)
+    for (const r of living(w)) {
+      const spouse = p.spouse[r]!
+      if (spouse) {
+        expect(p.isAlive(spouse)).toBe(true)
+        expect(p.spouse[p.row(spouse)]).toBe(p.id[r])
+        expect(p.sex[p.row(spouse)]).not.toBe(p.sex[r])
+        expect(p.ageYears(r, w.tick)).toBeGreaterThanOrEqual(16)
+      }
+      if (p.bornTick[r]! > 400) {
+        expect(p.mother[r]).toBeGreaterThan(0)
+        expect(p.father[r]).toBeGreaterThan(0)
+      }
+      const mother = p.row(p.mother[r]!)
+      if (mother >= 0) expect((p.bornTick[r]! - p.bornTick[mother]!) / 4).toBeGreaterThanOrEqual(TUNE.menarche)
+      expect(p.health[r]).toBeGreaterThan(0)
+      expect(p.health[r]).toBeLessThanOrEqual(1)
+      if (p.dueTick[r]! >= 0) expect(p.sex[r]).toBe(0)
+    }
+  })
+
+  it('has forager fertility, spacing and mortality', () => {
+    const done = w.history.pendingDead.filter((d) => d.sex === 0 && d.died - d.born >= 45 * 4 && d.born > 400 - 5 * 4)
+    const size = done.reduce((n, d) => n + d.children, 0) / done.length
+    expect(size).toBeGreaterThan(3.8)
+    expect(size).toBeLessThan(7)
+    const gaps = [...births.values()].flatMap((t) => t.slice(1).map((x, i) => (x - t[i]!) / 4)).filter((g) => g > 0).sort((a, b) => a - b)
+    expect(gaps[gaps.length >> 1]).toBeGreaterThanOrEqual(2.5)
+    expect(gaps[gaps.length >> 1]).toBeLessThanOrEqual(3.75)
+    // Everyone born here at least 15 years ago: how many died as children?
+    const cohort = (tick: number): boolean => tick > 400 && tick <= w.tick - 60
+    const lost = w.history.pendingDead.filter((d) => cohort(d.born) && d.died - d.born < 60).length
+    const grown = w.history.pendingDead.filter((d) => cohort(d.born) && d.died - d.born >= 60).length + living(w).filter((r) => cohort(p.bornTick[r]!)).length
+    expect(lost / (lost + grown)).toBeGreaterThan(0.25)
+    expect(lost / (lost + grown)).toBeLessThan(0.45)
+  })
+
+  it('repeats exactly from the same seed', () => {
+    const again = run('eighty').w
+    expect(again.people.count).toBe(p.count)
+    expect(again.ledger).toEqual(w.ledger)
+    expect(Buffer.from(again.people.genome.buffer).equals(Buffer.from(p.genome.buffer))).toBe(true)
+  })
+})
+
+describe('workload governor', () => {
+  it('holds the population near the configured maximum without removing anyone', () => {
+    const w = bareWorld({ seed: 'full', size: 200 })
+    w.config.maxPopulation = 420
+    let peak = 0
+    live(w, 100, undefined, () => { peak = Math.max(peak, w.people.count); w.history.pending.length = 0 })
+    expect(peak).toBeLessThan(420 * 1.12)
+    expect(w.people.count).toBeGreaterThan(420 * 0.7)
+    expect(w.ledger.removed).toBe(0)
+  })
+})

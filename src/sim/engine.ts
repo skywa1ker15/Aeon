@@ -2,6 +2,7 @@ import { DT, TICKS_PER_YEAR } from './constants.ts'
 import { hashInts, hashString, Rng } from './core/rng.ts'
 import { addConsequence, emitEvent, killPerson } from './history/log.ts'
 import type { Civ, Settlement, SimContext, System, World } from './types.ts'
+import { godSystem } from './god/system.ts'
 import { behaviourSystem } from './systems/behaviour.ts'
 import { chronicleSystem } from './systems/chronicle.ts'
 import { civilizationSystem } from './systems/civilization.ts'
@@ -30,6 +31,7 @@ export const PIPELINE: readonly System[] = [
   technologySystem, settlementsSystem, explorationSystem,
   civilizationSystem, politicsSystem, ideologySystem, cultureSystem, languageSystem, religionSystem,
   diplomacySystem, warfareSystem, geneticsSystem, chronicleSystem,
+  godSystem,
 ]
 
 const handlers = new Map<string, NonNullable<System['handlers']>[string]>()

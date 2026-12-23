@@ -1,0 +1,101 @@
+.pp { min-width: 0; font-size: var(--t-body); overflow-wrap: anywhere }
+.pp p { margin: 0 }
+.pp-head { display: grid; grid-template-columns: 136px 1fr; gap: var(--s4); align-items: center }
+.pp-portrait { width: 136px; height: 163px; object-fit: cover; border-radius: var(--r2); display: block; background: var(--surface-solid) }
+.pp-head > div { display: grid; gap: var(--s1); min-width: 0 }
+.pp-head h2 { margin: 0 0 var(--s1); font-size: var(--t-title); font-weight: 580; line-height: 1.15; text-wrap: balance }
+.pp-head p { color: var(--text-2) }
+.pp-head .pp-quiet { color: var(--text-3); margin-top: var(--s1) }
+.pp-deeds { list-style: none; margin: var(--s4) 0 0; padding: 0; display: grid; gap: var(--s1); color: var(--text) }
+.pp-tabs { margin: var(--s4) -10px var(--s4); padding-bottom: var(--s2); border-bottom: 1px solid var(--line) }
+.pp-lead { font-size: var(--t-body); color: var(--text); line-height: 1.5; max-width: 62ch }
+.pp-lead + .k-rows, .pp-lead + .pp-poles { margin-top: var(--s3) }
+.pp-story { display: grid; gap: var(--s3); color: var(--text-2); line-height: 1.55; max-width: 62ch }
+.pp-after { margin-top: var(--s3) }
+.pp-goal { margin-top: var(--s4); display: grid; gap: var(--s1) }
+.pp-wide { width: 100%; margin-top: var(--s3) }
+.pp-poles + .k-note, .pp-lead + .k-note { margin-top: var(--s3) }
+
+.pp-gauge { display: grid; grid-template-columns: 6.5rem 1fr 6.6rem; align-items: center; gap: var(--s3); padding: 5px 0 }
+.pp-gauge > span:first-child { color: var(--text-2) }
+.pp-gauge > span:last-child { font-size: var(--t-small); color: var(--text-2) }
+.pp-gauge i { height: 5px; border-radius: 3px; background: rgb(236 233 226 / .12); overflow: hidden }
+.pp-gauge i b { display: block; height: 100%; border-radius: 3px; background: var(--sun); transition: width .3s var(--ease) }
+.pp-gauge i b[data-low] { background: var(--bad) }
+
+.pp-poles { display: grid; grid-template-columns: minmax(0, 1fr) 34% minmax(0, 1fr); align-items: center; gap: var(--s3); padding: 6px 0; font-size: var(--t-small); line-height: 1.25; color: var(--text-3) }
+.pp-poles > span { overflow-wrap: normal }
+.pp-poles > span:first-child { text-align: right }
+.pp-poles[data-side='low'] > span:first-child, .pp-poles[data-side='high'] > span:last-child { color: var(--text) }
+.pp-poles i { position: relative; height: 13px; background: linear-gradient(var(--line-strong), var(--line-strong)) center / 100% 1px no-repeat, linear-gradient(var(--line-strong), var(--line-strong)) center / 1px 9px no-repeat }
+.pp-poles i b { position: absolute; top: 50%; width: 11px; height: 11px; border-radius: 50%; background: var(--sun); transform: translate(-50%, -50%) }
+
+.pp-traits { margin-top: var(--s4) }
+.pp-traits h4 { margin: 0 0 var(--s1); font-size: var(--t-body); font-weight: 560 }
+.pp-trait { display: grid; grid-template-columns: 7.6rem 1fr 5.4rem; align-items: center; gap: var(--s3); padding: 4px 0; font-size: var(--t-small); color: var(--text-2) }
+.pp-trait > span:last-child { font-variant-numeric: tabular-nums }
+.pp-trait i { position: relative; height: 14px; background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat }
+.pp-trait i > * { position: absolute; top: 50%; transform: translateY(-50%); text-decoration: none }
+.pp-trait u { height: 6px; border-radius: 3px; background: rgb(236 233 226 / .16) }
+.pp-trait s { width: 1px; height: 14px; background: var(--text-2) }
+.pp-trait b { width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: var(--sun) }
+
+.pp-memories, .pp-ties { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3) }
+.pp-memories small, .pp-ties small { color: var(--text-3); font-size: var(--t-small) }
+.pp-ties li { display: grid; grid-template-columns: 40px 1fr; gap: var(--s3); align-items: center }
+.pp-face { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; display: block; background: var(--surface-raised) }
+.pp-events { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2) }
+.pp-events li { display: grid; grid-template-columns: 5.2rem 1fr; gap: var(--s3) }
+.pp-events time { color: var(--text-3); font-variant-numeric: tabular-nums }
+
+/* Family tree */
+.pt { display: grid; gap: var(--s3) }
+.pt-tree { min-width: 0 }
+.pt-upper { position: relative; animation: pt-in .24s var(--ease) }
+@keyframes pt-in { from { opacity: 0 } }
+.pt-upper svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible }
+.pt-upper svg path { fill: none; stroke: var(--line-strong); stroke-width: 1 }
+.pt-spot { position: absolute; transform: translateX(-50%); display: flex; justify-content: center }
+.pt-node { appearance: none; background: none; border: 0; padding: 0; margin: 0; font: inherit; color: var(--text); cursor: pointer; max-width: 100%; border-radius: var(--r1) }
+.pt-node small { color: var(--text-3); font-size: var(--t-small); line-height: 1.2; white-space: nowrap }
+.pt-node[data-gone] .pt-name { color: var(--text-2) }
+.pt-node[data-self] { cursor: default }
+.pt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; text-decoration: underline transparent; text-underline-offset: 3px; transition: text-decoration-color .16s var(--ease) }
+.pt-node:not([data-self]):hover .pt-name { text-decoration-color: var(--sun) }
+.pt-face { display: grid; justify-items: center; font-size: var(--t-small); line-height: 1.25 }
+.pt-frame { display: block; border-radius: 50%; overflow: hidden; margin-bottom: 5px; outline: 3px solid var(--surface-solid) }
+.pt-frame img { width: 100%; height: 100%; object-fit: cover; display: block }
+.pt-node[data-gone] .pt-frame img { filter: grayscale(.7) brightness(.82) }
+.pt-self .pt-frame { outline: 1.5px solid var(--sun); outline-offset: 2px; background: var(--surface-solid) }
+.pt-self .pt-node { font-size: var(--t-body); font-weight: 560 }
+.pt-self .pt-node small { font-weight: 400 }
+.pt-siblings { position: absolute; left: 0; width: 33%; display: grid; grid-auto-rows: 36px; justify-items: end }
+.pt-line { display: grid; font-size: var(--t-small); line-height: 1.2; min-width: 0; min-height: 28px; align-content: center }
+.pt-siblings .pt-line { text-align: right; justify-items: end }
+.pt-siblings > div { min-width: 0; max-width: 100% }
+.pt-more { font-size: var(--t-small); color: var(--text-2); min-height: 28px }
+.pt-blank { color: var(--text-3); font-size: var(--t-small); text-align: center; line-height: 1.25; max-width: 6.5em }
+.pt-kids { list-style: none; margin: 0; padding: var(--s2) 0 0; position: relative }
+.pt-kids::before { content: ''; position: absolute; top: 0; left: 0; width: 50%; border-top: 1px solid var(--line-strong) }
+.pt-kids > li { position: relative; display: grid; grid-template-columns: 42% 1fr; gap: var(--s3); padding: 5px 0 5px 18px; min-height: 40px; align-items: start }
+.pt-kids > li::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--line-strong) }
+.pt-kids > li:first-child::before { top: calc(-1 * var(--s2)) }
+.pt-kids > li:last-child::before { bottom: calc(100% - 22px) }
+.pt-kids > li::after { content: ''; position: absolute; left: 0; top: 22px; width: 14px; border-top: 1px solid var(--line-strong) }
+.pt-kid { min-width: 0 }
+.pt-kid .pt-line { grid-template-columns: 32px minmax(0, 1fr); column-gap: 10px; text-align: left; width: 100% }
+.pt-kid .pt-frame { grid-row: 1 / 3; margin: 0; outline: 0 }
+.pt-kid .pt-name { align-self: end }
+.pt-grand { display: flex; flex-wrap: wrap; gap: 2px var(--s3); min-width: 0; border-left: 1px solid var(--line-strong); padding-left: var(--s3) }
+.pt-grand > span { min-width: 0; max-width: 100% }
+.pt-grand .pt-line { text-align: left }
+.pt-actions { display: flex; flex-wrap: wrap; gap: var(--s2) }
+
+@media (max-width: 420px) {
+  .pp-head { grid-template-columns: 108px 1fr }
+  .pp-portrait { width: 108px; height: 130px }
+  .pp-gauge { grid-template-columns: 5.6rem 1fr 6.2rem; gap: var(--s2) }
+  .pp-poles { grid-template-columns: 5.9rem 1fr 5.9rem; gap: var(--s2) }
+  .pp-trait { grid-template-columns: 7rem 1fr 5rem; gap: var(--s2) }
+}
+@media (prefers-reduced-motion: reduce) { .pt-upper { animation: none } .pp-gauge i b, .pt-name { transition: none } }

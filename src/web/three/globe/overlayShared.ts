@@ -2,10 +2,10 @@
 import * as THREE from 'three'
 
 /** Drawn after the planet, from the ground up. */
-export const ORDER = { territory: 10, hazards: 11, veil: 12, lines: 13, traffic: 14, rings: 15, marks: 16, labels: 17 } as const
+export const ORDER = { territory: 10, hazards: 11, lines: 12, traffic: 13, marks: 14, veil: 15, rings: 16, labels: 17 } as const
 
 /** Restrained signal colours (sRGB), matched to the interface tokens. */
-export const TONE = { sun: 0xdfa45c, bone: 0xece9e2, ember: 0xd9674a, water: 0x9cc3d2, ink: 0x101312, road: 0xe6cfa2, path: 0xd8e0cf } as const
+export const TONE = { sun: 0xdfa45c, bone: 0xece9e2, ember: 0xd9674a, water: 0x9cc3d2, ink: 0x101312, road: 0xd9b67e, path: 0xd8e0cf } as const
 
 /** One object shared by reference between all overlay materials, so each value is written once per frame. */
 export function createSharedUniforms() {
@@ -43,8 +43,10 @@ float noise3(vec3 p) {
   return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
-/** Anti-aliased repeating line: t in periods, w = share of the period that is ink. */
-float stripe(float t, float w) { float d = abs(fract(t) - 0.5) * 2.0, a = max(fwidth(t) * 2.0, 1e-5); return (1.0 - smoothstep(w - a, w + a, d)) * (1.0 - smoothstep(0.5, 1.2, fwidth(t))); }`
+/** Anti-aliased repeating line centred on whole t; w = share of the period that is ink. */
+float stripe(float t, float w) { float d = abs(fract(t + 0.5) - 0.5) * 2.0, a = max(fwidth(t) * 2.0, 1e-5); return (1.0 - smoothstep(w - a, w + a, d)) * (1.0 - smoothstep(0.5, 1.2, fwidth(t))); }
+/** Stripes that stay fixed to the ground and thin out by whole octaves as the camera rises. lod = log2 of the wanted period. */
+float groundStripe(float t, float lod, float w) { float o = floor(lod); return mix(stripe(t * exp2(-o), w), stripe(t * exp2(-o - 1.0), w * 0.7), smoothstep(0.35, 0.65, lod - o)); }`
 /** Three's own output steps: they do nothing inside a composer and convert when drawing straight to the screen. */
 export const GLSL_OUTPUT = /* glsl */ `
 #include <tonemapping_fragment>
@@ -74,6 +76,11 @@ export function writeColor(out: Uint8Array, at: number, hex: number, alpha = 1):
   out[at + 2] = Math.round(scratch.b * 255)
   out[at + 3] = Math.round(Math.max(0, Math.min(1, alpha)) * 255)
 }
+const bytes = new Uint8Array(4), word = new Uint32Array(bytes.buffer)
+/** The same colour as one 32-bit word. */
+export function packColor(hex: number, alpha = 1): number { writeColor(bytes, 0, hex, alpha); return word[0]! }
+/** Replaces the alpha byte of a packed colour. */
+export function withAlpha(packed: number, alpha: number): number { word[0] = packed; bytes[3] = Math.max(0, Math.min(255, Math.round(alpha * 255))); return word[0]! }
 const other = new THREE.Color()
 /** Blend of two sRGB hex colours in linear light. */
 export function mixHex(a: number, b: number, t: number): number {

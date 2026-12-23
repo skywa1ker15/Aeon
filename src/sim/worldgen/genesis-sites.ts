@@ -1,7 +1,8 @@
 /** Where the first people stand: habitability survey, landmasses, and the spread of groups and bands. */
 import { BIOMES, WATER_NONE } from '../constants.ts'
+import type { Biome } from '../constants.ts'
 import { cellSizeKm, hasFreshWater, isCoastal, ruggedness } from '../core/geo.ts'
-import { clamp01, gaussian, smoothstep } from '../core/dmath.ts'
+import { clamp01, gaussian, pow, smoothstep } from '../core/dmath.ts'
 import { cellsWithin, eachNeighbor } from '../core/grid.ts'
 import { gameAt } from '../systems/ecology.ts'
 import type { Rng } from '../core/rng.ts'
@@ -77,8 +78,9 @@ export const ISOLATION = 0.63
 export interface CoreRequest { people: number; /** Truly isolated from all other groups. */ stray: boolean }
 
 /**
- * Picks one home cell per group. Weights are habitability cubed, the scenario's bias and the
- * spacing its layout asks for, so good land is likely but never certain.
+ * Picks one home cell per group. Weights combine habitability, the scenario's bias and the spacing
+ * its layout asks for. How picky the first people were differs from world to world: some sit in the
+ * best country, others were caught in cold, dry or poor places.
  */
 export function chooseCores(w: World, s: Survey, rng: Rng, layout: Layout, bias: Bias, groups: CoreRequest[]): number[] {
   const p = w.planet
@@ -87,6 +89,9 @@ export function chooseCores(w: World, s: Survey, rng: Rng, layout: Layout, bias:
   const everyone = groups.reduce((sum, g) => sum + g.people, 0)
   const near = new Float32Array(n).fill(Infinity)
   const weights = new Float32Array(n)
+  const pickiness = rng.range(1.2, 3)
+  const looks = Math.round(pickiness)
+  const appeal = Float32Array.from(s.hab, (h) => (h > 0 ? pow(h, pickiness) : 0))
   const chosen: number[] = []
   const used = new Set<number>()
   let last = -1
@@ -105,7 +110,7 @@ export function chooseCores(w: World, s: Survey, rng: Rng, layout: Layout, bias:
     for (let c = 0; c < n; c++) weights[c] = s.hab[c]! > 0 ? weigh(c) : 0
     let best = -1, bestScore = -1
     // A few looks around, keeping the place with the most plants, water and game.
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < looks; i++) {
       const c = rng.weighted(weights)
       if (c < 0) return -1
       const game = gameAt(w, c, false) + (s.coast[c] ? gameAt(w, c, true) : 0)
@@ -116,13 +121,12 @@ export function chooseCores(w: World, s: Survey, rng: Rng, layout: Layout, bias:
   }
 
   for (const g of groups) {
-    const h3 = (c: number): number => s.hab[c]! * s.hab[c]! * s.hab[c]!
     const need = 2 * (layout === 'cluster' || layout === 'chain' ? everyone : g.people)
     const roomy = (c: number): boolean => s.masses[s.mass[c]!]!.capacity >= need
-    let c = draw((x) => (roomy(x) ? h3(x) * bias(p, s, x) * spacing(x, g.stray) : 0))
-    if (c < 0) c = draw((x) => h3(x) * spacing(x, g.stray))
-    if (c < 0) c = draw((x) => (near[x]! < 4 * step ? 0 : h3(x) / (1 + (chosen.length ? near[x]! / step : 0))))
-    if (c < 0) c = draw((x) => (chosen.includes(x) ? 0 : h3(x)))
+    let c = draw((x) => (roomy(x) ? appeal[x]! * bias(p, s, x) * spacing(x, g.stray) : 0))
+    if (c < 0) c = draw((x) => appeal[x]! * spacing(x, g.stray))
+    if (c < 0) c = draw((x) => (near[x]! < 4 * step ? 0 : appeal[x]! / (1 + (chosen.length ? near[x]! / step : 0))))
+    if (c < 0) c = draw((x) => (chosen.includes(x) ? 0 : appeal[x]!))
     if (c < 0) throw new Error('Genesis: the planet has no free land for the first people')
     chosen.push(c)
     used.add(s.mass[c]!)
@@ -156,6 +160,8 @@ export function placeBands(w: World, s: Survey, rng: Rng, core: number, count: n
   return cells
 }
 
+const COUNTRY: Partial<Record<Biome, string>> = { alpine: 'high alpine country', ice: 'permanent ice', wetland: 'marshland' }
+
 /** Plain description of a cell from its real properties. */
 export function describeSite(w: World, s: Survey, cell: number): string {
   const p = w.planet
@@ -163,5 +169,6 @@ export function describeSite(w: World, s: Survey, cell: number): string {
   const river = p.river[cell]!
   const water = river > 0.5 ? (river >= 100 ? ' beside a great river' : ' beside a river') : s.fresh[cell] ? ' on a lake shore' : ''
   const coast = s.coast[cell] ? (water ? ', close to the sea' : ' on the coast') : ''
-  return `${BIOMES[p.biome[cell]!]!.replaceAll('_', ' ')}${water}${coast} at ${Math.abs(lat)}° ${lat < 0 ? 'south' : 'north'}`
+  const biome = BIOMES[p.biome[cell]!]!
+  return `${COUNTRY[biome] ?? biome.replaceAll('_', ' ')}${water}${coast} at ${Math.abs(lat)}° ${lat < 0 ? 'south' : 'north'}`
 }

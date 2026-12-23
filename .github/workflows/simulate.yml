@@ -1,0 +1,96 @@
+# Moves the shared world forward, saves it to the world-data branch and updates the website.
+name: Advance the world
+
+on:
+  schedule:
+    # Every three hours. Minute 17 avoids the start of the hour, when GitHub delays schedules most.
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      years:
+        description: 'Years to simulate now. Empty: as many as the elapsed time calls for.'
+        type: string
+        required: false
+      seed:
+        description: 'First run only: seed of the new world. Empty: a random one.'
+        type: string
+        required: false
+      world_name:
+        description: 'First run only: name of the new world. Empty: chosen for you.'
+        type: string
+        required: false
+      burn_in:
+        description: 'First run only: years to simulate before the world is first shown.'
+        type: string
+        required: false
+
+permissions: {}
+
+# One writer at a time. "queue: max" keeps every waiting run; the default would silently
+# cancel a waiting owner command as soon as the next scheduled run arrives.
+concurrency:
+  group: aeon-world
+  queue: max
+
+jobs:
+  world:
+    name: Simulate and save
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    outputs:
+      reason: ${{ steps.run.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      # The runner has no dependencies, so there is nothing to install here.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - id: run
+        run: bash scripts/ci/simulate.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER: ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }}
+          YEARS: ${{ inputs.years }}
+          SEED: ${{ inputs.seed }}
+          WORLD_NAME: ${{ inputs.world_name }}
+          BURN_IN: ${{ inputs.burn_in }}
+
+  # Pushes made with the workflow's own token never start other workflows, so the site is deployed from here.
+  site:
+    name: Website
+    needs: world
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+
+  report:
+    name: Report
+    needs: [world, site]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - run: bash scripts/ci/incident.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORLD_RESULT: ${{ needs.world.result }}
+          SITE_RESULT: ${{ needs.site.result }}
+          REASON: ${{ needs.world.outputs.reason }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

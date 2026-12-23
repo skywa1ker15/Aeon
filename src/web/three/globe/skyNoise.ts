@@ -77,7 +77,8 @@ export function bakeNoise(seed: number, size: number): THREE.Data3DTexture {
     for (let o = 0, amp = 1; o < octaves; o++, amp *= 0.55) addOctave(f, size, 4 << o, amp, rng)
     return f
   }
-  const channels = [fractal(size > 32 ? 4 : 3), fractal(2), fractal(2), billows(size, size > 32 ? 9 : 6, rng)]
+  // No octave may have fewer than three samples per lattice cell: the gaps would show as a combed, furry grain.
+  const channels = [fractal(size > 32 ? 3 : 2), fractal(2), fractal(2), billows(size, size > 32 ? 9 : 6, rng)]
   const data = new Uint8Array(size ** 3 * 4)
   channels.forEach((ch, k) => {
     let mean = 0, sq = 0

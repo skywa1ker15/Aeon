@@ -1,21 +1,27 @@
-/** Ground heights of the globe as the overlays need them, plus grid lookups derived from the triangles. */
+/** The ground as the overlays need it, taken from the planet's own shape so lines and signs sit exactly on the drawn surface. */
 import type { Grid } from '../../../sim/core/grid.ts'
-import type { Planet } from '../../../sim/types.ts'
-import { hashArray } from './overlayShared.ts'
+import type { Planet, World } from '../../../sim/types.ts'
+import { cellPosition, refreshShape, type PlanetShape } from './planetShape.ts'
 
 /** Overlays float this far above the ground, in planet radii. */
 export const LIFT = 0.0012
-/** Vertical exaggeration of land relief. */
-const RELIEF = 6
 
-export interface GroundShape { planet: Planet; key: number; /** Radius of the visible surface (ground or sea) per cell. */ radius: Float32Array }
+export interface GroundShape { world: World; planet: Planet; form: PlanetShape; key: number; /** Surface radius at each cell centre, NaN until asked for. */ radius: Float32Array }
 
-export function groundKey(p: Planet): number { return hashArray(p.elevation, Math.round(p.seaLevel * 10) | 0) }
-export function createGroundShape(p: Planet, key = groundKey(p)): GroundShape {
-  const radius = new Float32Array(p.grid.count)
-  const scale = RELIEF / (p.radiusKm * 1000)
-  for (let c = 0; c < radius.length; c++) radius[c] = 1 + Math.max(p.elevation[c]! - p.seaLevel, 0) * scale
-  return { planet: p, key, radius }
+/** Current shape of a world; the same object is returned while the ground is unchanged. */
+export function groundOf(world: World, previous: GroundShape | null): GroundShape {
+  const form = refreshShape(world)
+  if (previous?.form === form && previous.world === world) return previous
+  // A sandbox sends a new world object for every step; the ground under it is usually the same.
+  const same = previous !== null && previous.key === form.key && previous.world.meta.seed === world.meta.seed && previous.radius.length === world.planet.grid.count
+  const radius = same ? previous.radius : new Float32Array(world.planet.grid.count).fill(NaN)
+  return { world, planet: world.planet, form, key: form.key, radius }
+}
+const at = { r: 0, set(x: number, y: number, z: number): void { this.r = Math.sqrt(x * x + y * y + z * z) } }
+export function radiusOf(shape: GroundShape, cell: number): number {
+  let r = shape.radius[cell]!
+  if (r !== r) { cellPosition(shape.world, cell, 0, at); r = shape.radius[cell] = at.r }
+  return r
 }
 
 const triangleCache = new WeakMap<Grid, Int32Array>()
