@@ -1,6 +1,7 @@
 /**
  * Contact sheet for surfaceSky: one tile per weather, over a plain landscape with houses and trees.
  *   src/web/dev/surfaceSky.html?tiles=noon,golden,storm&cols=2&w=960&h=540
+ * &with=surfaceTerrain,surfaceBuildings swaps the plain landscape for the real layers. &hint=1 applies the suggested exposure.
  */
 import * as THREE from 'three'
 import { bareWorld } from '../../../tests/helpers.ts'
@@ -8,7 +9,7 @@ import { Rng } from '../../sim/core/rng.ts'
 import { getState } from '../state/store.ts'
 import { createSurfaceSky } from '../three/surfaceSky.ts'
 import { surfaceSun } from '../three/view/weather.ts'
-import type { TerrainField, ViewContext } from '../three/types.ts'
+import type { Place, SceneLayer, SurfaceLayer, TerrainField, ViewContext } from '../three/types.ts'
 
 type Weather = ViewContext['weather']
 interface Tile extends Partial<Weather> { hour: number; az?: number; el?: number; dist?: number; time?: number; hazard?: 'wildfire' | 'eruption'; near?: boolean; snowy?: boolean; desert?: boolean; season?: number }
@@ -71,7 +72,9 @@ function stage(t: Tile, eye: THREE.Vector3): { scene: THREE.Scene } {
 }
 
 const info: unknown[] = []
-const draw = (name: string, i: number): void => {
+const others = q.get('with')?.split(',') ?? []
+const factories = import.meta.glob('../three/*.ts')
+const draw = async (name: string, i: number): Promise<void> => {
   const t = TILES[name]!, world = bareWorld({ level: 4 }), cell = world.settlements.get(1)!.cell
   if (t.desert) { world.planet.biome[cell] = 12; world.planet.moisture[cell] = 0.05 }
   if (t.snowy) world.planet.snow[cell] = 230
@@ -83,18 +86,29 @@ const draw = (name: string, i: number): void => {
     weather: { rain: t.rain ?? 0, snow: t.snow ?? 0, fog: t.fog ?? 0.05, wind: t.wind ?? 0.3, cloud: t.cloud ?? 0.2, storm: t.storm ?? 0, smoke: t.smoke ?? 0, ash: t.ash ?? 0 },
   }
   const sky = createSurfaceSky(), r = Math.PI / 180, az = (t.az ?? 35) * r, el = (t.el ?? 10) * r, dist = t.dist ?? 90
+  let place: Place = { world, cell, settlementId: 1, field, layout: { settlementId: 1, radius: 85, center: { x: 0, z: 0 }, buildings: [], roads: [], walls: null, fields: [], plazas: [] } }
+  const layers: SceneLayer[] = []
+  if (others.length) {
+    const [{ createTerrainField }, { layoutSettlement }] = await Promise.all([import('../three/terrainField.ts'), import('../three/settlementLayout.ts')])
+    const real = createTerrainField(world, cell)
+    place = { ...place, field: real, layout: layoutSettlement(world, 1, real) }
+    for (const n of others) layers.push(((await factories[`../three/${n}.ts`]!()) as Record<string, () => SceneLayer>)[`create${n[0]!.toUpperCase()}${n.slice(1)}`]!())
+  }
+  const height = (x: number, z: number): number => place.field.heightAt(x, z)
   camera.position.set(dist * Math.cos(el) * Math.cos(az), 0, dist * Math.cos(el) * Math.sin(az))
-  camera.position.y = Math.max(height(camera.position.x, camera.position.z) + 1.8, 3 + dist * Math.sin(el))
-  const { scene } = stage(t, camera.position)
-  if (t.hazard === 'wildfire' || t.hazard === 'eruption') camera.lookAt(0, 20, 0); else camera.lookAt(0, el < 0 ? 14 : 5, 0)
+  camera.position.y = Math.max(height(camera.position.x, camera.position.z) + 1.8, height(0, 0) + 3 + dist * Math.sin(el))
+  const { scene } = others.length ? { scene: new THREE.Scene() } : stage(t, camera.position)
+  if (t.hazard === 'wildfire' || t.hazard === 'eruption') camera.lookAt(0, 20, 0); else camera.lookAt(0, height(0, 0) + (el < 0 ? 14 : 5), 0)
   camera.updateMatrixWorld()
   sky.init(scene, camera, ctx)
   sky.setWorld(world, 1)
-  sky.setPlace({ world, cell, settlementId: 1, field, layout: { settlementId: 1, radius: 85, center: { x: 0, z: 0 }, buildings: [], roads: [], walls: null, fields: [], plazas: [] } })
+  sky.setPlace(place)
+  for (const l of layers) { l.init(scene, camera, ctx); l.setWorld(world, 1); (l as SurfaceLayer).setPlace(place) }
   // Let snow and smoke spread out, and for storms run until a stroke is bright.
   for (let k = 0; k < 400; k++) {
     ctx.time += 0.05
     sky.update(0.05, ctx, getState())
+    for (const l of layers) l.update(0.05, ctx, getState())
     if (k > 60 && (t.time !== -1 || (scene.userData['sky'] as { flash: number }).flash > 0.35)) break
   }
   if (t.hazard) { camera.lookAt(new THREE.Vector3().copy((scene.getObjectByName('surfaceSky')!.children[2] as THREE.DirectionalLight).position).multiplyScalar(600).setY(t.hazard === 'eruption' ? 300 : 60)); sky.update(0.01, ctx, getState()) }
@@ -108,11 +122,13 @@ const draw = (name: string, i: number): void => {
   renderer.render(scene, camera)
   renderer.getContext().finish()
   info.push([name, Math.round(performance.now() - t0), renderer.info.render.calls, ...[say.light, say.zenith, say.horizon].map((c) => c.toArray().map((v) => +v.toFixed(2)).join('/'))])
+  for (const l of layers) l.dispose()
   sky.dispose()
 }
 // One tile per task, so the page finishes loading first.
 let next = 0
 const step = (): void => {
-  if (next < names.length) { draw(names[next]!, next); next++; setTimeout(step, 30) } else Object.assign(window, { __INFO__: info, __READY__: true })
+  if (next < names.length) void draw(names[next]!, next++).catch((e: unknown) => console.error(e)).then(() => setTimeout(step, 30))
+  else Object.assign(window, { __INFO__: info, __READY__: true })
 }
 addEventListener('load', () => setTimeout(step, 30))

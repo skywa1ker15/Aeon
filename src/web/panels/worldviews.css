@@ -171,7 +171,6 @@
 .wv-causes button:not(.k-button):hover { background: var(--surface-raised); color: var(--text) }
 .wv-causes strong { font-weight: 560 }
 .wv-causes small { display: block; margin-top: 1px }
-.wv-causes .wv-more { margin-left: 0 }
 .wv-earlier { display: grid; justify-items: start; gap: var(--s3) }
 
 /* War */

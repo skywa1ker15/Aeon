@@ -1,5 +1,6 @@
 /** Pieces every globe overlay shares: draw order, uniforms, GLSL helpers and colours. */
 import * as THREE from 'three'
+import { createNoiseTexture } from './planetNoise.ts'
 
 /** Drawn after the planet, from the ground up. */
 export const ORDER = { territory: 10, hazards: 11, lines: 12, traffic: 13, marks: 14, veil: 15, rings: 16, labels: 17 } as const
@@ -15,6 +16,8 @@ export function createSharedUniforms() {
     uPull: { value: 0.012 },
     /** Camera height above the mean surface, in planet radii. */
     uAlt: { value: 2 },
+    /** The planet's noise block, for its coastline and the paper of the veil. */
+    tNoise: { value: createNoiseTexture() },
   }
 }
 export type SharedUniforms = ReturnType<typeof createSharedUniforms>
@@ -37,12 +40,6 @@ export const GLSL_FRAGMENT = /* glsl */ `
 uniform float uDpr, uTime, uAlt; uniform vec3 uSun;
 float limb(vec3 p) { return smoothstep(0.02, 0.2, dot(normalize(p), normalize(cameraPosition - p))); }
 float daylight(vec3 n) { return smoothstep(-0.2, 0.3, dot(n, uSun)); }
-float hash31(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
-float noise3(vec3 p) {
-  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
-             mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-}
 /** Anti-aliased repeating line centred on whole t; w = share of the period that is ink. */
 float stripe(float t, float w) { float d = abs(fract(t + 0.5) - 0.5) * 2.0, a = max(fwidth(t) * 2.0, 1e-5); return (1.0 - smoothstep(w - a, w + a, d)) * (1.0 - smoothstep(0.5, 1.2, fwidth(t))); }
 /** Stripes that stay fixed to the ground and thin out by whole octaves as the camera rises. lod = log2 of the wanted period. */

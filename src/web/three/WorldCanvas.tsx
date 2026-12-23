@@ -14,7 +14,10 @@ export function WorldCanvas({ paused = false }: { paused?: boolean }) {
     canvas.tabIndex = 0
     canvas.setAttribute('role', 'application')
     canvas.setAttribute('aria-label', LABEL)
-    canvas.style.cssText = 'display:block;width:100%;height:100%;opacity:0;transition:opacity 1.2s ease-out;outline-offset:-3px;cursor:grab'
+    canvas.style.cssText = 'display:block;width:100%;height:100%;opacity:0;transition:opacity 1.2s ease-out;outline:none;outline-offset:-2px;cursor:grab'
+    // A full-window ring is only useful to someone arriving with the Tab key.
+    canvas.addEventListener('focus', () => { if (canvas.matches(':focus-visible')) canvas.style.outline = '2px solid rgb(236 233 226 / 0.45)' })
+    for (const type of ['blur', 'pointerdown', 'keydown'] as const) canvas.addEventListener(type, () => { canvas.style.outline = 'none' })
     canvas.addEventListener('sceneready', () => { canvas.style.opacity = '1' }, { once: true })
     host.current!.append(canvas)
     try {

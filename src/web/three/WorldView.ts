@@ -145,7 +145,8 @@ export class WorldView {
     this.resize.observe(canvas)
     const o = { signal: this.off.signal }
     document.addEventListener('visibilitychange', () => { this.last = 0 }, o)
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.jobs = [] }, o)
+    // Everything is freed while the context is gone, when that costs nothing, and built again when it returns.
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.clear() }, o)
     canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.rebuild() }, o)
     ;(window as unknown as Record<string, unknown>)['__AEON_VIEW__'] = this.stats
     current = this
@@ -282,18 +283,21 @@ export class WorldView {
     this.size.stale = true
     if (!same) this.rebuild()
   }
-  /** Throws away everything on the graphics card and builds it again in place. */
-  private rebuild(): void {
+  private clear(): void {
     this.epoch++
     this.jobs = []
     this.busy = false
     this.film.dispose()
-    this.film = new Film(this.renderer, this.quality)
-    this.measure()
     this.globe.clear()
     this.surface.clear()
     this.place = null
     this.placeKey = 0
+  }
+  /** Throws away everything on the graphics card and builds it again in place. */
+  private rebuild(): void {
+    this.clear()
+    this.film = new Film(this.renderer, this.quality)
+    this.measure()
     if (!this.started) return
     this.transit = { from: 'globe', to: this.level, cell: this.cell, phase: 'hold', t: 0, seconds: 1.6, settled: 0 }
     this.queueLevel(this.level, this.cell)

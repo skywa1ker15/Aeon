@@ -65,7 +65,7 @@ export interface Dress {
 }
 
 const c1 = new THREE.Color(), c2 = new THREE.Color()
-const NATURAL: Partial<Record<LayerName, number>> = { daub: 0xb39a76, mudbrick: 0xa67c54, planks: 0x86694c, logs: 0x7a5a3e, rubble: 0x948e82, ashlar: 0xb8ac92, brick: 0x99513b, concrete: 0xa5a29a, hide: 0x9f7f5b, metal: 0x8a9096, thatch: 0xa38d5c, tile: 0x93604a, shingle: 0x6b6054 }
+const NATURAL: Partial<Record<LayerName, number>> = { daub: 0xb39a76, mudbrick: 0xb08a62, planks: 0x86694c, logs: 0x7a5a3e, rubble: 0x948e82, ashlar: 0xb8ac92, brick: 0x84503f, concrete: 0xa5a29a, hide: 0x9f7f5b, metal: 0x8a9096, thatch: 0x9a8862, tile: 0x93604a, shingle: 0x6b6054 }
 const part = (seed: number, k: number): number => (hashInts(seed, k) & 0xffff) / 65536
 
 /** Materials from what people here can make, what the land offers and how rich the household is. */
@@ -94,6 +94,7 @@ export function dress(b: PlacedBuilding, set: Setting): Dress {
   else if (set.knows('kiln') || set.knows('brickmaking') || tier >= 3) top = set.cold || set.rocky ? 'shingle' : home && rich < 0.3 && tier <= 3 ? 'thatch' : 'tile'
   else top = set.wooded && v < 0.5 ? 'shingle' : 'thatch'
   if (roof === 'thatch' && tier <= 3 && home) top = 'thatch'
+  if (name === 'factory') top = 'shingle'
 
   const data = new Float32Array(16)
   const put = (at: number, natural: number, culture: number, k: number, light: number, w: number): void => {
@@ -107,6 +108,9 @@ export function dress(b: PlacedBuilding, set: Setting): Dress {
   // Kilns never burn two loads alike: tiles run from ochre to brown.
   if (top === 'tile') { const h = part(b.seed, 8); data[5]! *= 0.88 + h * 0.4; data[6]! *= 0.85 + h * 0.5 }
   put(8, set.style.trim, tier >= 5 ? 0xe4e0d6 : set.style.trim, tier >= 5 ? 0.6 : 0, 0.85 + part(b.seed, 4) * 0.35, wear)
+  // Straw silvers with age.
+  if (top === 'thatch') { c1.setRGB(data[4]!, data[5]!, data[6]!).lerp(c2.setRGB(0.21, 0.19, 0.155), wear * 0.6); data[4] = c1.r; data[5] = c1.g; data[6] = c1.b }
+  if (wall === 'brick') { const h = part(b.seed, 9); data[1]! *= 0.88 + h * 0.45; data[2]! *= 0.84 + h * 0.55 }
   data[12] = part(b.seed, 5)
   data[13] = set.inhabited
 
@@ -124,7 +128,7 @@ export function dress(b: PlacedBuilding, set: Setting): Dress {
   switch (name) {
     case 'house': { const floors = Math.max(1, Math.round((b.h - 3) / 2.7)); form = formKey(name, roof, Math.min(5, tier), floors, variant); height = 3 + floors * 2.7; smoke = tier >= 2 ? 'chimney' : 'hearth'; break }
     case 'hut': form = formKey(name, roof, Math.min(1, tier), 1, variant); smoke = 'hearth'; break
-    case 'apartment': { const n = Math.max(3, Math.round((b.h - 1.5) / 3)), q = n <= 6 ? n : n <= 9 ? 8 : n <= 13 ? 12 : 16; form = formKey(name, roof, tier >= 5 && q < 8 ? 5 : tier, q, variant); height = q * 3 + 1.5; smoke = tier === 4 ? 'chimney' : 'none'; break }
+    case 'apartment': { const n = Math.max(3, Math.round((b.h - 1.5) / 3)), q = n <= 6 ? n : [8, 10, 13, 17].reduce((a, k) => (Math.abs(k - n) < Math.abs(a - n) ? k : a), 8); form = formKey(name, roof, tier >= 5 && q < 8 ? 5 : tier, q, b.seed % 3); height = q * 3 + 1.5; smoke = tier === 4 ? 'chimney' : 'none'; break }
     case 'mill': {
       let wet = false
       for (let r = 4; r < 24 && !wet; r += 4) wet = set.field.waterAt(b.x + Math.cos(b.rot) * r, b.z - Math.sin(b.rot) * r) > -1e6

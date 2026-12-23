@@ -364,7 +364,7 @@ function close(ctx: SimContext, d: Disease, s: Settlement, o: Outbreak): void {
   if (!o.eventId) return
   const seasons = ctx.tick - o.startTick
   ctx.consequence(o.eventId, `In ${s.name} ${people(o.cases)} fell ill and ${o.deaths} died over ${seasons} seasons.`)
-  if (o.deaths < 8 && o.cases < 120) return
+  if (o.deaths < Math.max(8, 0.03 * s.population) && o.cases < 200) return
   const immune = immuneCount(ctx, d, s)
   ctx.emit({
     type: 'epidemic', importance: o.deaths >= 25 ? 2 : 1, title: `${Called(d)} dies down in ${s.name}`,
@@ -376,7 +376,7 @@ function close(ctx: SimContext, d: Disease, s: Settlement, o: Outbreak): void {
 
 function pandemic(ctx: SimContext, d: Disease): void {
   const { w } = ctx, wave = d.wave
-  if (!wave || wave.pandemicId || !wave.eventId || isSlow(d) || wave.cases < 0.12 * w.people.count || wave.deaths < 0.015 * w.people.count) return
+  if (!wave || wave.pandemicId || !wave.eventId || isSlow(d) || wave.cases < 0.15 * w.people.count || wave.deaths < 0.025 * w.people.count) return
   const now = d.outbreaks!.filter((o) => ctx.tick - o.startTick < 24)
   if (now.length < 4) return
   const places = now.map((o) => w.settlements.must(o.settlementId)), cultures = new Set(places.map((s) => s.cultureId))

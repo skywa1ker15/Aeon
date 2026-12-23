@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { FLOATS, type QuadMesh } from './floraMesh.ts'
 import type { Batch } from './floraPlacement.ts'
-import type { Variant } from './floraTrees.ts'
+import { CLASS, type Variant } from './floraTrees.ts'
 
 /** Width of the geometry textures in texels; one vertex takes two. */
 const GEO_W = 4096
@@ -40,7 +40,7 @@ void floraTint(int v, float hue, float state, vec4 sea, vec4 clim) {
   vec4 p0 = pal(v, 0), p1 = pal(v, 1), p2 = pal(v, 2), p3 = pal(v, 3), p4 = pal(v, 4), p6 = pal(v, 6);
   float aut = clamp(sea.x * 2.2 - hue * 1.2, 0., 1.), h2 = fract(hue * 7.31), h3 = fract(hue * 13.7);
   vec3 a = mix(p0.rgb, mix(p2.rgb, p3.rgb, h2 * .7), aut), b = mix(p1.rgb, mix(p2.rgb, p3.rgb, .3 + h2 * .7), aut);
-  vec3 fresh = vec3(1.22, 1.24, .8);
+  vec3 fresh = vec3(1.2, 1.2, .82);
   a *= mix(vec3(1.), fresh, sea.w); b *= mix(vec3(1.), fresh, sea.w);
   float dry = clamp(clim.g * p6.x, 0., 1.);
   a = mix(a, mix(vec3(dot(a, vec3(.3, .6, .1))), p2.rgb, .65), dry * .8); b = mix(b, mix(vec3(dot(b, vec3(.3, .6, .1))), p3.rgb, .65), dry * .8);
@@ -110,12 +110,16 @@ const PLANT_MAIN = /* glsl */ `
   /* Leaves let light through, so only the depth of a crown lies in its own shadow. */
   if (isCard) fPush = min(1.5, hgt * .07);
   /* Trees inside a wood shade each other's lower halves. */
-  ao *= mix(1., mix(.58, 1., smoothstep(.05, .8, up)), crowd * .8);
+  ao *= mix(1., mix(.7, 1., smoothstep(.05, .8, up)), crowd * .8);
   floraTint(fV, hue, state, sea, clim);
+  if (isCard) vWood *= p6.z;
   vTex = vec3(g1.xy, layer);
   float dIn = mix(dist, dl, uLodIn);
   vMisc = vec4(ao, clim.r, 1. - smoothstep(uFade.z, uFade.w, dl), 1. - smoothstep(uFade.x, uFade.y, dIn));
-#ifndef FLORA_SHADOW
+#ifdef FLORA_SHADOW
+  /* A closed canopy still lets flecks of sun through to the forest floor. */
+  if (isCard && rnd > mix(.95, .42, crowd)) gone = true;
+#else
   if (vMisc.z <= 0. || vMisc.w >= 1.) gone = true;
 #endif
   if (gone) fP = vec3(0., -1e5, 0.);
@@ -162,9 +166,10 @@ float ditherNoise() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(
 /* t: brightness, leaf mask, leaf hue. */
 vec3 floraColor(vec3 t) { return mix(vWood, mix(vTintA, vTintB, clamp(t.b, 0., 1.)), clamp(t.g, 0., 1.)) * t.r * 1.32; }
 vec3 snowOn(vec3 c, float up, float detail) {
-  float s = smoothstep(.12, .62, up * .75 + detail * .5 - .25) * smoothstep(.08, .6, vMisc.y);
+  /* Needles and leaves hold broken patches, wood a clean line along its top. */
+  float s = smoothstep(mix(.12, .3, gLeaf), mix(.6, .95, gLeaf), up * .8 + detail * .5 - .25) * smoothstep(.08, .6, vMisc.y);
   gLeaf *= 1. - s;
-  return mix(c, vec3(.8, .85, .92), s * .94);
+  return mix(c, vec3(.8, .85, .92), s * .9);
 }
 `
 /** Leaves scatter light: wrapped diffuse plus a warm glow when the sun is behind them. */
@@ -182,7 +187,7 @@ void RE_Direct_Flora(const in IncidentLight directLight, const in vec3 geometryP
 `
 const AO = /* glsl */ `
   /* Light bounces between leaves many times, so shaded crowns stay readable. */
-  reflectedLight.indirectDiffuse *= fAo * mix(1., 1.4, gLeaf);
+  reflectedLight.indirectDiffuse *= fAo * mix(1.15, 1.5, gLeaf);
   reflectedLight.directDiffuse *= mix(.6, 1., fAo);
 `
 
@@ -292,8 +297,8 @@ float gLeaf = 1.;`)
     t = tx.rgb / max(tx.a, .02);
   }
   float straw = clamp(vMisc.z * 1.15 + uSeason[3].x * .55 + (t.b - .5) * .35 + (vMisc.w - .5) * .3, 0., 1.);
-  vec3 lush = mix(vec3(.052, .084, .02), vec3(.125, .16, .044), t.b) * mix(vec3(1.), vec3(1.12, 1.2, .8), uSeason[3].w);
-  diffuseColor.rgb = mix(lush, mix(vec3(.19, .148, .068), vec3(.33, .262, .132), t.b), straw * straw) * t.r * 1.2;
+  vec3 lush = mix(vec3(.056, .08, .025), vec3(.13, .155, .055), t.b) * mix(vec3(1.), vec3(1.12, 1.2, .8), uSeason[3].w);
+  diffuseColor.rgb = mix(lush, mix(vec3(.19, .158, .082), vec3(.32, .275, .16), t.b), straw * straw) * t.r * 1.2;
   float fAo = mix(vTex.z > 0. ? .62 : .4, 1., smoothstep(0., .7, vMisc.x));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.78, .83, .9), smoothstep(.1, .7, vMisc.y) * .85);
 `).replace('#include <normal_fragment_begin>', PLANT_NORMAL).replace('#include <lights_lambert_pars_fragment>', LIGHT_PARS).replace('#include <aomap_fragment>', AO)
@@ -320,13 +325,15 @@ export class GeometryTable {
 }
 export interface Frames { halfW: number; halfH: number; leafy: number; bare: number }
 const color = new THREE.Color()
+/** Twigs of white-barked trees are dark. */
+export const twigShade = (v: Variant): number => (v.cls === CLASS.DECIDUOUS && v.bark > 0xd00000 ? 0.16 : 1)
 export function createPalette(variants: readonly (Variant & { buried?: number })[]): THREE.DataTexture {
   const n = variants.length, d = new Float32Array(n * PAL_ROWS * 4)
   variants.forEach((v, i) => {
     const put = (row: number, hex: number, w: number): void => { color.setHex(hex); d.set([color.r, color.g, color.b, w], (row * n + i) * 4) }
     put(0, v.tint[0], v.cls); put(1, v.tint[1], v.height); put(2, v.tint[2], v.lod); put(3, v.tint[3], v.twig); put(4, v.bark, v.flex)
     d.set([v.radius, v.height / 2, 0, -1], (5 * n + i) * 4)
-    d.set([v.dry, v.buried ?? 0, 0, 0], (6 * n + i) * 4)
+    d.set([v.dry, v.buried ?? 0, twigShade(v), 0], (6 * n + i) * 4)
   })
   return floatTexture(d, n, PAL_ROWS)
 }

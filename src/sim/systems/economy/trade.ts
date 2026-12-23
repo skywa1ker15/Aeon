@@ -121,9 +121,9 @@ function serviceRoute(season: Season, route: TradeRoute, routes: Map<number, num
   }
   const ban = embargoed(w, a, b) ? treatyBetween(w, a.civId, b.civId, 'embargo') : undefined
   if (ban) { closeRoute(ctx, route, a, b, { title: `${a.name} and ${b.name} stopped trading`, cause: `An embargo forbade trade: ${ban.name}`, causes: [ban.eventId] }); return }
-  const siege = a.besiegedBy ? a : b.besiegedBy ? b : undefined
-  if (siege) { blockade(ctx, route, siege, siege === a ? b : a); return }
-  route.blockedBy = 0
+  // Warfare decides who blocks a route and says so; nothing moves until the way is clear again.
+  if (route.blockedBy && !w.wars.find((x) => x.endTick < 0 && (x.attackers.includes(route.blockedBy) || x.defenders.includes(route.blockedBy)))) route.blockedBy = 0
+  if (route.blockedBy || a.besiegedBy || b.besiegedBy) return
   // Bands wander, so their end of the path moves.
   const sea = Math.max(seamanship(a), seamanship(b))
   let near = route.path[route.path.length - 1] === b.cell
@@ -138,18 +138,6 @@ function serviceRoute(season: Season, route: TradeRoute, routes: Map<number, num
   }
   exchange(season, route, a, b, effort, routes)
   if (route.volume < 0.2 && ctx.tick - route.openedTick > 60) closeRoute(ctx, route, a, b)
-}
-
-function blockade(ctx: SimContext, route: TradeRoute, besieged: Settlement, other: Settlement): void {
-  const { w } = ctx, war = w.wars.get(besieged.besiegedBy)
-  const enemy = war ? (war.defenders.includes(besieged.civId) ? war.attackers[0] : war.defenders[0]) ?? 0 : 0
-  if (route.blockedBy) return
-  route.blockedBy = enemy || besieged.civId
-  ctx.emit({
-    type: 'blockade', importance: 2, title: `${besieged.name} was cut off from trade`, description: `Goods from ${other.name} could no longer reach ${besieged.name}.`,
-    cause: war ? `Enemy forces in the ${war.name} surrounded ${besieged.name}` : `${besieged.name} was under siege`, causes: [war?.eventId ?? 0], cell: besieged.cell, settlements: [besieged.id, other.id], civs: [besieged.civId, enemy],
-    consequences: [`${besieged.name} had to live from its stores`], key: `blockade:${besieged.id}:${besieged.besiegedBy}`, keyYears: 10,
-  })
 }
 
 /** Finds a way between two places, or null when there is none worth the effort. */
@@ -249,5 +237,5 @@ export function arrive(ctx: SimContext, payload: Record<string, unknown>): void 
   const host = civOf(w, to), foreign = from.civId !== to.civId
   const duty = margin * (foreign && host ? (host.laws.some((l) => l.law === 'protectionism') ? 0.25 : host.laws.some((l) => l.law === 'free_trade') ? 0.02 : 0.1) : 0.03)
   to.treasury += duty
-  if (!pay(ctx, c.traderId, margin - duty)) from.treasury += margin - duty
+  if (!pay(w, c.traderId, margin - duty)) from.treasury += margin - duty
 }

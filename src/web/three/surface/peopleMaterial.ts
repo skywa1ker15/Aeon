@@ -66,7 +66,13 @@ void figure(out vec3 p, out vec3 n) {
   float ax = abs(position.x), y = position.y;
   if (part == 0) {
     // Close-fitting clothes are the body itself, swollen a little.
-    if (ax < .25 && y < 1.06 && y > fit.z) p += n * (.006 + .016 * cut.z * smoothstep(1.02, .8, y) * smoothstep(fit.z - .04, fit.z + .1, y));
+    if (ax < .25 && y < 1.06 && y > fit.z) {
+      p += n * (.006 + .01 * cut.z);
+      // Trousers hang as a tube from the thigh; hide leggings are wrapped closer.
+      vec2 axis = vec2(sign(position.x) * .099, -.008), d = p.xz - axis;
+      float r = length(d), tube = mix(.062, .083, smoothstep(.3, .85, y)) + (wear.w > .5 ? .008 : -.006);
+      p.xz = axis + d * mix(1., max(r, tube) / max(r, 1e-4), smoothstep(.86, .74, y));
+    }
     if (y < fit.w && ax < .25) p += n * (n.y < -.6 ? 0. : .0065);
     #if LOD > 0
       if (topCover(position, cut.x, fit.y) > 0. && y > 1.) p += n * .015;
@@ -145,7 +151,7 @@ float soft(float d, float w) { return smoothstep(-w, w, d); }
 float bell(float x) { return exp(-x * x); }
 
 vec3 clothColor(vec3 base, vec3 accent, float pattern, float fabric, vec3 b, float edge, float seed) {
-  bool arm = abs(b.x) > .22;
+  bool arm = abs(b.x) > .22 && b.y > 1.3;
   // Coordinates that run along and around the cloth.
   float along = arm ? abs(b.x) : b.y, round = arm ? atan(b.y - 1.43, b.z + .02) * .055 : atan(b.x, b.z + .01) * .2;
   vec3 c = base * (.86 + .28 * noise3(b * 9. + seed * 40.));
@@ -154,17 +160,20 @@ vec3 clothColor(vec3 base, vec3 accent, float pattern, float fabric, vec3 b, flo
     // Hide: blotched, short fur.
     c = base * (.62 + .55 * noise3(b * vec3(26., 14., 26.) + seed * 90.) + .25 * noise3(b * 7. + seed * 13.));
     #if LOD == 0
-      gBump = noise3(vec3(round * 420., along * 90., 3.)) * .0016;
+      gBump = (noise3(vec3(round * 420., along * 90., 3.)) - .5) * .0016;
     #endif
     gRough = .95;
   } else {
     #if LOD == 0
-      float weave = sin(along * 2100.) * sin(round * 2100.) * .00022 / (1. + w * 1500.);
-      float folds = noise3(vec3(round * 34., along * 5., seed * 9.)) * .009 + noise3(vec3(round * 17. + along * 6., along * 9. - round * 8., seed * 5.)) * .005;
+      float weave = sin(along * 2100.) * sin(round * 2100.) * .0002 * (1. - smoothstep(.00025, .0007, w));
+      float folds = (noise3(vec3(round * 34., along * 5., seed * 9.)) - .5) * .009 + (noise3(vec3(round * 17. + along * 6., along * 9. - round * 8., seed * 5.)) - .5) * .005;
       gBump = weave + folds * (fabric > 1.5 ? .6 : 1.);
     #endif
     gRough = fabric > 1.5 ? .72 : .88;
   }
+  // The relief dies out where the coordinates start over: at the shoulder seam and down the back.
+  if (b.y > 1.3) gBump *= smoothstep(0., .014, abs(abs(b.x) - .22));
+  gBump *= arm ? smoothstep(0., .01, b.z < -.02 ? abs(b.y - 1.43) : 1.) : smoothstep(0., .014, b.z < 0. ? abs(b.x) : 1.);
   float band = 0.;
   if (pattern > .5 && pattern < 1.5) band = soft(edge - .012, w) * soft(.034 - edge, w);
   else if (pattern < 2.5) band = max(soft(edge - .010, w) * soft(.022 - edge, w), soft(edge - .034, w) * soft(.058 - edge, w));
@@ -204,11 +213,11 @@ vec3 face(vec3 skin, vec3 hairC, vec3 b, vec4 eye, float fem, float seed, float 
   float inEye = lid > 0. ? soft(hi - e.y, px * .7) * soft(e.y - lw, px * .7) * front : 0.;
   vec2 gaze = vec2(sin(floor(uTime * .45 + seed * 17.) * 12.9) * .0019, sin(floor(uTime * .45 + seed * 17.) * 7.7) * .0009);
   float r = length(vec2(b.x - sign(b.x) * .0318 - gaze.x, e.y - gaze.y - .0006));
-  vec3 ball = mix(vec3(.74, .70, .66), vec3(.62, .47, .42), smoothstep(.6, 1., abs(u)));
-  vec3 iris = eye.rgb * (.55 + .75 * smoothstep(.0022, .0052, r)) * (1. - .6 * smoothstep(.0052, .0067, r));
+  vec3 ball = mix(vec3(.60, .565, .53), vec3(.50, .37, .33), smoothstep(.6, 1., abs(u)));
+  vec3 iris = eye.rgb * (.4 + .6 * smoothstep(.0022, .0052, r)) * (1. - .6 * smoothstep(.0052, .0067, r));
   ball = mix(ball, iris, soft(.0067 - r, px * .5));
   ball = mix(ball, vec3(.012), soft(.0026 - r, px * .5));
-  ball += .75 * (1. - smoothstep(.0007, .0016 + px * .3, length(vec2(b.x - sign(b.x) * .0318 - gaze.x + .0019, e.y - gaze.y - .0024))));
+  ball += .5 * (1. - smoothstep(.0007, .0016 + px * .3, length(vec2(b.x - sign(b.x) * .0318 - gaze.x + .0019, e.y - gaze.y - .0024))));
   ball *= .62 + .38 * smoothstep(0., .0042, hi - e.y);
   c = mix(c, ball, inEye);
   gRough = mix(gRough, .12, inEye); gSkin *= 1. - inEye;
@@ -282,10 +291,11 @@ void shadeFigure() {
     }
   } else if (mat == ${MAT.cloth}) {
     vec4 s2 = look(slot, 2), s3 = look(slot, 3);
-    float edge = part == ${PART.skirt} ? b.y - f.hem : min(f.cover, abs(b.x) > .22 ? s5.y - abs(b.x) : 1.);
+    float edge = part == ${PART.skirt} ? b.y - f.hem : f.cover;
     c = clothColor(s2.rgb, s3.rgb, s2.w, fabric, b, edge, seed);
+    if (s6.w > .001 && b.y < 1.2) gBump *= smoothstep(0., .012, max(1.034 - b.y, b.y - 1.078));
     if (fabric > 1.5 && part == ${PART.top} && b.z > 0. && s6.x > .5) { float w = fwidth(b.x) + 1e-4; c *= 1. - .35 * soft(.0012 - abs(b.x - .008), w); }
-    if (b.y < 1.078 && b.y > 1.034 && abs(b.x) < .25 && s6.w > .001) {
+    if (b.y < 1.078 && b.y > 1.034 && s6.w > .001) {
       // Belt or sash.
       c = s6.w > .6 ? s3.rgb * (.85 + .3 * noise3(b * vec3(60., 160., 60.))) : vec3(.19, .115, .065) * (.8 + .4 * noise3(b * 50.));
       c *= smoothstep(0., .006, min(b.y - 1.034, 1.078 - b.y)) * .55 + .45; gRough = .7; gBump = 0.;
@@ -293,8 +303,10 @@ void shadeFigure() {
   } else if (mat == ${MAT.hair}) {
     vec4 s1 = look(slot, 1);
     #if LOD == 0
-      float swirl = s1.w > .66 ? noise3(b * 330.) : noise3(vec3(atan(b.x, b.z + .02) * 38. + b.y * 9. * s1.w, b.y * (9. + 60. * s1.w), 1.) * vec3(2.4, 1., 1.));
-      c = s1.rgb * (.5 + .95 * swirl); gBump = swirl * (s1.w > .66 ? .0032 : .0016);
+      float fine = 1. - smoothstep(.0008, .004, fwidth(b.y) + fwidth(b.x));
+      float swirl = s1.w > .66 ? noise3(b * 240.) : noise3(vec3(atan(b.x, b.z + .02) * 38. + b.y * 9. * s1.w, b.y * (9. + 60. * s1.w), 1.) * vec3(2.4, 1., 1.));
+      swirl = mix(.5, swirl, .25 + .75 * fine);
+      c = s1.rgb * (.55 + .85 * swirl); gBump = swirl * (s1.w > .66 ? .0028 : .0014) * fine;
       float tip = part == ${PART.hair} ? 0. : (noise3(vec3(b.x * 300., 1., b.z * 300.)) - .5) * .05;
       if (part == ${PART.longHair} && b.y < s9.y + tip) discard;
       if (part == ${PART.beard} && noise3(b * 520.) < .55 * smoothstep(.012, -.004, 1.606 - b.y)) discard;

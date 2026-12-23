@@ -591,13 +591,13 @@ function settle(world: World, s: Settlement, f: TerrainField, g: GroundPlan): Se
   }
 
   let spare = 5
-  const fill = (kind: Building, n: number, height?: (i: number) => number): void => {
+  const fill = (kind: Building, n: number, height?: (i: number, outside: boolean) => number): void => {
     const lots = g.by[kind] ?? []
-    for (let i = 0; i < Math.min(n, lots.length); i++) place(kind, lots[i]!, i, undefined, height?.(i))
+    for (let i = 0; i < Math.min(n, lots.length); i++) place(kind, lots[i]!, i, undefined, height?.(i, false))
     // A town with more of a kind than its queue holds builds on the plots kept free among the fields.
     for (let i = lots.length; i < n && spare < g.mosaic.length; spare += 6) {
       const m = g.mosaic[spare]!, [w, d] = SIZE[kind]
-      if (used.rect(m.x, m.z, w, d, m.rot, false)) { place(kind, { ...m, age: 0, street: -1, at: 0 }, i, undefined, height?.(i)); i++ }
+      if (used.rect(m.x, m.z, w, d, m.rot, false)) { place(kind, { ...m, age: 0, street: -1, at: 0 }, i, undefined, height?.(i, true)); i++ }
     }
   }
 
@@ -638,7 +638,7 @@ function settle(world: World, s: Settlement, f: TerrainField, g: GroundPlan): Se
     for (let i = 0; i < Math.min(hut + house, g.homes.length); i++) {
       if (i >= house) { place('hut', g.homes[i]!, i); continue }
       const u = unit(seedOf(3, i))
-      const floors = 1 + (knows('masonry') || knows('brickmaking') ? Math.min(2, Math.floor(u * (storeys + 0.6))) : 0)
+      const floors = 1 + (knows('masonry') || knows('brickmaking') ? Math.min(2, Math.floor(u * (storeys + 0.6) + (storeys > 1 && Math.hypot(g.homes[i]!.x - cx, g.homes[i]!.z - cz) < 120 ? 0.6 : 0))) : 0)
       place('house', g.homes[i]!, i, 6.6 + unit(seedOf(4, i)) * 2.6, 3 + floors * 2.7)
     }
   }
@@ -660,7 +660,7 @@ function settle(world: World, s: Settlement, f: TerrainField, g: GroundPlan): Se
   }
   if (!roaming) {
     const floors = knows('steel') && knows('electricity') ? (s.kind === 'metropolis' ? 14 : 9) : knows('steel') || knows('concrete') ? 5 : 3
-    fill('apartment', flats, (i) => Math.max(3, Math.round(floors * (0.65 + unit(seedOf(5, i)) * 0.6))) * 3 + 1.5)
+    fill('apartment', flats, (i, outside) => Math.max(3, Math.round((outside ? Math.min(5, floors) : floors) * (0.55 + unit(seedOf(5, i)) * 0.75))) * 3 + 1.5)
   }
   if (count('hearth') === 0 && s.population > 0 && knows('fire')) for (const h of hearths.length ? hearths.slice(0, 12) : [{ x: cx, z: cz }]) fixture('campfire', h.x, h.z, 0)
 

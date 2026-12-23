@@ -32,7 +32,7 @@ void main() {
     vHigh = 0.;
   } else {
     age = fract(uTime * (kind > 1.5 ? .011 : .021) + aKind.z);
-    float climb = kind > 1.5 ? pow(age, .8) : age * (.75 + .25 * age), grow = kind > 1.5 ? mix(170., 760., pow(age, .8)) : mix(34., 150., age);
+    float climb = kind > 1.5 ? pow(age, .8) : age * (.75 + .25 * age), grow = kind > 1.5 ? mix(170., 760., pow(age, .8)) : mix(46., 160., age);
     wide = tall = grow * s * (.8 + .5 * seed);
     float height = (kind > 1.5 ? 3600. : 420.) * s * climb;
     vHigh = climb;
@@ -83,7 +83,7 @@ void main() {
     vec3 normal = normalize(side * -n.x + up * n.y + fwd * n.z + (t.gbr - .5) * 1.3);
     vec3 albedo = ash ? vec3(.17, .155, .15) : mix(vec3(.2, .17, .15), vec3(.5, .47, .45), smoothstep(0., .5, vHigh));
     vec3 light = uSunLight * clamp(dot(normal, uLightDir) * .6 + .4, 0., 1.) + uFill * (.65 + .35 * normal.y);
-    vec3 glow = vec3(4.2, 1.55, .36) * uGlow * exp(-vHigh * (ash ? 7. : 8.)) * clamp(.7 - .6 * normal.y, .1, 1.3);
+    vec3 glow = vec3(4.2, 1.55, .36) * uGlow * exp(-vHigh * (ash ? 7. : 8.)) * clamp(.7 - .6 * normal.y, .1, 1.3) * (.25 + 1.5 * smoothstep(.3, .75, t.b * .6 + vPuff.y * .4));
     c = vec4((albedo * light + glow * albedo) * a, a);
   }
   vec3 left, added;

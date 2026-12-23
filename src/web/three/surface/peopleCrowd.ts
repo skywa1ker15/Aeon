@@ -217,9 +217,13 @@ export class Crowd {
     const count = sites.plazas.map(() => 0), dancing = this.festival && this.music
     while (i < people.length) {
       const size = Math.min(people.length - i, 2 + Math.floor(hash01(people[i]!.id, 23) * 4)), which = n % sites.plazas.length, plaza = sites.plazas[which]!, k = count[which]!++
-      const ring = dancing && which === 0 ? 7 : 0, r = Math.min(plaza.r * 1.7, 2.6 + ring + Math.sqrt(k) * 3.1), a = k * 2.39996 + which
-      const g: Group = { x: plaza.x + Math.cos(a) * r, z: plaza.z + Math.sin(a) * r, members: people.slice(i, i + size), seated: hash01(people[i]!.id, 24) < 0.4, r: 0.52 + size * 0.13, phase: hash01(people[i]!.id, 25), dance: dancing && n % 3 === 0 }
-      this.nav!.settle(g, 8)
+      const ring = dancing && which === 0 ? 7 : 0, wide = 2.6 + ring + Math.sqrt(k) * 3.1, full = wide > plaza.r * 1.6 + ring, home = people[i]!.home
+      // When the plaza is full, neighbours meet before their own doors.
+      const from = full ? home : plaza, r = full ? 3.5 + hash01(people[i]!.id, 26) * 5 : wide, a = full ? hash01(people[i]!.id, 27) * TAU : k * 2.39996 + which
+      const g: Group = { x: from.x + Math.cos(a) * r, z: from.z + Math.sin(a) * r, members: people.slice(i, i + size), seated: hash01(people[i]!.id, 24) < 0.4, r: 0.52 + size * 0.13, phase: hash01(people[i]!.id, 25), dance: dancing && !full && n % 3 === 0 }
+      // The first circles sit around real hearths and campfires.
+      const fire = g.dance ? undefined : sites.fires[n - Math.ceil(n / 3) * (dancing ? 1 : 0)]
+      if (fire) { g.x = fire.x; g.z = fire.z; g.seated = true; g.r = 1.25 + size * 0.09 } else this.nav!.settle(g, 8)
       g.members.forEach((m, j) => { m.group = g; m.place = j })
       i += size; n++
     }
@@ -272,6 +276,8 @@ export class Crowd {
       this.go(a, p.x, p.z, home.roof ? home.yaw + (h(2) - 0.5) * 2.2 : t + Math.PI, clip, tool, dwell)
     }
     const inside = (): void => { this.go(a, home.x, home.z, home.yaw + Math.PI, 'idle', '', 40); a.enter = true }
+    // An infant whom nobody can carry lies at home.
+    if (a.age < CARRIED_UNTIL) return home.roof ? inside() : door('sleepSide', '', 60)
     switch (a.stage) {
       case STAGE.sleep:
       case STAGE.shelter:
@@ -412,8 +418,9 @@ export class Crowd {
   /** Puts everyone where this hour finds them, some already on their way. */
   private settleAll(hour: number, wet: number): void {
     this.clock = hour
-    this.index()
-    for (const a of this.agents) {
+    this.near.fill(0)
+    for (let i = 0; i < this.agents.length; i++) {
+      const a = this.agents[i]!
       a.stage = this.stageOf(a, hour, wet)
       a.turn = Math.floor(hash01(a.id, 5) * 40)
       this.choose(a)
@@ -430,6 +437,8 @@ export class Crowd {
       }
       a.y = this.nav!.height(a.x, a.z)
       this.start(a, a.moving ? a.walkClip : this.clipNow(a), true)
+      // Whoever is placed later keeps clear of those already standing.
+      this.enter(i)
     }
   }
   private depart(a: Agent): void {
@@ -457,10 +466,8 @@ export class Crowd {
     const beat = Math.floor(this.time / 6.5 + g.phase * 10), speaking = Math.floor(hash01(beat, Math.floor(g.phase * 1e6)) * g.members.length) === a.place
     return speaking ? (g.seated ? 'sitTalk' : (beat + a.place) % 2 ? 'talk' : 'talkBoth') : a.clip
   }
-  private index(): void {
-    this.near.fill(0)
-    for (let i = 0; i < this.agents.length; i++) { const a = this.agents[i]!, k = (Math.floor(a.x / 2) * 73 + Math.floor(a.z / 2) * 179) & 4095; this.next[i] = this.near[k]!; this.near[k] = i + 1 }
-  }
+  private index(): void { this.near.fill(0); for (let i = 0; i < this.agents.length; i++) this.enter(i) }
+  private enter(i: number): void { const a = this.agents[i]!, k = (Math.floor(a.x / 2) * 73 + Math.floor(a.z / 2) * 179) & 4095; this.next[i] = this.near[k]!; this.near[k] = i + 1 }
 
   update(dt: number, ctx: ViewContext, eye: { x: number; z: number }): void {
     if (!this.nav || this.agents.length === 0) return

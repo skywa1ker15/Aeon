@@ -10,7 +10,7 @@ export interface FireSource { x: number; y: number; z: number; size: number; see
 
 /** puffs, start size, growth, rise m/s, life s, density, grey */
 const SMOKE: Record<SmokeSource['kind'], readonly [number, number, number, number, number, number, number]> = {
-  hearth: [10, 0.32, 2.3, 0.95, 10, 0.27, 0.42], chimney: [7, 0.36, 2.6, 1.05, 10, 0.25, 0.36], stack: [16, 1.6, 9, 2.1, 20, 0.3, 0.2], tower: [16, 7, 15, 2.2, 20, 0.3, 0.8], blaze: [16, 1.6, 8, 2.9, 11, 0.5, 0.045],
+  hearth: [10, 0.32, 2.3, 0.95, 10, 0.27, 0.42], chimney: [7, 0.36, 2.6, 1.05, 10, 0.25, 0.36], stack: [24, 1.9, 9, 2, 18, 0.24, 0.2], tower: [20, 7, 14, 2.2, 18, 0.26, 0.8], blaze: [18, 1.8, 8, 2.9, 11, 0.46, 0.05],
 }
 const PUFFS: Record<Quality, number> = { low: 260, medium: 700, high: 1300 }
 export const LIGHTS: Record<Quality, number> = { low: 1, medium: 2, high: 3 }
@@ -53,7 +53,7 @@ void main() {
   float a = aFrom.w * 50. + age * (fract(aFrom.w * 7.) - .5) * .5, c = cos(a), s = sin(a);
   mvPosition.xy += mat2(c, s, -s, c) * position.xy * size;
   float home = mix(1., step(fract(aFrom.w * 91.7), uCook), aLook.w);
-  vInk = vec4(vec3(aLook.z), aRun.w * smoothstep(0., .08, t) * pow(1. - t, 1.4) * home);
+  vInk = vec4(vec3(aLook.z), aRun.w * smoothstep(0., .08, t) * pow(1. - t, 1.9) * home);
   if (vInk.a < .002) mvPosition.xy = vec2(0.);
   vQuad = position.xy; vSeed = aFrom.w;
   gl_Position = projectionMatrix * mvPosition;
@@ -80,7 +80,7 @@ void main() {
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uKit: shared.uKit, uTime: shared.uTime, uNight: shared.uNight },
     vertexShader: `
 attribute vec4 aFrom, aRun;
-uniform float uTime; varying vec2 vQuad; varying float vSeed;
+uniform float uTime; varying vec2 vQuad; varying float vSeed, vGain;
 void main() {
   // Upright card that turns to the eye; aRun: width, height, seed, lean
   vec4 mvPosition = viewMatrix * vec4(aFrom.xyz, 1.);
@@ -88,11 +88,11 @@ void main() {
   vec3 side = normalize(cross(up, vec3(0., 0., 1.)));
   float h = position.y * .5 + .5;
   mvPosition.xyz += side * (position.x * aRun.x + aRun.w * h * sin(uTime * 2.1 + aRun.z * 50.)) + up * h * aRun.y * (.85 + .15 * sin(uTime * 9. + aRun.z * 90.));
-  vQuad = vec2(position.x, h); vSeed = aRun.z;
+  vQuad = vec2(position.x, h); vSeed = aRun.z; vGain = aFrom.w;
   gl_Position = projectionMatrix * mvPosition;
 }`,
     fragmentShader: `
-uniform highp sampler2DArray uKit; uniform float uTime, uNight; varying vec2 vQuad; varying float vSeed;
+uniform highp sampler2DArray uKit; uniform float uTime, uNight; varying vec2 vQuad; varying float vSeed, vGain;
 void main() {
   vec2 q = vec2(vQuad.x * .22 + vSeed * 7., vQuad.y * .3 - uTime * .55 - vSeed * 3.);
   float n = texture(uKit, vec3(q, ${LAYER.daub}.)).b * 2. - 1., m = texture(uKit, vec3(q * 2.3 + .4, ${LAYER.daub}.)).b * 2. - 1.;
@@ -100,8 +100,8 @@ void main() {
   float body = 1. - smoothstep(0., .9, w / (.12 + .72 * pow(1. - h, .75) * smoothstep(-.12, .2, h)));
   float heat = body * (1.15 - h) + (n + m) * .9 * h;
   if (heat < .06) discard;
-  vec3 col = mix(vec3(.85, .12, .01), vec3(1., .5, .1), smoothstep(.15, .5, heat)); col = mix(col, vec3(1., .82, .45), smoothstep(.55, .95, heat));
-  gl_FragColor = vec4(col * smoothstep(.06, .4, heat) * mix(2.2, 2.9, uNight), 1.);
+  vec3 col = mix(vec3(.85, .12, .01), vec3(1., .5, .1), smoothstep(.15, .5, heat)); col = mix(col, vec3(1., .68, .26), smoothstep(.6, 1.05, heat));
+  gl_FragColor = vec4(col * smoothstep(.06, .4, heat) * vGain * mix(1.3, 1.6, uNight), 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`,
@@ -150,10 +150,10 @@ void main() {
       set(smoke, { aFrom: from, aRun: run, aLook: look }, from.length / 4)
       const f: number[] = [], r: number[] = []
       for (const s of fires) {
-        const rng = new Rng(s.seed ^ 0x5151), n = s.blaze ? 7 : 3
+        const rng = new Rng(s.seed ^ 0x5151), n = s.blaze ? 8 : 3
         for (let i = 0; i < n; i++) {
           const o = s.blaze ? s.size * 0.62 : s.size * 0.1, k = s.size * rng.range(0.55, 1)
-          f.push(s.x + rng.range(-o, o), s.y - (s.blaze ? rng.range(0, 1.4) : 0), s.z + rng.range(-o, o), 0)
+          f.push(s.x + rng.range(-o, o), s.y - (s.blaze ? rng.range(0.4, 3.4) : 0), s.z + rng.range(-o, o), s.blaze ? 0.62 : 1)
           r.push(k * 0.5, k * (s.blaze ? 1.5 : 1.35), rng.next(), k * 0.08)
         }
       }

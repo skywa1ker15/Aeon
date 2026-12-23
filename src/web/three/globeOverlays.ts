@@ -187,6 +187,7 @@ class GlobeOverlays implements SceneLayer {
     this.scene?.remove(this.group)
     this.group.clear()
     for (const part of [this.territory, this.paths, this.marks, this.labels, this.hazards, this.veil]) part?.dispose()
+    this.shared.tNoise.value.dispose()
     this.world = this.ground = null
     this.pending.clear()
   }

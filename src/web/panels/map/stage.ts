@@ -14,6 +14,8 @@ export interface StageEvents {
   pick(a: Aim): void
   /** Zoom relative to the whole planet, for the buttons. */
   zoom(z: number): void
+  /** The graphics card dropped the map; a new stage is needed. */
+  lost(): void
 }
 
 export class MapStage {
@@ -36,6 +38,8 @@ export class MapStage {
   private gliding = false
   private stale = true
   private keyboard = false
+  /** Cell a narrow first view opens over, -1 = the whole planet. */
+  start = -1
   private pointers = new Map<number, { x: number; y: number }>()
   private moved = 0
   private lastCell = 0
@@ -78,12 +82,14 @@ export class MapStage {
     this.width = r.width; this.height = r.height
     this.dpr = Math.min(this.maxDpr, window.devicePixelRatio || 1)
     for (const c of [this.glCanvas, this.top]) { c.width = Math.round(r.width * this.dpr); c.height = Math.round(r.height * this.dpr) }
-    // A tall, narrow stage starts closer, so the planet is not a thin strip.
-    if (first && this.zoom === 1) this.zoom = this.homeZoom()
+    if (first && this.start >= 0 && r.width < 600 && this.world) {
+      // A tall, narrow stage starts closer, over the people, so the planet is not a thin strip.
+      this.zoom = Math.max(1, Math.min(2, (0.9 * r.height) / MAP_HEIGHT / this.fit))
+      this.x = this.marks.position(this.start, this.centre)[0]
+    }
     this.clamp()
     this.invalidate()
   }
-  private homeZoom(): number { return this.width < 600 ? Math.max(1, Math.min(2, (0.9 * this.height) / MAP_HEIGHT / this.fit)) : 1 }
 
   private clamp(): void {
     this.zoom = Math.max(1, Math.min(this.maxZoom, this.zoom))
@@ -137,7 +143,7 @@ export class MapStage {
   }
   private halt(): void { cancelAnimationFrame(this.motion); this.gliding = false }
   zoomBy(factor: number): void { this.glide({ x: this.x, y: this.y, zoom: Math.max(1, Math.min(this.maxZoom, this.zoom * factor)) }) }
-  home(): void { this.glide({ x: 0, y: 0, zoom: this.homeZoom() }) }
+  home(): void { this.glide({ x: 0, y: 0, zoom: 1 }) }
   /** Fits a group of cells into view, leaving out the farthest few when they are scattered over the planet. */
   frameCells(cells: number[]): void {
     if (cells.length === 0) return
@@ -170,6 +176,7 @@ export class MapStage {
 
   private listen(): void {
     const { host } = this, o = { signal: this.abort.signal }
+    this.glCanvas.addEventListener('webglcontextlost', () => this.events.lost(), o)
     const local = (e: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } => { const r = host.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
     host.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return

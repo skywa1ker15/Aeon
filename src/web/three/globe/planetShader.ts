@@ -86,7 +86,7 @@ void main() {
   vec4 e = vec4(0.0), f = vec4(0.0);
 #endif
   vec3 gb = b.yzw * TURN, gc = c.yzw * TURN * TURN, gd = d.yzw * TURN * TURN * TURN, ge = e.yzw * TURN * TURN * TURN + f.yzw * TURN * TURN * 0.8;
-  float grain = b.x * 0.46 + c.x * 0.38 + d.x * 0.30 + e.x * 0.26 + f.x * 0.20;
+  float grain = b.x * 0.42 + c.x * 0.38 + d.x * 0.34 + e.x * 0.32 + f.x * 0.28;
 
   vec4 form = texture(tForm, n), slope = texture(tSlope, n);
   // Ground values are looked up slightly off the true spot, which frays every border between cells.
@@ -105,7 +105,7 @@ void main() {
   vec4 tint = uTint > 0.0 ? texture(tTint, q) : vec4(0.0);
 
   if (land > 0.0) {
-    vec3 g = slope.rgb * 1.7 + (gb * 0.17 + gc * 0.17 + gd * 0.15 + ge * 0.12) * (0.17 + 1.10 * rugged) * smoothstep(0.0, 0.12, shore);
+    vec3 g = slope.rgb * 1.7 + (gb * 0.17 + gc * 0.17 + gd * 0.15 + ge * 0.12) * (0.24 + 1.05 * rugged) * smoothstep(0.0, 0.12, shore);
     g -= n * dot(g, n);
     vec3 N = normalize(n - g);
     float steep = length(g), bright = luma(ground.rgb);
@@ -121,15 +121,15 @@ void main() {
     float trees = patches(clamp(life.r, 0.0, 1.0) * 1.06, grain * 0.95 + a.x * 0.30 - 0.22 * ridge * rugged - 0.4 * rock, 0.34);
     vec3 leaf = mix(vec3(0.0175, 0.0345, 0.0165), vec3(0.0300, 0.0560, 0.0160), smoothstep(2.0, 13.0, warmth));
     leaf = mix(leaf, vec3(0.0140, 0.0480, 0.0110), smoothstep(18.0, 26.0, warmth));
-    leaf = mix(leaf, vec3(0.0700, 0.0470, 0.0220), 0.40 * smoothstep(9.0, 3.0, warmth) * smoothstep(-8.0, 0.0, warmth));
+    leaf = mix(leaf, vec3(0.0700, 0.0470, 0.0220), 0.40 * (1.0 - smoothstep(3.0, 9.0, warmth)) * smoothstep(-8.0, 0.0, warmth));
     albedo = mix(albedo, leaf * (1.0 + 0.7 * grain + 0.45 * (e.x + f.x)), trees * 0.90);
 
     // Fields: a slanted lattice cut by the globe gives irregular plots.
     if (life.g > 0.004) {
-      vec3 plot = p2 * vec3(1900.0, 1250.0, 1500.0) + gb * 1.6; float kind = hash(floor(plot)), near = 1.0 - smoothstep(0.25, 0.7, px * 1700.0);
+      vec3 plot = p2 * vec3(1300.0, 850.0, 1050.0) + gb * 1.6; float kind = hash(floor(plot)), near = 1.0 - smoothstep(0.25, 0.7, px * 1150.0);
       vec3 crop = kind < 0.45 ? vec3(0.078, 0.112, 0.034) : kind < 0.75 ? vec3(0.205, 0.172, 0.080) : vec3(0.138, 0.104, 0.062);
       crop = mix(vec3(0.130, 0.132, 0.054), crop * (0.85 + 0.3 * hash(floor(plot) + 7.0)), near);
-      float field = patches(clamp(life.g, 0.0, 1.0), b.x * 0.38 + c.x * 0.42 + (kind - 0.5) * 0.35 * near - rock, 0.16);
+      float field = patches(clamp(life.g, 0.0, 1.0), b.x * 0.38 + c.x * 0.42 + (kind - 0.5) * 0.16 * near - rock, 0.16);
       albedo = mix(albedo, crop * (1.0 + 0.35 * grain), field * 0.80);
     }
     // Pale beaches along warm, gentle shores.
@@ -158,7 +158,7 @@ void main() {
     vec3 N = normalize(n - w + n * dot(w, n));
 
     // Sea and lake ice: solid in deep cold, broken into floes at its edge.
-    float cold = smoothstep(-2.0, -10.0, warmth + 2.5 * b.x), ice = patches(cold, 0.24 * b.x + 0.42 * c.x + 0.42 * d.x + 0.25 * e.x, 0.10);
+    float cold = (1.0 - smoothstep(-10.0, -2.0, warmth + 2.5 * b.x)), ice = patches(cold, 0.24 * b.x + 0.42 * c.x + 0.42 * d.x + 0.25 * e.x, 0.10);
     float cracks = 1.0 - smoothstep(0.0, 0.05 + 0.02 * a.x, abs(c.x + 0.55 * d.x + 0.3 * e.x));
     ice *= 1.0 - 0.55 * cracks * (1.0 - 0.6 * cold);
     vec3 iceColor = mix(vec3(0.42, 0.56, 0.64), vec3(0.74, 0.79, 0.84), clamp(cold + 0.4 * grain, 0.0, 1.0));
@@ -169,7 +169,7 @@ void main() {
     albedo = mix(albedo, vec3(0.70), foam * 0.45);
     albedo = mix(albedo, iceColor, ice);
     float veil = tint.a * uTint * uTintSea * 0.80;
-    albedo = mix(albedo, tint.rgb * 0.68, veil);
+    albedo = mix(albedo, tint.rgb * 0.78, veil);
 
     float nl = max(dot(N, uSun), 0.0), nv = max(dot(N, V), 0.04), open = (1.0 - ice) * (1.0 - veil);
     vec3 H = normalize(uSun + V); float nh = max(dot(N, H), 0.0), vh = max(dot(V, H), 0.0);
@@ -214,7 +214,7 @@ void main() {
   float half_ = abs(aWidth), pixel = 0.75 * pixelAt(-(viewMatrix * vec4(at, 1.0)).z), wide = max(half_, pixel);
   vWorld = at + aSide * sign(aWidth) * wide; vDir = n;
   vEdge = vec2(sign(aWidth), min(1.0, half_ / pixel) * smoothstep(-0.02, 0.05, form.g));
-  vCold = smoothstep(0.0, -9.0, textureLod(tLifeA, n, 0.0).b);
+  vCold = (1.0 - smoothstep(-9.0, 0.0, textureLod(tLifeA, n, 0.0).b));
   gl_Position = onGround(vWorld);
 }`
 const RIVER_FRAGMENT = /* glsl */ `
@@ -260,10 +260,10 @@ ${GLSL_LIGHT}
 void main() {
   float r = length(vAt);
   if (r >= 1.0) discard;
-  float mu = dot(normalize(vDir), uSun), dark = smoothstep(0.05, -0.09, mu), turn = vTown.z * 6.2832;
+  float mu = dot(normalize(vDir), uSun), dark = (1.0 - smoothstep(-0.09, 0.05, mu)), turn = vTown.z * 6.2832;
   vec3 at = vec3(vAt, vTown.z * 4.0);
   vec4 big = noise(at * vec3(1.7, 1.7, 7.0));
-  float small = noise(at * vec3(7.0, 7.0, 13.0)).x, spark = noise(at * vec3(21.0, 21.0, 29.0)).x;
+  float small = noise(at * vec3(9.0, 9.0, 13.0)).x, spark = noise(at * vec3(31.0, 31.0, 29.0)).x;
   // Districts fray outward along the roads that leave town; streets show as a loose grid.
   float arms = pow(abs(cos(atan(vAt.y, vAt.x) * 2.5 + turn + 2.6 * big.x)), 14.0), rim = 1.0 - smoothstep(0.55, 1.0, r);
   float town = rim * smoothstep(0.08, 0.60, exp(-3.4 * r) * (1.0 + 1.1 * big.x) + 0.42 * arms * exp(-1.9 * r));

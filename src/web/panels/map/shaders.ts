@@ -150,7 +150,7 @@ void main() {
     // Shadows go further than lights, so pale ground keeps its colour.
     color *= 1.0 + (lit > 0.0 ? (uNatural ? 0.34 : 0.4) : (uNatural ? 0.78 : 0.62)) * lit;
     if (uLine) {
-      float width = (focus ? 1.5 : 0.75) * uDpr;
+      float width = (focus ? 1.2 : 0.75) * uDpr;
       float line = 1.0 - smoothstep(width - 0.6, width + 0.6, edge);
       vec3 ink = focus ? vec3(0.925, 0.914, 0.886) : uCrisp ? mix(tint.rgb, vec3(0.925, 0.914, 0.886), 0.55) : vec3(0.925, 0.914, 0.886);
       color = mix(color, ink, line * (focus ? 0.95 : 0.6));

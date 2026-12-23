@@ -43,7 +43,7 @@ export interface Turn {
   fuel: number
   foodNeed: number
   foodMade: number
-  /** 1 while food is wanted, falling to 0 when the stores hold more than two years of it. */
+  /** 1 while food is wanted, falling to 0 when the stores hold more than two years of it. A siege keeps most people behind their walls. */
   zeal: number
   /** Stock people would like to hold of each good. */
   goal: Float64Array
@@ -89,7 +89,7 @@ export function openTurn(season: Season, s: Settlement, index: number, people: n
   return {
     season, ctx, w, s, know, near: reach(w.planet.grid, s.cell, 1), people, effort, industry, fuel: heated,
     tool: 0.6 + 0.4 * Math.min(1, s.stock[G.tools] / Math.max(1, effort)),
-    foodNeed: people * 0.86, zeal: clamp(1.8 - (0.8 * s.stock[G.food]) / (4 * 0.86 * people), 0, 1), foodMade: 0, output: 0, goal: season.goals.subarray(index * N_GOODS, (index + 1) * N_GOODS), earned: season.earned.fill(0),
+    foodNeed: people * 0.86, zeal: clamp(1.8 - (0.8 * s.stock[G.food]) / (4 * 0.86 * people), 0, 1) * (s.besiegedBy ? 0.35 : 1), foodMade: 0, output: 0, goal: season.goals.subarray(index * N_GOODS, (index + 1) * N_GOODS), earned: season.earned.fill(0),
   }
 }
 

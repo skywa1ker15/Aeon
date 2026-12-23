@@ -79,8 +79,57 @@ export type PeopleColumns = { [K in keyof Spec]: InstanceType<Spec[K][0]> }
 export const PEOPLE_COLUMNS = Object.keys(SPEC) as (keyof Spec)[]
 export const columnStride = (name: keyof Spec): number => SPEC[name][1]
 
-export interface PeopleStore extends PeopleColumns {}
-export class PeopleStore {
+/** Compile-time check that the explicit columns below match SPEC. */
+type Columns = { [K in keyof PeopleColumns]: PeopleColumns[K] }
+export class PeopleStore implements Columns {
+  // Columns are spelled out so the engine keeps the store as a fast fixed-shape object: assigning
+  // fifty properties by computed name would turn it into a hash table and slow every system.
+  id = new Uint32Array(0)
+  dead = new Uint8Array(0)
+  sex = new Uint8Array(0)
+  bornTick = new Int32Array(0)
+  mother = new Uint32Array(0)
+  father = new Uint32Array(0)
+  spouse = new Uint32Array(0)
+  settlement = new Uint32Array(0)
+  birthSettlement = new Uint32Array(0)
+  culture = new Uint32Array(0)
+  language = new Uint32Array(0)
+  religion = new Uint32Array(0)
+  ideology = new Uint32Array(0)
+  mtLine = new Uint32Array(0)
+  yLine = new Uint32Array(0)
+  genome = new Uint8Array(0)
+  traits = new Uint8Array(0)
+  personality = new Uint8Array(0)
+  needs = new Uint8Array(0)
+  skills = new Uint8Array(0)
+  occupation = new Uint8Array(0)
+  action = new Uint8Array(0)
+  goal = new Uint8Array(0)
+  goalProgress = new Uint8Array(0)
+  health = new Float32Array(0)
+  stress = new Float32Array(0)
+  wealth = new Float32Array(0)
+  status = new Float32Array(0)
+  fame = new Float32Array(0)
+  knowledge = new Uint32Array(0)
+  flags = new Uint32Array(0)
+  army = new Uint32Array(0)
+  dueTick = new Int32Array(0)
+  unbornFather = new Uint32Array(0)
+  children = new Uint8Array(0)
+  infection = new Uint32Array(0)
+  infectedTick = new Int32Array(0)
+  immune = new Uint32Array(0)
+  relId = new Uint32Array(0)
+  relKind = new Uint8Array(0)
+  relAffinity = new Int8Array(0)
+  memKind = new Uint8Array(0)
+  memValence = new Int8Array(0)
+  memTick = new Int32Array(0)
+  memRef = new Uint32Array(0)
+
   /** Rows in use, including people who died this tick. */
   count = 0
   capacity = 0
@@ -181,19 +230,26 @@ export class PeopleStore {
   /** Removes the dead, keeping row order. Engine only. */
   sweep(): number {
     let w = 0
-    const self = this as unknown as Record<string, Uint8Array>
+    // Survivors form long unbroken runs, so whole runs move at once.
+    const from: number[] = [], to: number[] = [], length: number[] = []
     for (let r = 0; r < this.count; r++) {
       if (this.dead[r]) { this.rows.delete(this.id[r]!); continue }
       if (w !== r) {
-        for (const name of PEOPLE_COLUMNS) {
-          const stride = SPEC[name][1]
-          self[name]!.copyWithin(w * stride, r * stride, (r + 1) * stride)
-        }
+        const last = from.length - 1
+        if (last >= 0 && from[last]! + length[last]! === r) length[last]!++
+        else { from.push(r); to.push(w); length.push(1) }
         this.given[w] = this.given[r]!
         this.family[w] = this.family[r]!
-        this.rows.set(this.id[w]!, w)
+        this.rows.set(this.id[r]!, w)
       }
       w++
+    }
+    if (from.length > 0) {
+      const self = this as unknown as Record<string, Uint8Array>
+      for (const name of PEOPLE_COLUMNS) {
+        const stride = SPEC[name][1], column = self[name]!
+        for (let i = 0; i < from.length; i++) column.copyWithin(to[i]! * stride, from[i]! * stride, (from[i]! + length[i]!) * stride)
+      }
     }
     const removed = this.count - w
     this.count = w

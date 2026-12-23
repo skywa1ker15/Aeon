@@ -123,7 +123,9 @@ function Chronicle({ world: w, rev, reading, set }: { world: World; rev: number;
   const stored = useStoredEvents(from, to, least < 3, loaded)
 
   const own = useMemo(() => eventsFor(w, loaded, scope, records), [w, version, loaded, scope, records])
-  const told = useMemo(() => own.filter((e) => e.tick >= from && e.tick <= to && e.importance >= least), [own, from, to, least])
+  // A period ends where the next one starts, so its last moment counts only when nothing follows.
+  const last = to >= facts.to ? to : to - 1
+  const told = useMemo(() => own.filter((e) => e.tick >= from && e.tick <= last && e.importance >= least), [own, from, last, least])
   const chapters = useMemo(() => chronicle(w, told, scope, records), [w, told, scope, records])
   const byId = useMemo(() => new Map(told.map((e) => [e.id, e])), [told])
 

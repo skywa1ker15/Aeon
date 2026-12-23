@@ -133,7 +133,7 @@ export class Skin {
         return first
       }
       // Rounded ends: two extra rings where the limb is wide enough to show them.
-      const dome = lod === 0 ? (sides > 10 ? [0.5, 0.86] : [0.7]) : []
+      const dome = lod === 0 ? (sides > 10 ? [0.36, 0.68, 0.92] : [0.7]) : []
       const pole = ring(0, -l.cap[0], 0), rings: number[] = []
       if (l.cap[0] > 0.3) for (const q of dome.toReversed()) rings.push(ring(0, -l.cap[0] * q, Math.sqrt(1 - q * q)))
       for (let j = 0; j <= n; j++) rings.push(ring(j / n, 0, 1))

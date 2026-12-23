@@ -1,6 +1,6 @@
 import * as THREE from 'three'
-import { blob, carve, compose, cone, emptyShell, floor, gradient, lines, surfaceNets } from './peopleSdf.ts'
-import type { Field, Prim, Shell } from './peopleSdf.ts'
+import { blob, carve, compose, cone, emptyShell, finish, floor, gradient, lines, surfaceNets } from './peopleSdf.ts'
+import type { Field, Prim, Shell, Steps } from './peopleSdf.ts'
 
 /**
  * The human figure, 1.76 m tall, arms out, facing +Z, its left side at +X. It is modelled as blended volumes
@@ -156,13 +156,14 @@ export class FigureBuilder {
   private bone: number[] = []
   private weight: number[] = []
   private info: number[] = []
-  private fem: number[] = []
+  private fem: number[] = [];
 
-  add(s: Shell, part: number, mat: number, weights: (x: number, y: number, z: number) => Weights, o: { field?: Field; female?: Field; aoReach?: number | ((x: number, y: number) => number); shade?: number; fat?: boolean; bothSides?: boolean } = {}): void {
+  *add(s: Shell, part: number, mat: number, weights: (x: number, y: number, z: number) => Weights, o: { field?: Field; female?: Field; aoReach?: number | ((x: number, y: number) => number); shade?: number; fat?: boolean; bothSides?: boolean } = {}): Steps<void> {
     const g = [0, 0, 0]
     for (const side of o.bothSides ? [1, -1] : [1]) {
       const base = this.pos.length / 3
       for (let i = 0; i < s.pos.length; i += 3) {
+        if (i % 750 === 0) yield
         const x = s.pos[i]!, y = s.pos[i + 1]!, z = s.pos[i + 2]!, nx = s.nrm[i]!, ny = s.nrm[i + 1]!, nz = s.nrm[i + 2]!
         this.pos.push(x * side, y, z)
         this.nrm.push(Math.round(nx * side * 127), Math.round(ny * 127), Math.round(nz * 127), 0)
@@ -200,13 +201,13 @@ export class FigureBuilder {
     }
   }
   /** Adds an ordinary three.js geometry fixed to one bone, moved by `m` first. */
-  solid(geo: THREE.BufferGeometry, m: THREE.Matrix4 | null, part: number, mat: number, weights: number | ((x: number, y: number, z: number) => Weights), ao = 1): void {
+  solid(geo: THREE.BufferGeometry, m: THREE.Matrix4 | null, part: number, mat: number, weights: number | ((x: number, y: number, z: number) => Weights)): void {
     if (m) geo.applyMatrix4(m)
     const p = geo.getAttribute('position'), n = geo.getAttribute('normal'), s = emptyShell()
     for (let i = 0; i < p.count; i++) { s.pos.push(p.getX(i), p.getY(i), p.getZ(i)); s.nrm.push(n.getX(i), n.getY(i), n.getZ(i)) }
     const ix = geo.getIndex()
     for (let i = 0; i < (ix ? ix.count : p.count); i++) s.idx.push(ix ? ix.getX(i) : i)
-    this.add(s, part, mat, typeof weights === 'number' ? fixed(weights) : weights, { field: ao < 1 ? (): number => ao * 0.03 : undefined })
+    finish(this.add(s, part, mat, typeof weights === 'number' ? fixed(weights) : weights, {}))
     geo.dispose()
   }
   build(): THREE.InstancedBufferGeometry {
@@ -236,18 +237,21 @@ type Step = number | ((v: number) => number)
 /** Grid lines over a box, one step wider on every side because the outermost cells stay open. */
 const grid = (b: Box, sx: Step, sy: Step, sz: Step): [number[], number[], number[]] => [sx, sy, sz].map((s, i) => { const step = typeof s === 'number' ? (): number => s : s; return lines(b.lo[i]! - step(b.lo[i]!), b.hi[i]! + step(b.hi[i]!) * 0.5, step) }) as [number[], number[], number[]]
 
-export function buildFigure(d: Detail, extras: (b: FigureBuilder, detail: Detail) => void): THREE.InstancedBufferGeometry {
+type Extras = (b: FigureBuilder, detail: Detail) => Steps<void>
+export const buildFigure = (d: Detail, extras: Extras): THREE.InstancedBufferGeometry => finish(growFigure(d, extras))
+/** Builds one level of detail step by step; the nearest one takes about a second of work in all. */
+export function* growFigure(d: Detail, extras: Extras): Steps<THREE.InstancedBufferGeometry> {
   const out = new FigureBuilder()
-  if (d === 2) simpleBody(out)
-  else grownBody(out, d)
-  out.add(skirt([44, 16, 8][d]!, [17, 7, 3][d]!), PART.skirt, MAT.cloth, skirtWeights, { fat: true })
-  hair(out, d)
-  extras(out, d)
+  if (d === 2) yield* simpleBody(out)
+  else yield* grownBody(out, d)
+  yield* out.add(skirt([44, 16, 8][d]!, [17, 7, 3][d]!), PART.skirt, MAT.cloth, skirtWeights, { fat: true })
+  yield* hair(out, d)
+  yield* extras(out, d)
   return out.build()
 }
 /** Farthest figures: a handful of rings along each limb. */
-function simpleBody(out: FigureBuilder): void {
-  const tube = (segs: number, rings: V[], both: boolean, along: 'x' | 'y'): void => {
+function* simpleBody(out: FigureBuilder): Steps<void> {
+  const tube = function* (segs: number, rings: V[], both: boolean, along: 'x' | 'y'): Steps<void> {
     const s = emptyShell()
     for (const [t, ra, rb, ca, cb] of rings) for (let i = 0; i <= segs; i++) {
       const a = (i / segs) * Math.PI * 2, u = Math.sin(a), v = Math.cos(a)
@@ -255,48 +259,50 @@ function simpleBody(out: FigureBuilder): void {
       else s.pos.push(t, 1.431 + u * ra, -0.022 + v * rb)
     }
     smoothNormals(s, segs, rings.length - 1)
-    out.add(s, PART.body, MAT.skin, bodyWeights, { fat: true, bothSides: both })
+    yield* out.add(s, PART.body, MAT.skin, bodyWeights, { fat: true, bothSides: both })
   }
-  tube(8, [[1.51, 0.07, 0.056, 0, -0.03], [1.465, 0.12, 0.066, 0, -0.03], [1.41, 0.178, 0.1, 0, -0.015], [1.26, 0.158, 0.115, 0, -0.01], [1.08, 0.132, 0.095], [0.94, 0.17, 0.12, 0, -0.015], [0.82, 0.14, 0.1, 0, -0.01]], false, 'y')
-  tube(8, [[1.768, 0.004, 0.004, 0, -0.02], [1.745, 0.05, 0.062, 0, -0.02], [1.69, 0.075, 0.1, 0, -0.012], [1.62, 0.07, 0.092], [1.565, 0.052, 0.072, 0, 0.018], [1.49, 0.054, 0.052, 0, -0.03]], false, 'y')
-  tube(6, [[0.93, 0.082, 0.09, 0.093], [0.7, 0.072, 0.078, 0.096], [0.5, 0.05, 0.054, 0.097], [0.37, 0.05, 0.056, 0.098, -0.015], [0.1, 0.034, 0.04, 0.097, -0.026], [0.05, 0.036, 0.12, 0.1, 0.045], [0.004, 0.036, 0.12, 0.1, 0.045]], true, 'y')
-  tube(6, [[0.15, 0.05, 0.05], [0.3, 0.046, 0.046], [0.45, 0.037, 0.037], [0.54, 0.038, 0.04], [0.7, 0.025, 0.026], [0.78, 0.017, 0.038], [0.875, 0.008, 0.02]], true, 'x')
+  yield* tube(8, [[1.51, 0.07, 0.056, 0, -0.03], [1.465, 0.12, 0.066, 0, -0.03], [1.41, 0.178, 0.1, 0, -0.015], [1.26, 0.158, 0.115, 0, -0.01], [1.08, 0.132, 0.095], [0.94, 0.17, 0.12, 0, -0.015], [0.82, 0.14, 0.1, 0, -0.01]], false, 'y')
+  yield* tube(8, [[1.768, 0.004, 0.004, 0, -0.02], [1.745, 0.05, 0.062, 0, -0.02], [1.69, 0.075, 0.1, 0, -0.012], [1.62, 0.07, 0.092], [1.565, 0.052, 0.072, 0, 0.018], [1.49, 0.054, 0.052, 0, -0.03]], false, 'y')
+  yield* tube(6, [[0.93, 0.082, 0.09, 0.093], [0.7, 0.072, 0.078, 0.096], [0.5, 0.05, 0.054, 0.097], [0.37, 0.05, 0.056, 0.098, -0.015], [0.1, 0.034, 0.04, 0.097, -0.026], [0.05, 0.036, 0.12, 0.1, 0.045], [0.004, 0.036, 0.12, 0.1, 0.045]], true, 'y')
+  yield* tube(6, [[0.15, 0.05, 0.05], [0.3, 0.046, 0.046], [0.45, 0.037, 0.037], [0.54, 0.038, 0.04], [0.7, 0.025, 0.026], [0.78, 0.017, 0.038], [0.875, 0.008, 0.02]], true, 'x')
 }
 type V = [along: number, across: number, depth: number, x?: number, z?: number]
-function grownBody(out: FigureBuilder, d: 0 | 1): void {
+function* grownBody(out: FigureBuilder, d: 0 | 1): Steps<void> {
   const male = compose(bodyPrims(false, d), true), female = compose(bodyPrims(true, d), true), pick = (a: number, b: number): number => (d ? b : a)
-  const region = (g: [number[], number[], number[]], both = false): void => out.add(surfaceNets(male, ...g), PART.body, MAT.skin, bodyWeights, { field: male, female, aoReach: shadeReach, shade: fine ? 0.2 : 0.6, fat: true, bothSides: both })
-  const face = (xs: number[], g: [number[], number[], number[]]): void => region([xs, g[1], g[2]])
+  const region = function* (g: [number[], number[], number[]], both = false): Steps<void> { yield* out.add(yield* surfaceNets(male, ...g), PART.body, MAT.skin, bodyWeights, { field: male, female, aoReach: shadeReach, shade: fine ? 0.2 : 0.6, fat: true, bothSides: both }) }
+  const face = (xs: number[], g: [number[], number[], number[]]): Steps<void> => region([xs, g[1], g[2]])
   // Sampling is dense where the shape is: across limbs, at joints, in the front of the face.
   const across = pick(0.0145, 0.027), along = pick(0.036, 0.09), fine = d === 0
   let b = at(-0.215, 0.215, 0.76, 1.525, -0.165, 0.165)
-  region(grid(b, pick(0.024, 0.048), pick(0.027, 0.06), pick(0.021, 0.046)))
+  yield* region(grid(b, pick(0.024, 0.048), pick(0.027, 0.06), pick(0.021, 0.046)))
   b = at(0.172, 0.722, 1.36, 1.505, -0.095, 0.05)
-  region(grid(b, (x) => (fine && Math.abs(x - 0.456) < 0.05 ? 0.019 : along), across, across), true)
+  yield* region(grid(b, (x) => (fine && Math.abs(x - 0.456) < 0.05 ? 0.019 : along), across, across), true)
   b = fine ? at(0.7, 0.892, 1.4, 1.462, -0.075, 0.066) : at(0.69, 0.91, 1.39, 1.47, -0.08, 0.07)
-  region(grid(b, pick(0.0105, 0.034), pick(0.0052, 0.016), pick(0.0045, 0.023)), true)
+  yield* region(grid(b, pick(0.0105, 0.034), pick(0.0052, 0.016), pick(0.0045, 0.023)), true)
   b = at(-0.012, 0.215, 0.075, 0.79, -0.13, 0.125)
-  region(grid(b, across * 1.08, (y) => (fine && Math.abs(y - 0.505) < 0.06 ? 0.021 : along), across * 1.08), true)
+  yield* region(grid(b, across * 1.08, (y) => (fine && Math.abs(y - 0.505) < 0.06 ? 0.021 : along), across * 1.08), true)
   b = at(0.045, 0.165, -0.02, 0.118, -0.1, 0.19)
-  region(grid(b, pick(0.0076, 0.028), pick(0.0105, 0.028), (z) => (fine ? (z > 0.115 ? 0.0085 : 0.02) : pick(0, 0.045))), true)
+  yield* region(grid(b, pick(0.0076, 0.028), pick(0.0105, 0.028), (z) => (fine ? (z > 0.115 ? 0.0085 : 0.02) : pick(0, 0.045))), true)
   if (fine) {
     b = at(-0.1, 0.1, 1.51, 1.76, -0.036, 0.13)
-    face(mirrored(0.1, (x) => (x < 0.052 ? 0.0055 : 0.0068)), grid(b, 1, (y) => (y < 1.69 && y > 1.535 ? 0.0055 : 0.012), (z) => (z > 0.05 ? 0.0056 : 0.0098)))
+    yield* face(mirrored(0.1, (x) => (x < 0.052 ? 0.0055 : 0.0068)), grid(b, 1, (y) => (y < 1.69 && y > 1.535 ? 0.0055 : 0.012), (z) => (z > 0.05 ? 0.0056 : 0.0098)))
     b = at(-0.1, 0.1, 1.495, 1.79, -0.135, -0.018)
-    face(mirrored(0.1, () => 0.0155), grid(b, 1, 0.0145, 0.0135))
+    yield* face(mirrored(0.1, () => 0.0155), grid(b, 1, 0.0145, 0.0135))
   } else {
     b = at(-0.1, 0.1, 1.495, 1.79, -0.135, 0.135)
-    face(mirrored(0.1, () => 0.0185), grid(b, 1, (y) => (y > 1.53 && y < 1.68 ? 0.017 : 0.026), (z) => (z > 0.045 ? 0.0165 : 0.025)))
+    yield* face(mirrored(0.1, () => 0.0185), grid(b, 1, (y) => (y > 1.53 && y < 1.68 ? 0.017 : 0.026), (z) => (z > 0.045 ? 0.0165 : 0.025)))
   }
 
   // Loose upper garment: the body, slightly inflated, with easy sleeves. Lower detail levels swell the body itself instead.
   if (fine) {
-    const shell = (f: boolean): Prim[] => [...torsoPrims(f), ...armPrims(f), cone([0.2, 1.43, -0.025], [0.71, 1.43, -0.02], 0.038, 0.043, 0.05)]
+    // Cloth bridges the chest and falls from it instead of clinging to every hollow.
+    const drape = (f: boolean): Prim[] => f ? [blob([0, 1.318, 0.074], [0.052, 0.05, 0.034], 0.05), blob([0, 1.19, 0.03], [0.104, 0.12, 0.068], 0.07)] : [blob([0, 1.33, 0.046], [0.125, 0.1, 0.052], 0.05), blob([0, 1.18, 0.022], [0.122, 0.14, 0.08], 0.07)]
+    const shell = (f: boolean): Prim[] => [...torsoPrims(f), ...drape(f), ...armPrims(f), cone([0.2, 1.43, -0.025], [0.71, 1.43, -0.02], 0.038, 0.043, 0.05)]
     const grown = (f: boolean): Field => { const g = compose(shell(f), true); return (x, y, z) => g(x, y, z) - 0.0095 }, f = grown(false), female = grown(true)
     for (const [box, g, both] of [
       [at(-0.225, 0.225, 1.03, 1.535, -0.18, 0.18), [0.031, 0.034, 0.029], false], [at(0.165, 0.71, 1.33, 1.53, -0.125, 0.08), [0.046, 0.0195, 0.0195], true],
     ] as [Box, [number, number, number], boolean][]) {
-      out.add(surfaceNets(f, ...grid(box, ...g)), PART.top, MAT.cloth, bodyWeights, { field: f, female, aoReach: 0.035, fat: true, bothSides: both })
+      yield* out.add(yield* surfaceNets(f, ...grid(box, ...g)), PART.top, MAT.cloth, bodyWeights, { field: f, female, aoReach: 0.035, fat: true, bothSides: both })
     }
   }
 }
@@ -338,28 +344,28 @@ function smoothNormals(s: Shell, segs: number, rows: number): void {
   g.dispose()
 }
 
-function hair(out: FigureBuilder, d: Detail): void {
+function* hair(out: FigureBuilder, d: Detail): Steps<void> {
   if (d === 2) return
   const fine = d === 0 ? 1.12 : 2.5
-  const put = (prims: Prim[], b: Box, step: number, part: number, mat: number, weights: (x: number, y: number, z: number) => Weights, both = false): void => {
+  const put = function* (prims: Prim[], b: Box, step: number, part: number, mat: number, weights: (x: number, y: number, z: number) => Weights, both = false): Steps<void> {
     const f = compose(prims, !both)
-    out.add(surfaceNets(f, ...grid(b, step * fine, step * fine, step * fine)), part, mat, weights, { field: f, aoReach: 0.02, bothSides: both })
+    yield* out.add(yield* surfaceNets(f, ...grid(b, step * fine, step * fine, step * fine)), part, mat, weights, { field: f, aoReach: 0.02, bothSides: both })
   }
   const headW = fixed(BONE.head)
   // The cap sits just inside the skin below the hairline and just outside it above, so the hairline is where they cross.
   const cap = [blob([0, 1.681, -0.0215], [0.082, 0.0935, 0.1035], 0), blob([0, 1.638, -0.05], [0.0735, 0.075, 0.066], 0.03)]
-  put(cap, at(-0.098, 0.098, 1.55, 1.795, -0.14, 0.1), 0.0135, PART.hair, MAT.hair, headW)
-  put([blob([0, 1.665, -0.052], [0.084, 0.09, 0.078], 0), cone([0, 1.62, -0.075], [0, 1.33, -0.128], 0.09, 0.074, 0.05, { axis: 2, by: 0.5 }), cone([0.079, 1.655, -0.02], [0.092, 1.45, -0.012], 0.0185, 0.024, 0.04)], at(-0.14, 0.14, 1.24, 1.77, -0.2, 0.05), 0.018, PART.longHair, MAT.hair, lockWeights)
-  put([blob([0, 1.715, -0.128], [0.038, 0.036, 0.032], 0)], at(-0.05, 0.05, 1.66, 1.77, -0.175, -0.08), 0.0125, PART.bun, MAT.hair, headW)
-  put([blob([0, 1.7, -0.118], [0.021, 0.021, 0.021], 0), cone([0, 1.695, -0.128], [0, 1.6, -0.15], 0.018, 0.028, 0.02), cone([0, 1.6, -0.15], [0, 1.4, -0.152], 0.028, 0.012, 0.03)], at(-0.045, 0.045, 1.36, 1.74, -0.2, -0.085), 0.0135, PART.tail, MAT.hair, lockWeights)
+  yield* put(cap, at(-0.098, 0.098, 1.55, 1.795, -0.14, 0.1), 0.0135, PART.hair, MAT.hair, headW)
+  yield* put([blob([0, 1.665, -0.052], [0.084, 0.09, 0.078], 0), cone([0, 1.62, -0.075], [0, 1.33, -0.128], 0.09, 0.074, 0.05, { axis: 2, by: 0.5 }), cone([0.079, 1.655, -0.02], [0.092, 1.45, -0.012], 0.0185, 0.024, 0.04)], at(-0.14, 0.14, 1.24, 1.77, -0.2, 0.05), 0.018, PART.longHair, MAT.hair, lockWeights)
+  yield* put([blob([0, 1.715, -0.128], [0.038, 0.036, 0.032], 0)], at(-0.05, 0.05, 1.66, 1.77, -0.175, -0.08), 0.0125, PART.bun, MAT.hair, headW)
+  yield* put([blob([0, 1.7, -0.118], [0.021, 0.021, 0.021], 0), cone([0, 1.695, -0.128], [0, 1.6, -0.15], 0.018, 0.028, 0.02), cone([0, 1.6, -0.15], [0, 1.4, -0.152], 0.028, 0.012, 0.03)], at(-0.045, 0.045, 1.36, 1.74, -0.2, -0.085), 0.0135, PART.tail, MAT.hair, lockWeights)
   const braid: Prim[] = Array.from({ length: d === 0 ? 9 : 4 }, (_, i, n = d === 0 ? 9 : 4) => {
     const t = i / (n - 1), x = 0.078 + 0.02 * t, y = 1.6 - 0.27 * t, z = -0.035 + 0.085 * sm(0.1, 0.7, t)
     return blob([x, y, z], [0.0155 - 0.005 * t, (0.024 * 9) / n, 0.0145 - 0.004 * t], 0.006, 0, i % 2 ? 0.5 : -0.5)
   })
-  put(braid, at(0.05, 0.125, 1.28, 1.64, -0.065, 0.08), 0.0088, PART.braids, MAT.hair, lockWeights, true)
-  put(
+  yield* put(braid, at(0.05, 0.125, 1.28, 1.64, -0.065, 0.08), 0.0088, PART.braids, MAT.hair, lockWeights, true)
+  yield* put(
     [cone([0.0665, 1.625, -0.003], [0.05, 1.578, 0.035], 0.009, 0.0165, 0.01), cone([0.05, 1.578, 0.035], [0.014, 1.548, 0.076], 0.0165, 0.0195, 0.014), blob([0, 1.543, 0.079], [0.026, 0.021, 0.021], 0.014), cone([0.004, 1.5925, 0.0945], [0.027, 1.58, 0.0855], 0.0052, 0.0052, 0.006)],
     at(-0.085, 0.085, 1.5, 1.66, -0.025, 0.115), d === 0 ? 0.0085 : 0.011, PART.beard, MAT.hair, headW,
   )
 }
-export { cloakWeights, fixed, sm }
+export { cloakWeights, sm }

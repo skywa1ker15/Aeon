@@ -1,7 +1,7 @@
 /**
  * Workbench for surfaceFlora. Every view is one tile; options after ? apply to all, `views` overrides them per tile:
  *   src/web/dev/surfaceFlora.html?cols=2&quality=high&views=biome:6,season:2.5,dist:40|biome:10,forest:0.3
- * Options: biome, forest, veg, moist, temp, mean, snow, farmed, farms, wild (1 = no settlement), burn (0..1), season, hour, wind, fog,
+ * Options: biome, forest, veg, moist, temp, mean, snow, farmed, farms, river, wild (1 = no settlement), burn (0..1), season, hour, wind, fog,
  *   x, z, up (target), dist, az, el, fov, line (1 near, 2 simplified: species `from`.. in a row, `gap` apart), with=surfaceTerrain,surfaceSky
  */
 import * as THREE from 'three'
@@ -28,6 +28,13 @@ function makeWorld(num: Options, index: number): { world: World; cell: number; s
   for (const c of near) if (p.water[c] === 0) {
     p.biome[c] = num('biome', 6); p.forest[c] = num('forest', 0.55); p.vegetation[c] = num('veg', 0.75); p.moisture[c] = num('moist', 0.5)
     p.temp[c] = num('temp', 15) * 100; p.tempMean[c] = num('mean', 11) * 100; p.snow[c] = num('snow', 0) * 255; p.farmed[c] = num('farmed', 0.3)
+  }
+  if (num('river', 0) > 0) {
+    const around: number[] = []
+    eachNeighbor(p.grid, cell, (n) => around.push(n))
+    const [from, to] = [around[0]!, around[3]!]
+    p.downstream[from] = cell; p.downstream[cell] = to
+    for (const c of [from, cell, to]) p.river[c] = num('river', 0)
   }
   s.buildings[6] = num('farms', 4); s.buildings[2] = 6; s.buildings[1] = 8
   if (num('burn', 0) > 0) world.hazards.create((id) => ({ id, kind: 'wildfire', cell, cells: [cell], startTick: world.tick, endTick: world.tick + 1, severity: num('burn', 0.5), eventId: 0, name: 'Workbench fire' }))

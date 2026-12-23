@@ -128,9 +128,9 @@ if (uPlanRect.w > .5 && max(abs(pq.x), abs(pq.y)) < .995) plan = texture(uPlan, 
 // Forest: the same clumps the trees are planted in. Keep in step with StageField.forestAt.
 float un = clamp((pn.r * .6 + pm.g * .4 - .5) * 1.7 + .5, 0., 1.);
 float wood = smoothstep(un - .15, un + .15, e0.y * 1.12 - .05) * smoothstep(-3., .5, mean);
-if (uClear > 0.) wood *= smoothstep(uClear, uClear * 1.7 + 25., length(P));
+if (uClear > 0.) wood *= smoothstep(uClear, uClear * 1.7 + 25., length(P) / (.6 + .8 * pm.g));
 wood *= 1. - smoothstep(.17, .4, steep);
-float dry = smoothstep(.2, .9, above);
+float thawed = smoothstep(-2.5, .5, now), dry = mix(1., smoothstep(.2, .9, above), thawed);
 float canopy = wood * dry * smoothstep(uWoods.x, uWoods.y, dist) * (1. - max(plan.r, plan.g));
 
 // How much of each surface lies here.
@@ -140,7 +140,7 @@ float scree = smoothstep(.09, .2, steep + (pf.b - .5) * .1) * smoothstep(2., -5.
 float beach = smoothstep(3.4, 1.1, above + (pf.r - .5) * 2.6) * (1. - river) * step(.001, 1. - nm.w);
 float bank = smoothstep(1.25, .5, above + (pf.b - .5) * 1.5) * step(.001, 1. - nm.w) * smoothstep(.0, .4, river);
 float sand = max(beach, e2.x * (1. - cover * .75)) * (1. - rock);
-float trodden = smoothstep(.12, .62, plan.r + (pf.r - .5) * .3 * step(.02, plan.r));
+float trodden = smoothstep(.12, .62, plan.r + (texture(uPatch, P / 11.).r - .5) * .7 * step(.02, plan.r));
 float tilled = plan.g * (1. - trodden);
 float open = max(max(trodden, tilled), bank);
 float turf = cover * (1. - rock) * (1. - scree) * (1. - sand) * (1. - open);
@@ -153,9 +153,9 @@ if (e1.x > .004 && steep < .1) {
   vec2 fc = vec2(floor(fq.x / 150. + fract(row * .37)), row), fr = vec2(fract(fq.x / 150. + fract(row * .37)), fract(fq.y / 96.));
   float h = fract(sin(dot(fc, vec2(12.9898, 78.233))) * 43758.5453), h2 = fract(h * 57.31);
   float hedge = smoothstep(.0, .025, min(min(fr.x, 1. - fr.x) * 1.5, min(fr.y, 1. - fr.y)));
-  farm = step(h, e1.x * 1.15) * hedge * smoothstep(.1, .05, steep) * (1. - smoothstep(.0, .2, plan.r + plan.g)) * (1. - rock) * dry;
+  farm = smoothstep(.03, -.03, h * .3 + .85 - pm.r * .55 - pn.b * .45 - e1.x * 1.1) * hedge * smoothstep(.1, .05, steep) * (1. - smoothstep(.0, .2, plan.r + plan.g)) * (1. - rock) * dry;
   farm *= uPlanRect.w > .5 ? smoothstep(uPlanRect.z * .8, uPlanRect.z * 1.1, length(P - uPlanRect.xy)) : smoothstep(200., 500., length(P));
-  crop = mix(vec3(.105, .078, .05), mix(mix(vec3(.062, .1, .024), vec3(.05, .088, .035), h2), mix(vec3(.3, .215, .085), vec3(.22, .19, .1), h2), uSeason.w), smoothstep(.02, .4, uSeason.z * (.6 + h2 * .7)));
+  crop = mix(mix(vec3(.15, .112, .074), vec3(.12, .095, .06), h2), mix(mix(vec3(.085, .118, .034), vec3(.066, .1, .042), h2), mix(vec3(.3, .215, .085), vec3(.22, .19, .1), h2), uSeason.w), smoothstep(.02, .4, uSeason.z * (.6 + h2 * .7)));
   turf *= 1. - farm; earth *= 1. - farm; canopy *= 1. - farm;
 }
 
@@ -176,18 +176,21 @@ rockC = mix(rockC, vec3(.07, .078, .045), smoothstep(.45, .9, moist) * .35 * pf.
 
 // Detail: two sizes of each surface, chosen by how much ground one pixel covers.
 vec3 bump = vec3(0.); float shine = .94, flatten = 1.;
-float far = smoothstep(.012, .09, grain), tex = 1. - smoothstep(.35, 2.2, grain);
+#ifdef STAGE_LOW
+float far = step(.035, grain * (.6 + .8 * pf.r));
+#else
+float far = smoothstep(.012, .09, grain);
+#endif
+float tex = 1. - smoothstep(.35, 2.2, grain);
 vec3 albedo = vec3(0.); float total = 1e-4, best = 0.;
 #define LAY(W, COL, ID, NEAR, FAR, BUMP, ROUGH) if (W > .012) { \\
   vec4 d = far < .99 ? det(ID, P / NEAR, dx / NEAR, dy / NEAR) : vec4(1., 0., 0., .5); \\
   if (far > .01) d = mix(d, det(ID, Q / FAR, dx / FAR, dy / FAR), far * .85); \\
   float k = pow(W * (.25 + d.a * 1.1), 1.7); vec3 c = COL; \\
   albedo += c * mix(1., d.r, .35 + .65 * tex) * k; bump += vec3(d.g, 0., d.b) * (BUMP) * tex * k; shine += (ROUGH - .94) * k; total += k; }
-// Hummocks, tussocks and stones: relief of a few metres, which keeps the middle distance from looking painted.
-vec4 hum = det(${DETAIL.soil}, Q / 47., (mat2(.86, .51, -.51, .86) * dx) / 47., (mat2(.86, .51, -.51, .86) * dy) / 47.), knoll = det(${DETAIL.gravel}, P / 131., dx / 131., dy / 131.);
-float rough = (1. - sand * .75) * (1. - trodden) * (1. - tilled);
-vec2 hills2 = (hum.gb * .55 + knoll.gb * .3) * rough;
-float mottle = mix(1., (.62 + hum.a * .95) * (.78 + knoll.a * .5), .75 * rough);
+// Hummocks and tussocks: relief of a few metres, which keeps the middle distance from looking painted.
+vec4 hum = det(${DETAIL.tussock}, Q / 39., (mat2(.86, .51, -.51, .86) * dx) / 39., (mat2(.86, .51, -.51, .86) * dy) / 39.), ps = texture(uPatch, P / 19.);
+float wild = (1. - sand * .75) * (1. - trodden) * (1. - tilled), mottle = mix(1., (.56 + hum.a * .88) * (.74 + ps.r * .26 + ps.g * .26), .85 * wild);
 LAY(turf, turfC, ${DETAIL.grass}, 2.6, 21., .55, .95)
 LAY(earth, earthC, ${DETAIL.soil}, 3.1, 24., .5, .93)
 LAY(sand, sandC, ${DETAIL.sand}, 3.4, 29., .4 * (1. - far * .6), .9)
@@ -202,7 +205,7 @@ if (rock > .012) {
   float h = dot(tw, vec3(a.a, b.a, c.a)), k = pow(rock * (.3 + h * 1.1), 1.7), l = dot(tw, vec3(a.r, b.r, c.r));
   albedo += rockC * mix(1., l, .4 + .6 * tex) * k; bump += (vec3(0., a.b, a.g) * tw.x + vec3(b.g, 0., b.b) * tw.y + vec3(c.g, c.b, 0.) * tw.z) * 1.1 * max(tex, .25) * k; shine += (.86 - .94) * k; total += k;
 }
-albedo *= mottle / total; bump = bump / total + vec3(hills2.x, 0., hills2.y); shine = .94 + (shine - .94) / total;
+albedo *= mottle / total; bump = bump / total + vec3(hum.g, 0., hum.b) * .6 * wild; shine = .94 + (shine - .94) / total;
 if (farm > .01) albedo = mix(albedo, crop * (.8 + pf.r * .4), farm);
 if (tilled > .02 && grain < .5) {
   // Furrows along the field.
@@ -224,7 +227,7 @@ if (canopy > .01) {
 albedo = mix(albedo, vec3(.046, .055, .022), e2.y * smoothstep(.42, .8, pf.g + (pm.a - .5) * .5) * (1. - rock) * .6);
 
 // Rain darkens porous ground and leaves a sheen; banks and beaches stay damp by the water.
-float shoreWet = smoothstep(.3, .02, above + (pf.r - .5) * .2) * step(.001, 1. - nm.w), wet = max(uSky.x * (1. - canopy * .5), shoreWet);
+float shoreWet = smoothstep(.3, .02, above + (pf.r - .5) * .2) * step(.001, 1. - nm.w) * thawed, wet = max(uSky.x * (1. - canopy * .5), shoreWet);
 float puddle = uSky.x * smoothstep(.965, .995, N.y) * smoothstep(.58, .7, pf.b * .6 + pf.g * .4 + trodden * .12 + tilled * .06) * (1. - turf * .7) * smoothstep(400., 60., dist);
 albedo *= mix(1., .52, wet * mix(1., .6, rock));
 shine = mix(shine, mix(.55, .4, rock), wet * .8);
@@ -234,8 +237,8 @@ float white = clamp(max(e0.w * 1.25 * smoothstep(5., 0., now), smoothstep(-1., -
 float lay = white * 1.5 - (pf.r * .45 + pm.g * .35) - max(0., steep - .1) * 2.6 - canopy * .28 - trodden * .3 - (1. - dry) * .4;
 float snow = smoothstep(.02, .34, lay);
 if (snow > .01) {
-  vec4 d = det(${DETAIL.snow}, P / mix(9., 60., far), dx / mix(9., 60., far), dy / mix(9., 60., far));
-  albedo = mix(albedo, vec3(.76, .8, .86) * d.r, snow * mix(1., .72, canopy)); bump = mix(bump, vec3(d.g, 0., d.b) * .35 * tex, snow); shine = mix(shine, .7, snow); gAO = mix(gAO, 1., snow * .4);
+  vec4 d = det(${DETAIL.snow}, P / 17., dx / 17., dy / 17.);
+  albedo = mix(albedo, vec3(.7, .745, .81) * mix(1., d.r * (.8 + hum.a * .4), .8), snow * mix(1., .72, canopy)); bump = mix(bump, vec3(d.g, 0., d.b) * .55 * tex + vec3(hum.g, 0., hum.b) * .3, snow); shine = mix(shine, .7, snow); gAO = mix(gAO, 1., snow * .4);
 }
 albedo = mix(albedo, vec3(.14, .135, .13), uSky.z * .85 * (1. - steep));
 
@@ -275,7 +278,7 @@ if (river > .02) {
   vec2 uv0 = (q - vec2(p0 * 3.4, 0.)) / 11., uv1 = (q - vec2(p1 * 3.4, 0.)) / 11. + .37;
   vec2 gx = vec2(dot(dx, dir) * .55, dot(dx, side)) / 11., gy = vec2(dot(dy, dir) * .55, dot(dy, side)) / 11.;
   vec4 r = mix(det(${DETAIL.water}, uv0, gx, gy), det(${DETAIL.water}, uv1, gx, gy), m);
-  slope += rot * r.gb * .42 * river / (1. + grain); froth = r.a;
+  slope += rot * r.gb * .24 * river / (1. + grain); froth = r.a;
 }
 if (river < .98) {
   vec2 wd = uWind, ws = vec2(-wd.y, wd.x); mat2 rot = mat2(wd, ws); vec2 q = vec2(dot(P, wd), dot(P, ws));
@@ -283,7 +286,7 @@ if (river < .98) {
   vec4 a = det(${DETAIL.water}, (q - vec2(uTime * 1.5, 0.)) / 13., gx / 13., gy / 13.);
   vec4 b = det(${DETAIL.water}, (mat2(.9, .43, -.43, .9) * q - vec2(uTime * 3.1, 0.)) / 47., gx / 47., gy / 47.);
   vec4 c = det(${DETAIL.water}, (mat2(.95, -.3, .3, .95) * q - vec2(uTime * 6.5, 0.)) / 211., gx / 211., gy / 211.);
-  slope += rot * (a.gb * .5 / (1. + grain * 1.5) + b.gb * .5 / (1. + grain * .8) + c.gb * .3 / (1. + grain * .35)) * (.45 + pm.b * 1.1) * (.3 + wind * 1.1) * (1. - river) * smoothstep(0., 2.5, depth + .6); froth = mix(b.a * .6 + a.a * .4, froth, river);
+  slope += rot * (a.gb * .34 / (1. + grain * 1.5) + b.gb * .45 / (1. + grain * .8) + c.gb * .3 / (1. + grain * .35)) * (.45 + pm.b * 1.1) * (.3 + wind * 1.1) * (1. - river) * smoothstep(0., 2.5, depth + .6); froth = mix(b.a * .6 + a.a * .4, froth, river);
 }
 if (uSky.x > .25) slope += (texture(uPatch, P * 1.9 + fract(uTime * 3.7) * 7.).rg - .5) * .35 * uSky.x * smoothstep(90., 20., dist);
 vec3 N = normalize(vec3(slope.x, 1., slope.y));

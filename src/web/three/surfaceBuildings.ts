@@ -138,6 +138,8 @@ export function createSurfaceBuildings(): SurfaceLayer {
     const w = p.walls!, pts = w.points, n = pts.length / 2, stone = st.tier >= 2, style = st.style.roof, sy = stone ? w.height / 6.2 : 1
     const mat = stone ? (st.dry ? 'mudbrick' : st.tier >= 3 ? 'ashlar' : 'rubble') : 'logs', roof = st.tier >= 3 ? 'tile' : 'thatch'
     const ended = (i: number): boolean => st.ended && (hashInts(i, 91) & 1023) / 1024 > Math.exp(-st.yearsEmpty / (stone ? 1600 : 70))
+    // Unkept stone loses its roofs first, then its height.
+    const bare = st.ended && st.yearsEmpty > 25, crown = bare ? 'flat' : style, left = (i: number): number => (bare ? sy * (1 - Math.min(0.62, 0.1 + st.yearsEmpty / 700) * ((hashInts(i, 92) & 255) / 255)) : sy)
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, x0 = pts[i * 2]!, z0 = pts[i * 2 + 1]!, x1 = pts[j * 2]!, z1 = pts[j * 2 + 1]!, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, len = Math.hypot(x1 - x0, z1 - z0)
       if (len < 0.5 || len > 30 || !f.walkable(mx, mz) || ended(i) || w.gates.some((g) => Math.hypot(g.x - mx, g.z - mz) < 5.5 + len * 0.4)) continue
@@ -145,10 +147,10 @@ export function createSurfaceBuildings(): SurfaceLayer {
       // Turn the piece so that its outer face looks away from the town.
       const face = Math.cos(dir - rot) >= 0 ? dir : dir + Math.PI
       const y = Math.min(f.heightAt(x0, z0), f.heightAt(x1, z1))
-      add(formKey(stone ? 'rampart' : 'palisade', style, 2), dressPlain(st, i % 3, mat), mx, y, mz, face, (len + 0.5) / 7, sy, 1)
-      if (stone && i % 5 === 2) add(formKey('tower', style, 2), dressPlain(st, i % 3, mat, roof), x0, f.heightAt(x0, z0), z0, face, 1, sy, 1)
+      add(formKey(stone ? 'rampart' : 'palisade', style, 2), dressPlain(st, i % 3, mat), mx, y, mz, face, (len + 0.5) / 7, left(i), 1)
+      if (stone && i % 5 === 2) add(formKey('tower', crown, 2), dressPlain(st, i % 3, mat, roof), x0, f.heightAt(x0, z0), z0, face, 1, left(i + 7), 1)
     }
-    for (const g of w.gates) add(formKey(stone ? 'gate' : 'timbergate', style, 2), dressPlain(st, 1, mat, roof), g.x, f.heightAt(g.x, g.z), g.z, Math.atan2(g.x - p.center.x, g.z - p.center.z), 1, sy, 1)
+    for (const g of w.gates) add(formKey(stone ? 'gate' : 'timbergate', crown, 2), dressPlain(st, 1, mat, roof), g.x, f.heightAt(g.x, g.z), g.z, Math.atan2(g.x - p.center.x, g.z - p.center.z), 1, left(3), 1)
   }
 
   const write = (it: Item): void => {

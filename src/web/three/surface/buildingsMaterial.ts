@@ -62,7 +62,7 @@ export function buildingMaterial(shared: SharedUniforms, own: BuildingUniforms):
       .replace('#include <common>', `#include <common>
 attribute vec4 aKit;
 uniform highp sampler2D uInst;
-uniform float uTime, uWind;
+uniform float uTime, uWind, uElectric;
 uniform vec3 uCloth, uAccent, uSoil;
 varying vec4 vMap;
 flat varying vec4 vTint, vSecond, vProp, vId, vMore;
@@ -89,7 +89,7 @@ if (part == 0) tint = k0;
 else if (part == 1) tint = k1;
 else if (part == 2) tint = vec4(mix(vec3(.185, .11, .06), vec3(.27, .225, .175), wear) * (.75 + k3.x * .5), ${LAYER.planks}.);
 else if (part == 4) tint = vec4(vec3(.29, .262, .215) * (.85 + k3.x * .25), ${LAYER.rubble}.);
-else if (part == 5) tint = vec4(k2.rgb, ${LAYER.daub}.);
+else if (part == 5) tint = vec4(k2.rgb, uElectric > .5 ? ${LAYER.concrete}. : ${LAYER.daub}.);
 else if (part == 6) tint = vec4(uCloth, ${LAYER.cloth}.);
 else if (part == 7) { tint = vec4(.3, .31, .32, ${LAYER.metal}.); metal = .55; }
 else if (part == 8) tint = vec4(uSoil * .9, ${LAYER.earth}.);
@@ -127,7 +127,7 @@ vec2 kuv = vMap.xy;
 vec3 kitGlow = vec3(0.);
 vec3 flatN = normal;
 float up = (vec4(normal, 0.) * viewMatrix).y;
-float blotch = texture(uKit, vec3(kuv * .09 + vId.z * 7.3, 0.)).b * 2. - 1.;
+float blotch = (texture(uKit, vec3(kuv * .09 + vId.z * 7.3, 0.), 3.).b * 2. - 1.) * 1.3;
 float hearthLight = .82 + .18 * sin(uTime * 7. + vId.z * 60.) * sin(uTime * 3.1 + vId.z * 21.);
 if (part == 3) {
   // Window: glazing bars and sky reflection where people make glass, a dark opening where they do not.
@@ -145,17 +145,20 @@ if (part == 3) {
   vec3 lamp = mix(vec3(1., .36, .09) * hearthLight * .8, vec3(1., .7, .4) * 1.1, uElectric);
   kitGlow = mix(kitGlow, lamp * room * (1. - bars * uGlazed) * (1. - rim * .6), lit);
 } else if (part == 13) {
-  // Curtain wall: one bay per 1.6 m, one storey per 3 m.
-  vec2 g = kuv / vec2(1.6, 3.), id = floor(g), w = fract(g), aa = fwidth(g) + 1e-4;
-  float frame = 1. - smoothstep(.03, .03 + aa.x, min(w.x, 1. - w.x)) * smoothstep(.02, .02 + aa.y, min(w.y, 1. - w.y));
-  float span = 1. - smoothstep(.2, .2 + aa.y, w.y);
-  float solid = max(frame, span * .8);
+  // Curtain wall, one storey per 3 m. The building's seed picks bay width, how solid the bands are, and the finish.
+  float make = fract(vId.z * 7.7), pick = fract(vId.z * 23.1);
+  vec2 g = kuv / vec2(mix(1.3, 3.1, step(.6, make)), 3.), id = floor(g), w = fract(g), aa = fwidth(g) + 1e-4;
+  float frame = 1. - smoothstep(.025, .025 + aa.x, min(w.x, 1. - w.x)) * smoothstep(.015, .015 + aa.y, min(w.y, 1. - w.y));
+  float sill = mix(.12, .42, fract(vId.z * 51.3)), span = 1. - smoothstep(sill, sill + aa.y, w.y);
+  float solid = max(frame * .85, span);
+  vec3 finish = mix(vec3(.31, .29, .26), mix(vec3(.075, .08, .085), vec3(.17, .12, .085), step(.75, pick)), step(.45, pick)) * (.85 + blotch);
+  vec3 pane = mix(vec3(.018, .026, .03), mix(vec3(.02, .034, .03), vec3(.04, .03, .02), step(.7, make)), step(.4, make));
   float h = kitHash(id + vId.z * 91.);
   vec3 view = normalize(vViewPosition);
   float fres = pow(1. - abs(dot(view, normal)), 3.);
-  diffuseColor.rgb = mix(vec3(.02, .026, .03) * (.7 + h * .6), vMore.yzw * .35 + .06, solid);
-  roughnessFactor = mix(.12, .6, solid); metalnessFactor = .1;
-  kitGlow = uSky * (1. - solid) * (.2 + .7 * fres) * (.8 + .4 * h);
+  diffuseColor.rgb = mix(pane * (.7 + h * .6), finish, solid);
+  roughnessFactor = mix(.12, .7, solid); metalnessFactor = .1;
+  kitGlow = uSky * (1. - solid) * (.17 + .7 * fres) * (.75 + .5 * h) * (pane * 14. + .55);
   kitGlow = mix(kitGlow, mix(vec3(1., .74, .46), vec3(.85, .92, 1.), step(.75, kitHash(id * 1.7 + 5.))) * (.45 + h * .5) * (1. - solid), step(h, uAwake * .8) * vMore.x * uNight);
 } else {
   vec4 kx = texture(uKit, vec3(kuv / vProp.z, vTint.w));
@@ -185,7 +188,11 @@ roughnessFactor = mix(roughnessFactor, .75, snowy);
 if (vId.w > 0.) {
   float scorch = clamp(vId.w * 1.2 + blotch * 1.5, 0., 1.) * min(1., vId.w * 1.5);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.014, .012, .011), scorch * .92);
-  if (vId.w > .8) { float vein = smoothstep(.1, .0, abs(texture(uKit, vec3(kuv * .35 + vec2(0., uTime * .02), 0.)).b * 2. - 1.02)); kitGlow += vec3(1., .2, .02) * vein * (1.2 + .8 * sin(uTime * 5. + kuv.x * 3.)) * scorch; }
+  if (vId.w > .8) {
+    float roar = .75 + .25 * sin(uTime * 6. + vId.z * 40.) * sin(uTime * 3.7 + kuv.x);
+    if (part == 3) kitGlow = vec3(1., .3, .05) * 2.2 * roar;
+    else { float seam = texture(uKit, vec3(kuv / vProp.z, vTint.w)).b, spot = smoothstep(.12, .3, blotch + .1 * sin(uTime * .9 + kuv.y * 2.)); kitGlow += vec3(1., .19, .02) * spot * smoothstep(.56, .4, seam) * .7 * roar; }
+  }
 }`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += kitGlow;')
   }

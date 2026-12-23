@@ -8,17 +8,19 @@ import type { Turn } from './turn.ts'
 
 const FOOD = NEEDS.indexOf('food')
 const HIERARCHY = CULTURE_AXES.indexOf('hierarchy')
+const WORN = [...WEAR.keys()].filter((g) => WEAR[g] > 0)
+const ROTTING = [...DECAY.keys()].filter((g) => DECAY[g] > 0 && g !== G.food)
 /** Food a person needs, by age. */
 const appetite = (years: number): number => (years < 6 ? 0.5 : years < 14 ? 0.75 : 1)
 
 /** Feeds everyone from the common stores and writes needs.food. Returns the share of need that was met. */
 export function feed(t: Turn, rows: readonly number[]): number {
-  const { s, w, ctx } = t, p = w.people
+  const { s, w, ctx } = t, { bornTick, status } = w.people, now = ctx.tick
   let need = 0, standing = 0
   for (const r of rows) {
-    const a = appetite((ctx.tick - p.bornTick[r]) / 4)
+    const a = appetite((now - bornTick[r]) / 4)
     need += a
-    standing += a * p.status[r]
+    standing += a * status[r]
   }
   t.foodNeed = need
   if (need <= 0) return 1
@@ -32,16 +34,15 @@ export function feed(t: Turn, rows: readonly number[]): number {
 
 /** Divides the season's food. Equal in good times; when it is short, rank decides as far as the society is unequal. */
 function share(t: Turn, rows: readonly number[], ration: number, meanStatus: number): number {
-  const { s, w, ctx } = t, p = w.people
+  const { s, w, ctx } = t, { bornTick, status, needs } = w.people, grown = ctx.tick - 14 * 4
   const hierarchy = w.cultures.get(s.cultureId)?.axes[HIERARCHY] ?? 0.5
   const bias = ration < 0.97 ? clamp(0.9 * s.inequality + 0.7 * hierarchy - 0.35, 0, 1) * (1 - ration) * 3 : 0
   for (const r of rows) {
     // Parents feed their children from their own standing, so the young count as average.
-    const child = ctx.tick - p.bornTick[r] < 14 * 4
-    const eaten = clamp01(ration + (child ? 0 : bias * (p.status[r] - meanStatus)))
-    const at = r * N_NEEDS + FOOD, now = p.needs[at]
+    const eaten = bias > 0 && bornTick[r] <= grown ? clamp01(ration + bias * (status[r] - meanStatus)) : ration
+    const at = r * N_NEEDS + FOOD, now = needs[at]
     const level = 255 * clamp01((eaten - 0.3) / 0.65)
-    p.needs[at] = Math.round(now + (level - now) * (level > now ? 0.6 : 0.5))
+    if (level !== now) needs[at] = Math.round(now + (level - now) * (level > now ? 0.6 : 0.5))
   }
   return Math.min(1, ration)
 }
@@ -59,7 +60,7 @@ export function keepHouse(t: Turn): { warmth: number; things: number } {
   use(w, s, G.energy, goal[G.energy])
   const salted = clamp01(use(w, s, G.salt, 0.04 * t.people) / (0.04 * t.people + 0.01))
   // Things in use wear out; spares in store do not.
-  for (let g = 0; g < N_GOODS; g++) if (WEAR[g] > 0) use(w, s, g, WEAR[g] * Math.min(s.stock[g], goal[g]))
+  for (const g of WORN) if (s.stock[g] > 0) use(w, s, g, WEAR[g] * Math.min(s.stock[g], goal[g]))
   rot(t, salted)
   const have = (g: number, per: number): number => clamp01(s.stock[g] / Math.max(0.01, per * t.people))
   const things = 0.35 * have(G.cloth, 0.6) + 0.3 * have(G.tools, 0.5) + 0.2 * have(G.pottery, 0.35) + 0.15 * have(G.luxuries, 0.2)
@@ -74,17 +75,17 @@ function rot(t: Turn, salted: number): void {
   const hoard = 1 + s.stock[G.food] / Math.max(1, 8 * t.foodNeed * storage)
   lose(w, s, G.food, s.stock[G.food] * Math.min(0.6, (DECAY[G.food] * climate * (1 - 0.3 * salted) * hoard) / storage))
   if (s.mobile) lose(w, s, G.food, 0.5 * Math.max(0, s.stock[G.food] - 2.5 * t.foodNeed))
-  for (let g = 1; g < N_GOODS; g++) if (DECAY[g] > 0) lose(w, s, g, s.stock[g] * DECAY[g])
+  for (const g of ROTTING) if (s.stock[g] > 0) lose(w, s, g, s.stock[g] * DECAY[g])
 }
 
 /** Prices follow what is in store against what people want to hold, with inertia. 1 is normal. */
 export function setPrices(t: Turn, ration: number): void {
-  const { s, goal } = t, dust = 0.05 + 0.01 * t.people
+  const { goal } = t, { stock, price } = t.s, dust = 0.05 + 0.01 * t.people
   for (let g = 0; g < N_GOODS; g++) {
-    let target = goal[g] > 0 ? clamp(Math.sqrt((goal[g] + dust) / (s.stock[g] + dust)), 0.25, 8) : s.stock[g] > dust ? 0.4 : 1
+    let target = goal[g] > 0 ? clamp(Math.sqrt((goal[g] + dust) / (stock[g] + dust)), 0.25, 8) : stock[g] > dust ? 0.4 : 1
     if (g === G.food) target = clamp(target * (1 + 2.5 * (1 - ration)), 0.25, 8)
-    const price = s.price[g] > 0 ? s.price[g] : 1
-    s.price[g] = price + 0.25 * (target - price)
+    const old = price[g] > 0 ? price[g] : 1
+    price[g] = old + 0.25 * (target - old)
   }
 }
 

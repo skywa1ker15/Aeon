@@ -6,7 +6,8 @@
  */
 import { TICKS_PER_YEAR } from '../constants.ts'
 import type { Disease, SimContext, System } from '../types.ts'
-import { sanitationTarget, vaccinate, vaccineTargets, yearlyBodies } from './health/care.ts'
+import { vaccinate, vaccineTargets } from './health/campaigns.ts'
+import { sanitationTarget, yearlyBodies } from './health/care.ts'
 import { emerge } from './health/emergence.ts'
 import { retireDiseases, runOutbreaks } from './health/outbreak.ts'
 

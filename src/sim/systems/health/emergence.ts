@@ -65,11 +65,11 @@ export function emerge(ctx: SimContext, s: Settlement): void {
 
   // The same hosts and waters usually give back an infection people have met before.
   const known = w.diseases.filter((d) => d.cases === 0 && d.extinctTick < 0 && d.totalCases > 0 && hasRefuge(w, d) && (animal ? d.reservoirSpecies === animal.id : d.reservoirSpecies === 0 && d.transmission === transmission))
-  if (known.length && !rng.chance(0.7 / (1 + known.length))) {
+  if (known.length && !rng.chance(Math.max(0.15, 0.7 / (1 + known.length)))) {
     const d = rng.pick(known)
     if (susceptibility(w, host, d) === 0) return
-    // The animal form has kept some of the bite the human form lost.
-    d.lethality = Math.min(0.5, d.lethality * rng.range(0.85, 1.25))
+    // Every return is a slightly different strain, on the whole a little better suited to people.
+    d.lethality = Math.min(0.5, d.lethality * rng.range(0.65, 1.1))
     infect(w, host, d, openOutbreak(ctx, d, s, 0, how, [flood]))
     return
   }

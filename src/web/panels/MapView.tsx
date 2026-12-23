@@ -52,6 +52,8 @@ function PlanetMap({ world }: { world: World }) {
   const choose = (patch: Partial<Choices>): void => setChoices((c) => (remembered = { ...c, ...patch }))
   const [failure, setFailure] = useState('')
   const [zoom, setZoom] = useState(1)
+  /** Counts stages: a lost graphics context is answered with a new one. */
+  const [turn, setTurn] = useState(0)
   const [aim, setAim] = useState<Aim | null>(null)
   const host = useRef<HTMLDivElement>(null), tip = useRef<HTMLDivElement>(null), stage = useRef<MapStage | null>(null)
 
@@ -93,25 +95,27 @@ function PlanetMap({ world }: { world: World }) {
         },
         pick: (a) => actions.select(a.hit?.selection ?? { kind: 'cell', id: a.cell }),
         zoom: setZoom,
+        lost: () => setTurn((n) => n + 1),
       })
       if (rememberedView) s.setView(rememberedView)
+      else s.start = livingSettlements(world).reduce<{ cell: number; population: number }>((a, b) => (b.population > a.population ? b : a), { cell: -1, population: 0 }).cell
       stage.current = s
       return () => { rememberedView = s.getView(); stage.current = null; s.dispose() }
     } catch (e) { setFailure(e instanceof Error ? e.message : String(e)) }
-  }, [])
+  }, [turn])
   const focusId = selection && LAYER_OF[selection.kind] === layerId ? selection.id : 0
   useEffect(() => {
     if (!stage.current) return
     stage.current.maxDpr = quality === 'low' ? 1 : 2
     stage.current.reducedMotion = still || matchMedia('(prefers-reduced-motion: reduce)').matches
     stage.current.setCentre(centre)
-  }, [quality, still, centre, failure])
+  }, [quality, still, centre, turn])
   useEffect(() => {
     stage.current?.setSurface({ world, layer, maps: mapA ? (mapB ? [mapA, mapB] : [mapA]) : [], tints: [hexRgb(TINTS[0]), hexRgb(TINTS[1])], hazards: shown.hazards, focus: focusId, detail: quality === 'low' ? 0 : 1 })
-  }, [world, rev, layer, mapA, mapB, shown.hazards, focusId, quality])
+  }, [world, rev, layer, mapA, mapB, shown.hazards, focusId, quality, turn])
   useEffect(() => {
     stage.current?.setMarks({ world, layer, seen, shown, selected: place && { cell: place.cell }, deposit: layer.items.some((i) => i.only === choices.deposit) ? choices.deposit : '' })
-  }, [world, rev, layer, seen, shown, place, choices.deposit])
+  }, [world, rev, layer, seen, shown, place, choices.deposit, turn])
 
   const pickItem = (item: LegendItem): void => {
     if (item.only !== undefined) choose({ deposit: item.only === choices.deposit ? '' : item.only })
@@ -133,7 +137,7 @@ function PlanetMap({ world }: { world: World }) {
           <section className="k-panel mv-place" aria-label="Selected place">
             <h3>{seen(place.cell) || selection?.kind !== 'cell' ? place.title : 'Blank on this map'}</h3>
             {seen(place.cell)
-              ? <>{place.text && <p>{place.text}</p>}{!['', place.title].includes(describe(place.cell)) && <p>{describe(place.cell)}</p>}<p className="mv-dim">{cellFacts(world, place.cell, layerId)}</p></>
+              ? <>{place.text && <p>{place.text}</p>}{!['', place.title, `Held by ${place.title}`].includes(describe(place.cell)) && <p>{describe(place.cell)}</p>}<p className="mv-dim">{cellFacts(world, place.cell, layerId)}</p></>
               : <p>{other ? `Neither ${viewer!.name} nor ${other.name}` : viewer?.name} has {other ? '' : 'never '}been there.</p>}
             <div>
               <Button tone="main" onClick={() => { actions.flyTo(place.cell, 'globe'); actions.open('observe') }}>Show on the planet</Button>

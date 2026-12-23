@@ -45,7 +45,7 @@ export function CausalGraph({ events, e }: { events: HistoricalEvent[]; e: Histo
     const { causes, effects } = causalChain(events, e.id)
     const byId = new Map([...causes, ...effects, e].map((x) => [x.id, x]))
     const kids = new Map<number, number[]>()
-    for (const x of byId.values()) for (const c of x.causes) if (byId.has(c)) kids.set(c, [...(kids.get(c) ?? []), x.id])
+    for (const x of byId.values()) for (const c of x.causes) if (byId.has(c)) { const xs = kids.get(c); if (xs) xs.push(x.id); else kids.set(c, [x.id]) }
     const up = steps(e.id, (i) => (byId.get(i)?.causes ?? []).filter((c) => byId.has(c))), down = steps(e.id, (i) => kids.get(i) ?? [])
     const near = (m: Map<number, number>) => (a: HistoricalEvent, b: HistoricalEvent): number => (m.get(a.id) ?? 99) - (m.get(b.id) ?? 99) || b.importance - a.importance || a.id - b.id
     return { causes: [...causes].sort(near(up)), effects: [...effects].sort(near(down)) }

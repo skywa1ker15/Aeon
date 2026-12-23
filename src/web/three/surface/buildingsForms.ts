@@ -24,6 +24,7 @@ function roof(k: Kit, style: RoofStyle, w: number, d: number, y: number, o: { en
     case 'gable': {
       const rise = d * (o.low ? 0.3 : 0.42)
       k.gable(w, d, y, rise, P.roof, { over: 0.5, t: 0.14, ends })
+      if (d > 5) for (const a of [Math.PI / 2, -Math.PI / 2]) k.at(0, 0, 0, a, () => k.window(0, y + rise * 0.18, w / 2 + 0.02, Math.min(0.9, d * 0.1), rise * 0.34, { frame: P.trim }))
       if (k.fine) k.beam([-w / 2 - 0.35, y + rise + 0.2, 0], [w / 2 + 0.35, y + rise + 0.2, 0], 0.22, P.roof, 0.14)
       return y + rise + 0.2
     }
@@ -201,12 +202,27 @@ const apartment: Draw = (k, f) => {
     // Tower: podium, glazed shaft with a set-back crown, plant room and mast.
     k.box(0, 0.4, 0, w, 4.2, d, P.concrete, { top: true })
     k.sides(w, d, (_s, l, z) => k.face([[-l / 2 + 0.7, 0.8, z + 0.03], [l / 2 - 0.7, 0.8, z + 0.03], [l / 2 - 0.7, 3.9, z + 0.03], [-l / 2 + 0.7, 3.9, z + 0.03]], P.curtain))
-    const W = w * 0.78, D = d * 0.82, y1 = 4.6, h1 = (H - 4.2) * 0.76, W2 = W * 0.72, D2 = D * 0.78
-    k.box(0, y1, 0, W, h1, D, P.curtain, { foot: 1 })
-    k.box(0, y1 + h1, 0, W2, H - 4.2 - h1, D2, P.curtain, { foot: 1 })
-    k.box(0, H + 0.4, 0, W2 * 0.6, 2.2, D2 * 0.6, P.concrete)
-    for (const e of [-1, 1]) for (const g of [-1, 1]) k.box((e * W) / 2, y1, (g * D) / 2, 0.7, h1 + 0.5, 0.7, P.concrete)
-    if (f.variant !== 1) k.post(1.5, H + 2.4, 0.5, 0.1, 6, P.metal, 5, 0.04)
+    const y1 = 4.6, h = H - 4.2
+    if (f.variant === 0) {
+      // Slab with a solid service core standing proud of it.
+      k.box(-1.4, y1, 0, w * 0.74, h, d * 0.62, P.curtain, { foot: 1 })
+      k.box(w * 0.34, y1, -0.6, 3.6, h + 3, d * 0.5, P.concrete)
+      k.box(-3, y1 + h, 0, 5, 1.8, 4, P.metal)
+    } else if (f.variant === 1) {
+      // Stepped shaft.
+      const W = w * 0.72, D = d * 0.84, a = h * 0.52, b = h * 0.3
+      k.box(0, y1, 0, W, a, D, P.curtain, { foot: 1 })
+      k.box(-W * 0.08, y1 + a, 0, W * 0.8, b, D * 0.8, P.curtain, { foot: 1 })
+      k.box(-W * 0.14, y1 + a + b, 0, W * 0.52, h - a - b, D * 0.56, P.curtain, { foot: 1 })
+      k.box(-W * 0.14, y1 + h, 0, W * 0.3, 1.6, D * 0.3, P.concrete); k.post(-W * 0.14, y1 + h + 1.6, 0, 0.12, 7, P.metal, 5, 0.04)
+    } else {
+      // Bowed front: an oval plan drawn as facets, so the bays stay flat.
+      const n = k.fine ? 18 : 10, p = Array.from({ length: n }, (_, i) => { const a = (-i / n) * TAU; return [Math.cos(a) * w * 0.36, Math.sin(a) * d * 0.44] as const })
+      let run = 0
+      for (let i = 0; i < n; i++) { const [x0, z0] = p[i]!, [x1, z1] = p[(i + 1) % n]!, l = Math.hypot(x1 - x0, z1 - z0); k.face([[x0, y1, z0], [x1, y1, z1], [x1, y1 + h, z1], [x0, y1 + h, z0]], P.curtain, undefined, [[run, 0], [run + l, 0], [run + l, h], [run, h]]); run += l }
+      k.face(p.map(([x, z]) => [x, y1 + h, z] as const), P.concrete)
+      k.box(0, y1 + h, 0, 5, 2, 4.4, P.metal)
+    }
     return
   }
   // Slab block: balconies along the sunny side, stair cores, flat roof.

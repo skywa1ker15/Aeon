@@ -36,7 +36,7 @@ const SAMPLING: Record<Way, { factor: number; power: number; cap: number; group:
   pod: { factor: 1, power: 0.32, cap: 6, group: 3 },
   swarm: { factor: 0.7, power: 0.12, cap: 5, group: 1 },
 }
-/** Of a village's livestock, 1.3 * sqrt(animals) are drawn, at most this many. */
+/** Of a village's livestock, 1.3 * sqrt(animals) are drawn, at most this many, in groups of twelve to a paddock. */
 const STOCK_CAP = 34
 
 function wayOf(s: Species): Way {
@@ -82,7 +82,7 @@ export function rosterFor(place: Place, budget: number): Entry[] {
     const tame = w.species.filter((s) => s.extinctTick < 0 && s.domesticatedTick >= 0 && !s.marine && !['predator', 'apex', 'scavenger'].includes(s.guild) && ['quadruped', 'bird', 'rodent'].includes(s.look.bodyPlan))
     const near = (s: Species): number => (s.pop[home] ?? 0) > 0 ? 1 : s.biomes.includes(p.regions[home]?.biome ?? 'ocean') ? 0.5 : 0
     const herd = tame.sort((a, b) => near(b) - near(a) || a.id - b.id).slice(0, 2), total = Math.min(STOCK_CAP, Math.ceil(1.3 * Math.sqrt(kept)))
-    herd.forEach((s, i) => { const n = herd.length === 1 ? total : i === 0 ? Math.ceil(total * 0.62) : Math.floor(total * 0.38); if (n > 0) out.push({ species: s, way: 'herd', stock: true, cap: STOCK_CAP, group: STOCK_CAP, count: n }) })
+    herd.forEach((s, i) => { const n = herd.length === 1 ? total : i === 0 ? Math.ceil(total * 0.62) : Math.floor(total * 0.38); if (n > 0) out.push({ species: s, way: 'herd', stock: true, cap: STOCK_CAP, group: 12, count: n }) })
   }
 
   const sum = out.reduce((a, e) => a + e.count, 0)

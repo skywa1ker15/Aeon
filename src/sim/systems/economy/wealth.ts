@@ -1,7 +1,7 @@
 import { CULTURE_AXES, N_OCCUPATIONS, N_SKILLS, OCCUPATIONS, SKILLS } from '../../constants.ts'
 import type { Law, Occupation, Skill } from '../../constants.ts'
 import { clamp } from '../../core/dmath.ts'
-import type { Civ } from '../../types.ts'
+import type { Civ, World } from '../../types.ts'
 import { O } from './goods.ts'
 import type { Turn } from './turn.ts'
 
@@ -29,8 +29,8 @@ const hasLaw = (civ: Civ | undefined, law: Law): boolean => !!civ && civ.laws.so
  * herds and workshops. Taxes are taken from incomes and paid into real treasuries.
  */
 export function divideIncome(t: Turn, rows: readonly number[]): void {
-  const { s, w, ctx } = t, p = w.people, n = rows.length
-  const adults = rows.filter((r) => ctx.tick - p.bornTick[r] >= ADULT)
+  const { s, w, ctx } = t, { bornTick, wealth, occupation, skills } = w.people, n = rows.length
+  const adults = rows.filter((r) => ctx.tick - bornTick[r] >= ADULT)
   const m = adults.length
   if (m === 0) return
   const civ = s.civId ? w.civs.get(s.civId) : undefined
@@ -42,12 +42,12 @@ export function divideIncome(t: Turn, rows: readonly number[]): void {
   // A wage per head for every occupation, from what that work brought in this season.
   const wage = new Float64Array(N_OCCUPATIONS), heads = new Float64Array(N_OCCUPATIONS)
   let earned = 0, owners = 0
-  for (const r of adults) { heads[p.occupation[r]]++; owners += p.wealth[r] + 0.2 }
+  for (const r of adults) { heads[occupation[r]]++; owners += wealth[r] + 0.2 }
   for (let k = 1; k < N_OCCUPATIONS; k++) earned += Math.max(0, t.earned[k])
   const average = earned / m
   for (let k = 0; k < N_OCCUPATIONS; k++) wage[k] = heads[k] ? clamp(Math.max(0, t.earned[k]) / heads[k], Math.max(0.15, STIPEND[k]) * average, 6 * average + 0.01) : 0
   let claims = 0
-  const merit = (r: number): number => { const k = p.occupation[r]; return wage[k] * (0.5 + p.skills[r * N_SKILLS + SKILL_OF[k]] / 180) }
+  const merit = (r: number): number => { const k = occupation[r]; return wage[k] * (0.5 + skills[r * N_SKILLS + SKILL_OF[k]] / 180) }
   for (const r of adults) claims += merit(r)
 
   // A third of the public chest goes back to the people each year as feasts, stores and upkeep.
@@ -59,14 +59,14 @@ export function divideIncome(t: Turn, rows: readonly number[]): void {
   const sample = new Float64Array(Math.min(m, SAMPLE)), step = m / sample.length
   let taxes = 0, next = 0, taken = 0
   for (let i = 0; i < m; i++) {
-    const r = adults[i], own = p.wealth[r]
+    const r = adults[i], own = wealth[r]
     const income = total * (sharing / m + (1 - sharing) * ((1 - property) * (merit(r) / claims) + (property * (own + 0.2)) / owners))
     const tax = taxRate * Math.max(0, income - 0.5 * keep)
     taxes += tax
     const left = income - tax - keep
     // People first live, then spend most of the rest; possessions wear out and money loses value.
-    p.wealth[r] = Math.max(0, own * erosion + (left > 0 ? 0.3 * left : left)) + dividend / m
-    if (i >= next && taken < sample.length) { sample[taken++] = p.wealth[r] + HOUSEHOLD; next += step }
+    wealth[r] = Math.max(0, own * erosion + (left > 0 ? 0.3 * left : left)) + dividend / m
+    if (i >= next && taken < sample.length) { sample[taken++] = wealth[r] + HOUSEHOLD; next += step }
   }
   if (civ) { civ.treasury += 0.75 * taxes; s.treasury += 0.25 * taxes } else s.treasury += taxes
   s.inequality += 0.5 * (gini(sample.subarray(0, taken)) - s.inequality)
@@ -83,11 +83,11 @@ export function gini(x: Float64Array): number {
 }
 
 /** Pays a living person; false when they are gone. */
-export function pay(t: { w: Turn['w'] }, personId: number, amount: number): boolean {
-  const p = t.w.people
+export function pay(w: World, personId: number, amount: number): boolean {
+  const p = w.people
   if (!(amount > 0) || !p.isAlive(personId)) return false
   p.wealth[p.row(personId)] += amount
   return true
 }
-/** Traders' occupations. */
+/** Works at buying and selling, on land or at sea. */
 export const isMerchant = (occupation: number): boolean => occupation === O.trader || occupation === O.sailor

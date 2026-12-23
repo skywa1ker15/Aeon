@@ -97,7 +97,7 @@ export function writeLook(w: World, row: number, dress: Wardrobe, out: Float32Ar
     else if (hot || age < 6) { cut = sex || !adult ? 0 : 4; hem = 0.6 + r(51) * 0.14; sleeve = 0.19 }
     else { cut = r(52) < 0.55 ? 3 : 1; sleeve = 0.19; hem = 0.55 + r(51) * 0.12 - (sex ? 0 : 0.08); shoe = r(53) < 0.5 ? 0.13 : 0 }
   } else if (garment === 'woven') {
-    hem = sex ? 0.56 + r(51) * 0.12 : 0.16 + r(51) * 0.24; sleeve = hot ? 0.19 : 0.36 + r(54) * 0.3; shoe = cold ? 0.3 : -1; legs = cold && sex ? 0.1 : 2; flare = sex ? 0.3 : 0.55; loose = 0.7
+    hem = sex ? 0.56 + r(51) * 0.12 : 0.16 + r(51) * 0.24; sleeve = hot ? 0.19 : 0.36 + r(54) * 0.3; shoe = cold ? 0.3 : -1; legs = cold && sex ? 0.1 : 2; flare = sex ? 0.3 : 0.55; loose = 0.45
     if (cold) sleeve = 0.69
     if (hot && sex && adult && outdoors && r(55) < 0.45) cut = 0
     if (rank > 0.62 || priest || learned) { cut = 2; hem = 0.1; sleeve = 0.66; flare = 0.65; loose = 1; belt = 0.8 }
@@ -115,6 +115,7 @@ export function writeLook(w: World, row: number, dress: Wardrobe, out: Float32Ar
     if (cold) { hem = Math.min(hem, 0.72); cut = 5; loose = 1; belt = 0 }
     pattern = r(56) < 0.3 ? 3 + Math.floor(r(57) * 3) : 0
   }
+  if (soldier && adult && garment !== 'modern') { cut = garment === 'hide' ? cut : 1; hem = 0.55 + r(51) * 0.05; flare = 0.3; belt = 0.2; pattern = 0; if (garment === 'woven') sleeve = cold ? 0.69 : 0.36 }
   if (cut > 0) on('top')
   on('skirt')
   // Headwear, ornaments and working dress follow cold, sun, calling and rank.
@@ -123,7 +124,7 @@ export function writeLook(w: World, row: number, dress: Wardrobe, out: Float32Ar
   else if (freezing || (cold && garment === 'hide' && r(60) < 0.7)) { on('hood'); hideHair() }
   else if (cold && r(60) < 0.6) { on('cap'); wear &= ~(1 << PART.bun) }
   else if ((priest || (sex === 0 && hash01(culture, 61) < 0.35 && r(61) < 0.75)) && garment !== 'hide' && garment !== 'modern' && adult) { on('scarf'); hideHair() }
-  else if (outdoors && dress.sunny && temp > 15 && dress.has('basketry') && r(62) < 0.55 && adult) { on('strawHat'); wear &= ~(1 << PART.bun) }
+  else if (outdoors && dress.sunny && temp > 15 && garment !== 'modern' && dress.has('basketry') && r(62) < 0.55 && adult) { on('strawHat'); wear &= ~(1 << PART.bun) }
   else if (flags & FLAG.leader && adult) on(dress.metal > 0 ? 'crown' : 'headband')
   else if (garment === 'hide' && adult && r(63) < 0.1 + dress.ornament * 0.5) on('headband')
   if (adult && (rank > 0.55 || r(64) < dress.ornament * 0.45)) on('necklace')

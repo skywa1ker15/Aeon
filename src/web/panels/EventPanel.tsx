@@ -105,7 +105,7 @@ function EventBody({ e, events, w, rev }: { e: HistoricalEvent; events: Historic
           [civs.length === 1 ? 'Polity' : 'Polities', civs.length ? <Series items={civs.slice(0, 12).map((c) => <CivLink key={c} w={w} id={c} />)} /> : null],
         ]} />
       </Section>}
-      <Section title="On record"><Rows rows={[['Kind', humanize(e.type)], ['Weight', WEIGHT[e.importance] ?? null], ...data]} /></Section>
+      <Section title="On record"><Rows rows={[['Event', humanize(e.type)], ['Weight', WEIGHT[e.importance] ?? null], ...data]} /></Section>
     </>
   )
 }

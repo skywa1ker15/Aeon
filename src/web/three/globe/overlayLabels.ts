@@ -7,11 +7,11 @@ import { hashString } from '../../../sim/core/rng.ts'
 import type { Selection } from '../../state/store.ts'
 import type { GeoFeature, World } from '../../../sim/types.ts'
 import { KNOWN } from './overlayAreas.ts'
-import { roomFor, type Mark } from './overlayMarks.ts'
+import { GROUP, roomFor, type Mark } from './overlayMarks.ts'
 import { LIFT, radiusOf, type GroundShape } from './overlayShape.ts'
 import { GLSL_OUTPUT, hashArray, mixHex, ORDER, overlayMaterial, overlayMesh, TONE, writeColor, type SharedUniforms } from './overlayShared.ts'
 
-const MAX_SHOWN = 60, MAX_CANDIDATES = 320, ATLAS_W = 2048
+const MAX_SHOWN = 60, MAX_CANDIDATES = 320, MAX_SIGNS = 140, ATLAS_W = 2048
 /** Seconds between two placements while the view moves. */
 const PLACE_EVERY = 0.12
 const FONT = '"Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif'
@@ -69,11 +69,14 @@ const FEATURE: Record<AreaKind, Style & { need: number; rank: number }> = {
   peak: { px: 11, weight: 500, color: 0xd2c3ab, need: 0, rank: 160, icon: true },
   volcano: { px: 11, weight: 500, color: 0xe0a48c, need: 0, rank: 230, icon: true },
 }
-const SIDES = [[1, 0], [-1, 0], [0, -1], [0, 1]] as const
+/** Places tried for a name: around its sign, or for areas the middle and then a little below or above it. */
+const SIDES = [[1, 0], [-1, 0], [0, -1], [0, 1]] as const, SHIFTS = [0, -1, 1, -2, 2] as const
 
 export class LabelOverlay {
   readonly mesh: THREE.Mesh
   private labels: Label[] = []
+  /** Settlement signs, most important first. Names keep clear of them. */
+  private signs: Mark[] = []
   private readonly atlas: Atlas
   private readonly uniforms
   private readonly material: THREE.ShaderMaterial
@@ -83,9 +86,13 @@ export class LabelOverlay {
   private readonly side = new Int8Array(MAX_CANDIDATES)
   private readonly order: number[] = []
   /** Screen boxes taken in the current placement: x0, y0, x1, y1 in px, and the label they belong to (-1 = a sign). */
-  private readonly boxes = new Float32Array(MAX_SHOWN * 2 * 4)
-  private readonly boxOf = new Int16Array(MAX_SHOWN * 2)
+  private readonly boxes = new Float32Array((MAX_SHOWN + MAX_SIGNS) * 4)
+  private readonly boxOf = new Int16Array(MAX_SHOWN + MAX_SIGNS)
   private boxCount = 0
+  /** Results of look and project: distance to the eye, position on screen. */
+  private away = 1
+  private sx = 0
+  private sy = 0
   private readonly view = new THREE.Matrix4()
   private readonly seen = new THREE.Matrix4()
   private wait = 0
@@ -139,7 +146,7 @@ export class LabelOverlay {
       add(t.cell, { text: civ.name, style: { px: Math.round(Math.min(24, 14 + big * 75)), weight: 650, caps: true, spacing: 0.24, color: mixHex(civ.color, 0xfff6e6, 0.42) }, priority: 900 + big * 1000, span: 2 * big, need: 0.62, mark: null, selection: { kind: 'civ', id: civ.id } })
     }
     for (const m of marks) {
-      if (m.group !== 0) continue
+      if (m.group !== GROUP.places) continue
       const s = world.settlements.get(m.selection.id)
       if (!s) continue
       const px = m.capital ? 14 : s.population >= 1000 ? 13.5 : 12.5
@@ -156,6 +163,7 @@ export class LabelOverlay {
     labels.sort((a, b) => b.priority - a.priority)
     labels.length = Math.min(labels.length, MAX_CANDIDATES)
     this.labels = labels
+    this.signs = marks.filter((m) => m.group === GROUP.places).slice(0, MAX_SIGNS)
     labels.forEach((l, i) => {
       const was = shown.get(idOf(l))
       this.goal[i] = was ? 1 : 0
@@ -219,45 +227,56 @@ export class LabelOverlay {
   }
 
   private place(camera: THREE.PerspectiveCamera, width: number, height: number, zoom: number): void {
-    const e = this.view.elements, eye = camera.position, focal = height * 0.5 * camera.projectionMatrix.elements[5]!
+    const eye = camera.position, focal = height * 0.5 * camera.projectionMatrix.elements[5]!
     // From far away only places with much empty ground around them are named.
     const crowd = 4 + 26 * Math.min(1, Math.max(0, eye.length() - 1.5))
     this.boxCount = 0
+    for (const m of this.signs) {
+      const r = m.size * zoom
+      if (this.look(eye, m) > 0.1 && m.reach * (focal / this.away) > roomFor(r) && this.project(m, width, height)) this.take(this.sx - r, this.sy - r, this.sx + r, this.sy + r, -1)
+    }
     this.order.sort(this.byWeight)
     let shown = 0
     for (const i of this.order) {
       const l = this.labels[i]!, rect = shown < MAX_SHOWN ? this.atlas.get(l.text, l.style) : undefined
       let ok = false
       if (rect && (!this.known || this.known[l.cell]! >= KNOWN)) {
-        const dx = eye.x - l.x, dy = eye.y - l.y, dz = eye.z - l.z, away = Math.sqrt(dx * dx + dy * dy + dz * dz), facing = (dx * l.x + dy * l.y + dz * l.z) / (away * Math.sqrt(l.x * l.x + l.y * l.y + l.z * l.z))
-        const w = rect[2]! / this.atlas.raster, h = rect[3]! / this.atlas.raster, perRadian = focal / away
+        const facing = this.look(eye, l), w = rect[2]! / this.atlas.raster, h = rect[3]! / this.atlas.raster, perRadian = focal / this.away
         // Slightly easier to stay than to appear, so names do not flicker at a threshold.
-        const slack = this.goal[i] ? 0.85 : 1
-        const reach = l.span * perRadian * 2
+        const slack = this.goal[i] ? 0.85 : 1, reach = l.span * perRadian * 2
         ok = facing > (l.mark ? 0.3 : 0.24) * slack && (l.mark ? l.mark.reach * perRadian > (roomFor(l.mark.size * zoom) + (l.mark.capital ? 3 : crowd)) * slack : reach >= w * l.need * slack) && reach < Math.max(width, height) * 2.2
-        if (l.span === 0 && !l.mark) ok &&= away < 1.1 / slack
-        if (ok) {
-          const cw = e[3]! * l.x + e[7]! * l.y + e[11]! * l.z + e[15]!
-          const sx = ((e[0]! * l.x + e[4]! * l.y + e[8]! * l.z + e[12]!) / cw * 0.5 + 0.5) * width, sy = ((e[1]! * l.x + e[5]! * l.y + e[9]! * l.z + e[13]!) / cw * 0.5 + 0.5) * height
-          ok = cw > 0 && sx > -20 && sy > -10 && sx < width + 20 && sy < height + 10 && this.fit(i, l, sx, sy, w, h, zoom)
-        }
+        // Peaks have no extent of their own: they are named only from close by.
+        if (l.span === 0 && !l.mark) ok &&= this.away < 1.1 / slack
+        ok &&= this.project(l, width, height) && this.fit(i, l, w, h, zoom)
       }
       this.goal[i] = ok ? 1 : 0
       if (ok) shown++
     }
   }
+  /** How squarely a point faces the eye, 1 = straight below it; leaves the distance in `away`. */
+  private look(eye: THREE.Vector3, p: { x: number; y: number; z: number }): number {
+    const dx = eye.x - p.x, dy = eye.y - p.y, dz = eye.z - p.z
+    this.away = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    return (dx * p.x + dy * p.y + dz * p.z) / (this.away * Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z))
+  }
+  /** Screen position in px from the lower left, into sx and sy; false when outside the view. */
+  private project(p: { x: number; y: number; z: number }, width: number, height: number): boolean {
+    const e = this.view.elements, w = e[3]! * p.x + e[7]! * p.y + e[11]! * p.z + e[15]!
+    this.sx = ((e[0]! * p.x + e[4]! * p.y + e[8]! * p.z + e[12]!) / w * 0.5 + 0.5) * width
+    this.sy = ((e[1]! * p.x + e[5]! * p.y + e[9]! * p.z + e[13]!) / w * 0.5 + 0.5) * height
+    return w > 0 && this.sx > -20 && this.sy > -10 && this.sx < width + 20 && this.sy < height + 10
+  }
 
   /** Finds a free spot for the label around its anchor and takes it. */
-  private fit(i: number, l: Label, sx: number, sy: number, w: number, h: number, zoom: number): boolean {
-    const r = l.mark ? l.mark.size * zoom : 0, tries = l.mark ? SIDES.length : 1, visible = this.state[i * 3 + 2]! > 0.05
+  private fit(i: number, l: Label, w: number, h: number, zoom: number): boolean {
+    const pad = this.atlas.pad, r = l.mark ? l.mark.size * zoom : 0, tries = l.mark ? SIDES.length : SHIFTS.length, visible = this.state[i * 3 + 2]! > 0.05
     for (let k = 0; k < tries; k++) {
       // A visible label keeps its side; only a hidden one may choose another.
-      const s = visible ? this.side[i]! : k, side = SIDES[s]!
-      const ox = l.mark ? side[0] * (w * 0.5 + r - this.atlas.pad + 5) : 0, oy = l.mark ? side[1] * (h * 0.5 + r - this.atlas.pad + 3) : 0
-      const x = sx + ox, y = sy + oy, hw = w * 0.5 - this.atlas.pad + 3, hh = h * 0.5 - this.atlas.pad + 1
+      const s = visible ? this.side[i]! : k, side = SIDES[s % 4]!
+      const ox = l.mark ? side[0] * (w * 0.5 + r - pad + 5) : 0, oy = l.mark ? side[1] * (h * 0.5 + r - pad + 3) : SHIFTS[s]! * (h * 0.5 + 5)
+      const x = this.sx + ox, y = this.sy + oy, hw = w * 0.5 - pad + 3, hh = h * 0.5 - pad + 1
       if (!this.blocked(x - hw, y - hh, x + hw, y + hh)) {
         this.take(x - hw, y - hh, x + hw, y + hh, i)
-        if (l.mark) this.take(sx - r, sy - r, sx + r, sy + r, -1)
         this.side[i] = s
         if (this.state[i * 3] !== ox || this.state[i * 3 + 1] !== oy) {
           this.state[i * 3] = ox; this.state[i * 3 + 1] = oy

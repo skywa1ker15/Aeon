@@ -128,11 +128,11 @@ function planOf(s: Species, rng: Rng): Plan {
     case 'canid': return {
       h: 0.205 * k, len: 1.08, wid: 0.135, belly: 0.5, tuck: 0.09, top: [0.9 - mane * 0.18, 0.98 - mane * 0.14, 0.96 - mane * 0.04, 0.97, 1.0 + mane * 0.05, 0.86],
       neck: { len: 0.32, up: 34, y: 0.8, z: 0.36, r0: 0.175, r1: 0.128, w: 0.8 }, head: { len: 0.35, skull: 0.104, snout: 0.05, drop: 12, w: 0.86, stop: 0.26 }, leg: 1.2, foot: 'paw', sprawl: 1,
-      tail: { len: 0.34 + tail * 0.3, r: 0.055, lift: -58, kind: 'brush' }, ear: { len: 0.105, wid: 0.09, out: 0.3, back: 0 }, horn: 'none', hornLen: 0, mane: 0, shag: 0.25 + mane * 0.4, eye: 0.017,
+      tail: { len: 0.34 + tail * 0.3, r: 0.04 + tail * 0.036, lift: -58, kind: 'brush' }, ear: { len: 0.105, wid: 0.09, out: 0.3, back: 0 }, horn: 'none', hornLen: 0, mane: 0, shag: 0.25 + mane * 0.4, eye: 0.017,
     }
     case 'giant': return {
       // Elephants, and their shaggy kin of the cold with a higher shoulder.
-      h: 0.182 * k, len: 1.06, wid: 0.235, belly: 0.46, tuck: 0.0, top: mane > 0.25 ? [0.77, 0.86, 0.92, 0.99, 1.1, 0.95] : [0.84, 0.93, 0.99, 1.0, 0.97, 0.88],
+      h: 0.182 * k, len: 1.06, wid: 0.235, belly: 0.46, tuck: 0.0, top: mane > 0.25 ? [0.79, 0.87, 0.92, 0.99, 1.1, 0.95] : [0.86, 0.94, 0.99, 1.0, 0.97, 0.88],
       neck: { len: 0.2, up: 16, y: 0.74, z: 0.44, r0: 0.23, r1: 0.19, w: 0.72 }, head: { len: 0.3, skull: 0.175, snout: 0.075, drop: 56, w: 0.78, stop: 0 }, leg: 2.6, foot: 'sole', sprawl: 1,
       tail: { len: 0.45, r: 0.02, lift: -80, kind: 'thin' }, ear: { len: mane > 0.25 ? 0.13 : 0.3, wid: mane > 0.25 ? 0.12 : 0.34, out: 0.9, back: 0.55 }, horn: hornLen ? 'tusk' : 'none', hornLen, mane: 0, shag: mane, eye: 0.011,
     }
@@ -181,7 +181,7 @@ function legged(s: Species, rng: Rng): Body {
   // Torso from its side view: back line above, belly line below.
   const zs = [-0.43, -0.32, -0.12, 0.13, 0.33, 0.42], low = [Math.max(B + 0.15, top[0] - 0.27), B + 0.09, B + p.tuck, B + 0.012, B - 0.015, B + 0.12], wide = [0.5, 0.94, 0.9, 1.0, 0.88, 0.56]
   const torso = zs.map((z, i): Station => { const r = (top[i]! - low[i]!) / 2; return [0, low[i]! + r, z * Z, r, (wide[i]! * W) / r] })
-  k.limb('torso', torso, (_u, _x, _y, _z, o) => { o[0] = PART.torso }, { rings: [14, 6], sides: [16, 8], cap: [1, 1], blend: soft })
+  k.limb('torso', torso, (_u, _x, _y, _z, o) => { o[0] = PART.torso }, { rings: [17, 6], sides: [16, 8], cap: [1, 1], blend: soft })
   if (p.hump) k.limb('torso', [[0, 0.93, -0.14 * Z, 0.1, 1], [0, 0.93 + p.hump * 0.85, 0.02, 0.085, 0.95], [0, 0.95, 0.17 * Z, 0.1, 1]], (_u, _x, _y, _z, o) => { o[0] = PART.torso }, { rings: [8, 4], sides: [10, 6], blend: 0.12 })
 
   // Neck and head are built midway between alert and feeding, which halves the bend in both directions.
@@ -214,11 +214,11 @@ function legged(s: Species, rng: Rng): Body {
     const x = (f: number): number => side * W * f, sp = p.sprawl
     const front = legRig(side > 0 ? 1 : 3, mix(B, top[4], 0.42), zf, 0.52 * B, zf), hind = legRig(side > 0 ? 0 : 2, mix(B, top[1], 0.5), zh, 0.6 * B, zh - 0.17 * B)
     k.limb('leg', [
-      [x(0.5), mix(B, top[4], 0.58), zf - 0.01, 0.112 * tm, 0.8], [x(0.62 * sp), B + 0.05, zf - 0.035, 0.066 * tm, 0.95], [x(0.58 * sp * 1.02), 0.76 * B, zf - 0.012, 0.043 * t, 0.95],
+      [x(0.5), mix(B, top[4], 0.58), zf - 0.01, Math.min(0.112 * tm, (top[4] - B) * 0.36), 0.8], [x(0.62 * sp), B + 0.05, zf - 0.035, 0.066 * tm, 0.95], [x(0.58 * sp * 1.02), 0.76 * B, zf - 0.012, 0.043 * t, 0.95],
       [x(0.55 * sp), 0.52 * B, zf + 0.004, 0.034 * t, 1], [x(0.54 * sp), 0.3 * B, zf - 0.004, 0.0245 * t, 1], [x(0.54 * sp), 0.13 * B, zf, 0.029 * t, 1], [x(0.54 * sp), 0.045, zf + 0.02, 0.028 * t, 1.05],
     ], front, { rings: [13, 5], sides: [9, 4], cap: [0.4, 0.4], blend: soft * 0.7 })
     k.limb('leg', [
-      [x(0.42), mix(B, top[1], 0.62), zh + 0.015, 0.15 * tm * (p.haunch ?? 1), 0.62], [x(0.62 * sp), B + 0.045, zh + 0.055, 0.096 * tm * (p.haunch ?? 1), 0.8], [x(0.6 * sp), 0.79 * B, zh - 0.035 * B, 0.053 * tm, 0.9],
+      [x(0.42), mix(B, top[1], 0.62), zh + 0.015, Math.min(0.15 * tm * (p.haunch ?? 1), (top[1] - B) * 0.42), 0.62], [x(0.62 * sp), B + 0.045, zh + 0.055, 0.096 * tm * (p.haunch ?? 1), 0.8], [x(0.6 * sp), 0.79 * B, zh - 0.035 * B, 0.053 * tm, 0.9],
       [x(0.56 * sp), 0.6 * B, zh - 0.18 * B, 0.036 * t, 0.95], [x(0.55 * sp), 0.33 * B, zh - 0.155 * B, 0.026 * t, 1], [x(0.55 * sp), 0.135 * B, zh - 0.13 * B, 0.031 * t, 1], [x(0.55 * sp), 0.045, zh - 0.1 * B, 0.029 * t, 1.05],
     ], hind, { rings: [13, 5], sides: [9, 4], cap: [0.4, 0.4], blend: soft * 0.7 })
     for (const [rig, fz] of [[front, zf + 0.026], [hind, zh - 0.1 * B + 0.006]] as const) {
@@ -251,12 +251,14 @@ function legged(s: Species, rng: Rng): Body {
     if (kind === 'giant') {
       // Broad flaps hinged behind the eye, hanging back over the neck.
       const e2 = p.ear, q = hd(-0.02 * h.len, 0.1 * h.skull, side * h.skull * h.w * 0.9)
-      k.sheet('ear', (u, v) => { const half = e2.wid * 0.62 * Math.sqrt(Math.max(0.02, 1 - (u * 1.35 - 0.38) ** 2)), t2 = (v - 0.5) * 2; return [q[0] + side * (0.015 + 0.42 * e2.len * u * (1 - 0.25 * u)), q[1] - 0.02 - t2 * half - 0.05 * u, q[2] - e2.len * u * (0.9 - 0.25 * t2 * u)] }, (u, x, y, z, o) => { headRig(u, x, y, z, o); o[2] = side * u * 0.5 }, { nu: [8, 3], nv: [8, 3], thickness: 0.008 })
+      k.sheet('ear', (u, v) => { const half = e2.wid * 0.62 * Math.sin(Math.PI * (0.13 + 0.8 * u)) ** 0.7, t2 = (v - 0.5) * 2; return [q[0] + side * (0.015 + 0.6 * e2.len * u * (1 - 0.25 * u)), q[1] - 0.02 - t2 * half - 0.05 * u, q[2] - e2.len * u * (0.9 - 0.25 * t2 * u)] }, (u, x, y, z, o) => { headRig(u, x, y, z, o); o[2] = side * u * 0.5 }, { nu: [8, 3], nv: [8, 3], thickness: 0.008 })
     } else if (p.ear.len > 0) {
       const er = p.ear, dir = new THREE.Vector3(side * er.out, 1 - er.out * 0.45, 0).normalize()
       k.sheet('ear', (u, v) => {
         const half = er.wid * 0.5 * Math.sin(Math.PI * (0.14 + u * 0.84)) ** 0.7, q = (v - 0.5) * 2, cup = (1 - q * q) * er.wid * 0.3
-        return hd(-0.02 * h.len - u * er.len * er.back + cup * (1 - er.out) + (er.out > 0.8 ? q * half : -cup * 0.2), h.skull * 0.62 + dir.y * er.len * u - (er.out > 0.8 ? cup : 0), side * h.skull * h.w * 0.55 + dir.x * er.len * u + (er.out > 0.8 ? 0 : side * q * half))
+        const flat = er.out > 0.8
+        // Upright ears are cupped and open half to the front, half to the side.
+        return hd(-0.02 * h.len - u * er.len * er.back + (flat ? q * half : cup * 0.4 - q * half * 0.65), h.skull * 0.62 + dir.y * er.len * u - (flat ? cup : 0), side * (h.skull * h.w * 0.55 + (flat ? 0 : q * half * 0.76 - cup * 0.4)) + dir.x * er.len * u)
       }, (u, x, y, z, o) => { headRig(u, x, y, z, o); o[2] = side * u }, { nu: [6, 2], nv: [4, 2], thickness: 0.006 })
     }
     if (p.horn !== 'none') {
@@ -301,7 +303,7 @@ function legged(s: Species, rng: Rng): Body {
   })
   if (p.mane > 0.2 && kind === 'cat') {
     // Heavy hair from behind the ears to the chest, deeper below the neck than above it.
-    k.limb('mane', [-0.75, -0.2, 0.35, 0.85, 1.12].map((f, i): Station => [0, n.y - [0.09, 0.08, 0.055, 0.02, 0.0][i]! + Math.sin(a0) * n.len * f, n.z - 0.02 + Math.cos(a0) * n.len * f, [0.11, 0.235, 0.27, 0.225, 0.16][i]! * (0.78 + 0.28 * p.mane), 0.74]), ornament(neckRig), { rings: [18, 5], sides: [28, 8], cap: [0.5, 0.05], ruffle: 0.13 })
+    k.limb('mane', [-0.75, -0.2, 0.35, 0.85, 1.12].map((f, i): Station => [0, n.y - [0.11, 0.09, 0.055, 0.02, 0.0][i]! + Math.sin(a0) * n.len * f, n.z - 0.02 + Math.cos(a0) * n.len * f, [0.17, 0.262, 0.275, 0.225, 0.16][i]! * (0.78 + 0.28 * p.mane), 0.74]), ornament(neckRig), { rings: [18, 5], sides: [28, 8], cap: [0.5, 0.05], ruffle: 0.13 })
   }
   if (kind === 'giant') {
     // The trunk hangs from the brow line and curls forward at the tip.
@@ -335,8 +337,8 @@ function legged(s: Species, rng: Rng): Body {
     if (tag === 'ear') { blend(o, base, kind === 'canid' || cat ? shade(base, 0.35) : shade(base, 0.7), u); if (kind !== 'giant' && (nz > 0.3 || ny < -0.3)) blend(o, o, [0.42, 0.29, 0.23], 0.35); return }
     if (tag === 'head') {
       if (hoof && !points && kind !== 'boar') blend(o, o, pale, ramp(0.62, 0.78, u) * 0.45)
-      if (cat || kind === 'canid') blend(o, o, pale, ramp(0.55, 0.85, u) * ramp(0.2, -0.3, ny) * 0.8)
-      const nose = cat || kind === 'canid' || kind === 'bear' ? ramp(0.93, 0.99, u) * ramp(0.0, 0.3, ny + nz * 0.12) : ramp(0.88, 1, u) * (kind === 'horse' || kind === 'giant' ? 0.55 : 0.85)
+      if (cat || kind === 'canid') blend(o, o, pale, ramp(0.55, 0.85, u) * ramp(0.2, -0.3, ny) * (cat ? 0.75 : 0.5))
+      const nose = cat || kind === 'canid' || kind === 'bear' ? ramp(0.93, 0.99, u) * ramp(0.08, 0.35, ny + nz * 0.45) : ramp(0.88, 1, u) * (kind === 'horse' || kind === 'giant' ? 0.55 : 0.85)
       if (!reptile) { blend(o, o, DARK, nose * 0.88); o[3] = nose * 0.45 }
       if (kind === 'bear') blend(o, o, pale, ramp(0.4, 0.7, u) * (1 - nose) * 0.35)
     }

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { quadIndex, setFrames, type FloraUniforms, type GeometryTable } from './floraMaterial.ts'
+import { quadIndex, setFrames, twigShade, type FloraUniforms, type GeometryTable } from './floraMaterial.ts'
 import { len, type QuadMesh } from './floraMesh.ts'
 import { CLUMPS, NEAR_QUADS, TREES } from './floraTrees.ts'
 
@@ -12,10 +12,10 @@ const VERT = /* glsl */ `
 precision highp float; precision highp int; precision highp sampler2D;
 uniform highp sampler2D uGeo;
 uniform int uVerts, uVariant;
-uniform float uTwig, uBare, uYaw, uHue;
+uniform float uTwig, uBare, uYaw, uHue, uShade;
 uniform vec4 uAt; /* offset, scale */
 uniform mat4 projectionMatrix, viewMatrix;
-out vec3 vTex; out vec3 vN; out vec2 vAoHue;
+out vec3 vTex; out vec3 vN; out vec2 vAoHue; out float vShade;
 vec3 unpackNormal24(float f) {
   float y = mod(f, 4096.), x = floor(f / 4096.);
   vec2 e = vec2(x, y) / 4095. * 2. - 1.;
@@ -37,19 +37,21 @@ void main() {
   vN = mat3(viewMatrix) * vec3(c * n.x + s * n.z, n.y, c * n.z - s * n.x);
   vTex = vec3(b.xy, layer);
   vAoHue = vec2(floor(b.w) / 255., uHue);
+  vShade = card ? uShade : 1.;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
 }`
 const FRAG = /* glsl */ `
 precision highp float; precision highp sampler2DArray;
 uniform highp sampler2DArray uAtlas;
 uniform float uPass;
-in vec3 vTex; in vec3 vN; in vec2 vAoHue;
+in vec3 vTex; in vec3 vN; in vec2 vAoHue; in float vShade;
 out vec4 color;
 void main() {
   vec4 t = texture(uAtlas, vTex);
   vec2 d = dFdx(vTex.xy) * float(textureSize(uAtlas, 0).x), e = dFdy(vTex.xy) * float(textureSize(uAtlas, 0).x);
-  if (t.a * (1. + .24 * max(0., .5 * log2(max(dot(d, d), dot(e, e))))) < .45) discard;
+  if (t.a * (1. + .1 * max(0., .5 * log2(max(dot(d, d), dot(e, e))))) < .46) discard;
   t.rgb /= max(t.a, .02);
+  t.r *= mix(vShade, 1., t.g);
   color = uPass < .5 ? vec4(t.rg, clamp(t.b * .7 + vAoHue.y, 0., 1.), 1.) : vec4(normalize(vN) * .5 + .5, vAoHue.x);
 }`
 
@@ -79,7 +81,7 @@ export function createImpostors(size: number, geo: GeometryTable, shared: FloraU
     return t
   }
   const targets = [make(), make()] as const
-  const u = { uGeo: { value: geo.texture }, uAtlas: shared.uAtlas, uVerts: { value: geo.verts }, uVariant: { value: 0 }, uTwig: { value: -1 }, uBare: { value: 0 }, uYaw: { value: 0 }, uHue: { value: 0 }, uAt: { value: new THREE.Vector4(0, 0, 0, 1) }, uPass: { value: 0 } }
+  const u = { uGeo: { value: geo.texture }, uAtlas: shared.uAtlas, uVerts: { value: geo.verts }, uVariant: { value: 0 }, uTwig: { value: -1 }, uBare: { value: 0 }, uYaw: { value: 0 }, uHue: { value: 0 }, uShade: { value: 1 }, uAt: { value: new THREE.Vector4(0, 0, 0, 1) }, uPass: { value: 0 } }
   const material = new THREE.RawShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: u, side: THREE.DoubleSide, glslVersion: THREE.GLSL3, blending: THREE.NoBlending })
   const geometry = new THREE.BufferGeometry()
   geometry.setIndex(quadIndex(NEAR_QUADS))
@@ -114,7 +116,7 @@ export function createImpostors(size: number, geo: GeometryTable, shared: FloraU
         renderer.setRenderTarget(target, i * 3 + e)
         renderer.clear()
         f.trees.forEach(([k, x, z, s, hue], j) => {
-          u.uVariant.value = k; u.uTwig.value = TREES[k]!.twig; u.uYaw.value = j * 2.1; u.uHue.value = hue
+          u.uVariant.value = k; u.uTwig.value = TREES[k]!.twig; u.uYaw.value = j * 2.1; u.uHue.value = hue; u.uShade.value = twigShade(TREES[k]!)
           u.uAt.value.set(x, 0, z, s)
           target.texture.generateMipmaps = i === frames.length - 1 && e === 2 && j === f.trees.length - 1
           material.uniformsNeedUpdate = true

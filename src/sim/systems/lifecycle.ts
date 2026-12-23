@@ -5,7 +5,7 @@
 import { ACTIONS, FLAG, MODS, N_NEEDS, N_PERSONALITY, N_SKILLS, N_TRAITS, NEEDS, OCCUPATIONS, PERSONALITY, TECH_INDEX, TRAITS } from '../constants.ts'
 import type { DeathCause } from '../constants.ts'
 import { bitHas } from '../core/bitset.ts'
-import { clamp01, exp, lerp, rateToChance, smoothstep } from '../core/dmath.ts'
+import { clamp, clamp01, exp, lerp, rateToChance, smoothstep } from '../core/dmath.ts'
 import type { Rng } from '../core/rng.ts'
 import type { SimContext, System } from '../types.ts'
 import { dangerAt } from './ecology.ts'
@@ -20,17 +20,18 @@ export type { Descent, SpawnOptions } from './lifecycle-spawn.ts'
 
 /**
  * Calibration. Rates are yearly hazards for an average, well-fed person without medicine; specific diseases, hunger,
- * war and disasters come on top. Alone they give about 30 percent child mortality, a life expectancy at birth near
- * 38, and 4.5 (foragers) to 6.5 (farmers) births per woman who lives through her fertile years.
+ * war and disasters come on top. This system alone gives about 35 percent child mortality, a life expectancy at birth
+ * near 38, 4.0 to 4.6 births per forager woman 3.5 years apart and 5 per farmer woman 2.75 years apart. In the whole
+ * engine foragers then grow by 0.2 to 0.5 percent a year while they spread, early farmers by up to 0.9.
  */
 export const TUNE = {
   // Death
   /** First year of life, by season. */
-  infancy: [0.4, 0.17, 0.12, 0.09],
+  infancy: [0.52, 0.21, 0.15, 0.12],
   /** Common childhood illness from age 1: start, decline per year, floor. */
-  childhood: 0.05, childhoodDecline: 0.33, childhoodFloor: 0.0025,
+  childhood: 0.058, childhoodDecline: 0.33, childhoodFloor: 0.0025,
   /** Everyday illness of adults that is not one of the named diseases. */
-  background: 0.006,
+  background: 0.007,
   /** Gompertz ageing: hazard at age 0 and its growth per year of age. */
   ageing: 1.6e-4, ageingGrowth: 0.087,
   /** Effect of the longevity trait on ageing: hazard ratio between the average and the extreme is exp(this). */
@@ -59,9 +60,9 @@ export const TUNE = {
   /** Chance per season that a healthy woman of 21 with a partner conceives a child she will carry to term. */
   conception: 0.28,
   /** Share of that chance in a place whose food will not last the year, and with plenty in reach: empty land and good years bring more children. */
-  scarce: 0.7, plenty: 0.95,
+  scarce: 0.68, plenty: 0.92,
   /** Seasons for which breastfeeding holds back conception: foragers, and farmers with porridge and milk for weaning. */
-  nursingForager: 10.5, nursingFarmer: 4.5,
+  nursingForager: 9.5, nursingFarmer: 4.5,
   gestation: 3,
   /** Fecundity falls between these food need values. */
   leanFood: 60, fullFood: 190,
@@ -76,7 +77,7 @@ export const TUNE = {
 
 const YEAR = 4, MAX_AGE = 130, CHILD_END = 14 * YEAR
 const FOOD = NEEDS.indexOf('food'), WATER = NEEDS.indexOf('water'), WARMTH = NEEDS.indexOf('warmth')
-const T_COGNITION = TRAITS.indexOf('cognition'), T_FERTILITY = TRAITS.indexOf('fertility'), T_LONGEVITY = TRAITS.indexOf('longevity')
+const T_COGNITION = TRAITS.indexOf('cognition'), T_FERTILITY = TRAITS.indexOf('fertility'), T_LONGEVITY = TRAITS.indexOf('longevity'), T_IMMUNITY = TRAITS.indexOf('immunity')
 const RISK_TOLERANCE = PERSONALITY.indexOf('risk_tolerance')
 const M_MEDICINE = MODS.indexOf('medicine')
 const [FORAGER, HUNTER, FISHER, FARMER, HERDER] = (['forager', 'hunter', 'fisher', 'farmer', 'herder'] as const).map((o) => OCCUPATIONS.indexOf(o)) as [number, number, number, number, number]
@@ -163,7 +164,7 @@ const DANGERS = ['starvation', 'thirst', 'exposure', 'heat', 'infancy', 'illness
 const STARVATION = 0, THIRST = 1, EXPOSURE = 2, HEAT = 3, INFANCY = 4, ILLNESS = 5, OLD_AGE = 6, ACCIDENT = 7
 
 /** One season in one body: health moves, then a single roll decides whether any danger kills. Returns false on death. */
-function live(ctx: SimContext, place: Place, row: number, age: number, rng: Rng, risk: Float64Array): boolean {
+function live(ctx: SimContext, place: Place, row: number, age: number, germs: number, rng: Rng, risk: Float64Array): boolean {
   const { w } = ctx
   const p = w.people
   const years = Math.min(MAX_AGE, age >> 2)
@@ -179,7 +180,8 @@ function live(ctx: SimContext, place: Place, row: number, age: number, rng: Rng,
   const weak = years < 3 || years >= 65 ? 1.7 : 1
   const cap = HEALTH_CAP[years]!
   let health = p.health[row]!
-  if (health > cap) health += (cap - health) * 0.2
+  if (health <= 0) health = 0
+  else if (health > cap) health += (cap - health) * 0.2
   else if (p.infection[row] === 0) health += (cap - health) * TUNE.recovery * place.healing * (1 - Math.min(1, hunger + thirst))
   health = clamp01(health - weak * (hunger * TUNE.harm[0]! + thirst * TUNE.harm[1]! + cold * TUNE.harm[2]! + heat * TUNE.harm[3]!))
   p.health[row] = health
@@ -192,7 +194,7 @@ function live(ctx: SimContext, place: Place, row: number, age: number, rng: Rng,
   risk[HEAT] = TUNE.heat * heat * heat * (1 + 2 * thirst) * weak * frail
   risk[INFANCY] = 0
   if (years < 15) {
-    const upkeep = (care * (years < 8 ? careOf(ctx, row) : 1)) / infectionResistance(w, row)
+    const upkeep = (care * germs * (years < 8 ? careOf(ctx, row) : 1)) / infectionResistance(w, row)
     // Babies are born after this check, so the first season of life is the one that ends at age 1.
     if (age <= YEAR) risk[INFANCY] = TUNE.infancy[Math.max(0, age - 1)]! * upkeep
     risk[ILLNESS] = CHILD_RISK[years]! * upkeep
@@ -216,8 +218,7 @@ function live(ctx: SimContext, place: Place, row: number, age: number, rng: Rng,
   else if (danger === ACCIDENT) {
     if (rng.chance(animals / risk[ACCIDENT]!)) ctx.kill(row, work.cause === 'hunting accident' ? work.cause : 'accident', { detail: 'attacked by a wild animal' })
     else ctx.kill(row, work.cause, { detail: work.detail })
-  }
-  else if (danger === INFANCY) ctx.kill(row, 'infancy', { detail: 'weakness in the first year of life' })
+  } else if (danger === INFANCY) ctx.kill(row, 'infancy', { detail: 'weakness in the first year of life' })
   else if (danger === OLD_AGE && years >= 55) ctx.kill(row, 'old age')
   else ctx.kill(row, 'illness', { detail: years < 15 ? 'a childhood illness' : years < 55 ? 'a sudden illness' : 'an illness' })
   return false
@@ -261,7 +262,7 @@ function conceptionChance(ctx: SimContext, place: Place, row: number, years: num
     chance *= weaned * weaned * weaned
   }
   chance *= smoothstep(TUNE.leanFood, TUNE.fullFood, p.needs[row * N_NEEDS + FOOD]!) * smoothstep(0.2, 0.7, p.health[row]!) * (1 - 0.3 * p.stress[row]!)
-  chance *= 0.5 + p.traits[row * N_TRAITS + T_FERTILITY]! / 256
+  chance *= 0.75 + p.traits[row * N_TRAITS + T_FERTILITY]! / 512
   // Couples who plan stop once they have the children they want.
   const planning = clamp01(place.planning * (p.flags[row]! & FLAG.literate ? 1.3 : 0.9))
   chance *= 1 - TUNE.planning * planning * smoothstep(TUNE.planFrom, TUNE.planTo, p.children[row]!)
@@ -336,6 +337,9 @@ function deliver(ctx: SimContext, place: Place, mother: number, rng: Rng): void 
 /** 0 while the world has room .. 1 when it holds as many people as the engine can carry. */
 const crowding = (ctx: SimContext): number => smoothstep(TUNE.crowdStart, TUNE.crowdFull, ctx.w.people.count / Math.max(1, ctx.w.config.maxPopulation))
 
+/** Everyday germs keep pace with their hosts, so inherited immunity helps a child only as far as it beats what is usual. */
+const commonGerms = (ctx: SimContext): number => clamp(1 + (0.7 * ((ctx.w.genetics.traitMeans[T_IMMUNITY] || 128) - 128)) / 127, 0.7, 1.4)
+
 function run(ctx: SimContext): void {
   const { w, tick } = ctx
   const p = w.people
@@ -344,6 +348,7 @@ function run(ctx: SimContext): void {
   const singles: Singles = { women: [], men: [] }
   const nursed = nursingAges(ctx)
   const crowded = crowding(ctx)
+  const germs = commonGerms(ctx)
   const risk = new Float64Array(DANGERS.length)
   const due: number[] = []
   const n = p.count
@@ -353,7 +358,7 @@ function run(ctx: SimContext): void {
     const home = p.settlement[row]!
     const place = (places[home] ??= placeOf(ctx, home))
     const age = Math.max(0, tick - p.bornTick[row]!)
-    if (!live(ctx, place, row, age, rng, risk)) continue
+    if (!live(ctx, place, row, age, germs, rng, risk)) continue
     const birthday = age % YEAR === 0
     if (age < CHILD_END) {
       if (birthday && age >= 5 * YEAR) learnFromParent(ctx, row)

@@ -3,7 +3,6 @@ import * as THREE from 'three'
 import type { World } from '../../../sim/types.ts'
 import { controlCells, PatchWriter, stencil } from './overlayField.ts'
 import type { GroundShape } from './overlayShape.ts'
-import { createNoiseTexture } from './planetNoise.ts'
 import { GLSL_SHAPE, type PlanetShape } from './planetShape.ts'
 import { GLSL_OUTPUT, hashArray, ORDER, overlayMaterial, overlayMesh, packColor, TONE, withAlpha, type SharedUniforms } from './overlayShared.ts'
 
@@ -78,7 +77,7 @@ export class TerritoryOverlay {
   /** Civ id to the slot used in the mesh, for highlighting. */
   readonly slots = new Map<number, number>()
   private readonly writer = new PatchWriter({ aField: ['u16', 4], aA: ['u8', 4], aB: ['u8', 4], aC: ['u8', 4], aHatch: ['u8', 4], aZone: ['f32', 2] })
-  private readonly uniforms = { uFill: { value: 1 }, uFocus: { value: 0 }, tNoise: { value: createNoiseTexture() }, uSeed: { value: new THREE.Vector3() }, uSpacing: { value: 1 } }
+  private readonly uniforms = { uFill: { value: 1 }, uFocus: { value: 0 }, uSeed: { value: new THREE.Vector3() }, uSpacing: { value: 1 } }
   private readonly material: THREE.ShaderMaterial
   private key = 0
   constructor(shared: SharedUniforms) {
@@ -239,7 +238,7 @@ export class TerritoryOverlay {
     }
     out.commit()
   }
-  dispose(): void { this.writer.dispose(); this.material.dispose(); this.uniforms.tNoise.value.dispose() }
+  dispose(): void { this.writer.dispose(); this.material.dispose() }
 }
 
 /** The planet's blended coast value at a vertex. Inland triangles, whose surroundings share one owner, take the cell's own. */

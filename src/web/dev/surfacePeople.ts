@@ -117,7 +117,7 @@ function makeTile(o: Options, aspect: number, renderer: THREE.WebGLRenderer): Ti
   layer.setPlace({ world, cell: s.cell, settlementId: 1, field: flat(s.cell), layout })
   const state = { ...getState(), follow: follow ? { kind: 'person' as const, id: follow } : null }
   const step = (dt: number): void => { ctx.time += dt; layer.update(dt, ctx, state); if (follow && getPersonPosition(follow, target)) { target.y += o.num('y', 1); aim() } }
-  for (let t = 0; t < o.num('run', 4); t += 0.05) step(0.05)
+  for (let t = 0; t < o.num('run', 8); t += 0.05) step(0.05)
   return { scene, camera, tick: step }
 }
 

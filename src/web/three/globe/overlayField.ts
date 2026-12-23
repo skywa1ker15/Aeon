@@ -64,11 +64,11 @@ export class PatchWriter {
   /** Starts a rebuild with room for this much. */
   begin(verts: number, indices: number): void {
     this.verts = this.indices = 0
-    if (verts <= this.capacity && indices <= this.indexCapacity) return
+    if (this.capacity > 0 && verts <= this.capacity && indices <= this.indexCapacity) return
     this.geometry.dispose()
     this.geometry = new THREE.BufferGeometry()
-    this.capacity = Math.ceil(verts * 1.25)
-    this.indexCapacity = Math.ceil(indices * 1.25)
+    this.capacity = Math.ceil(verts * 1.25) + 16
+    this.indexCapacity = Math.ceil(indices * 1.25) + 16
     const all: AttributeSpec = { position: ['f32', 3], ...this.spec }
     for (const [name, [type, size]] of Object.entries(all)) this.geometry.setAttribute(name, new THREE.BufferAttribute(new TYPES[type](this.capacity * size), size, type !== 'f32'))
     this.geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(this.indexCapacity), 1))

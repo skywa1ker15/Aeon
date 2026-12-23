@@ -125,7 +125,7 @@ const list: Clip[] = Object.values(CLIPS)
 export const CLIP_RATE = Float32Array.from(list, (c) => 1 / c.time)
 export const CLIP_IS_GAIT = list.map((c) => c.stride === true)
 
-export const FRAMES = 40
+export const FRAMES = 32
 export const CLIP_ROWS = BONES.length * 3
 /** Bone matrices of all clips: one column per frame (the first repeated at the end so filtering wraps), three rows per bone. */
 export function bakeClips(): THREE.DataTexture {

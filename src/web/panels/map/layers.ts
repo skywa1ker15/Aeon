@@ -8,7 +8,7 @@ import type { Selection } from '../../state/store.ts'
 import { formatNumber, formatPercent, humanize } from '../../ui/kit.tsx'
 import { areasOf, DENSITY_KM, livingSettlements, nearestSettlement, peopleDensity, REACH_KM } from './areas.ts'
 import type { Seen } from './areas.ts'
-import { BIOME_COLORS, DEPOSIT_FAMILIES, DEVELOPMENT, HEIGHT, hexRgb, numRgb, PEOPLE, PLANTS, RAIN, ramp, rgbCss, seriesColor, STRESS, TEMPERATURE, WILDLIFE } from './palette.ts'
+import { BIOME_COLORS, DEPOSIT_FAMILIES, DEVELOPMENT, HEIGHT, hexRgb, muted, numRgb, PEOPLE, PLANTS, RAIN, ramp, rgbCss, seriesColor, STRESS, TEMPERATURE, WILDLIFE } from './palette.ts'
 import type { Rgb, Stop } from './palette.ts'
 
 export type LayerId =
@@ -217,7 +217,7 @@ export function buildLayer(w: World, id: LayerId, variant: string, seen: Seen): 
       v.crisp = v.line = true
       for (let c = 0; c < n; c++) {
         const civ = p.owner[c] ? w.civs.get(p.owner[c]!) : undefined
-        if (civ) paint(c, numRgb(civ.color), 150)
+        if (civ) paint(c, muted(numRgb(civ.color)), 160)
       }
       const areas = areasOf(p.grid, p.owner, seen), km2 = cellAreaKm2(p)
       v.about = 'Land held by each civilization.'
@@ -225,7 +225,7 @@ export function buildLayer(w: World, id: LayerId, variant: string, seen: Seen): 
       for (const a of [...areas.values()].sort((x, y) => y.total - x.total)) {
         const civ = w.civs.get(a.id)
         if (!civ) continue
-        v.items.push({ key: a.id, name: civ.name, color: rgbCss(numRgb(civ.color)), value: formatKm2(a.total * km2), select: { kind: 'civ', id: a.id }, cell: a.cell })
+        v.items.push({ key: a.id, name: civ.name, color: rgbCss(muted(numRgb(civ.color))), value: formatKm2(a.total * km2), select: { kind: 'civ', id: a.id }, cell: a.cell })
         v.labels.push({ text: civ.name, cell: a.cell, size: a.size })
       }
       if (v.items.length === 0) v.empty = 'No civilization holds land yet.'
@@ -251,7 +251,7 @@ export function buildLayer(w: World, id: LayerId, variant: string, seen: Seen): 
       }
       // Cultures carry a colour of their own, already close to their parent's.
       const color = id === 'culture'
-        ? new Map([...areas.keys()].map((x) => [x, numRgb(w.cultures.get(x)?.color ?? 0x78766f)]))
+        ? new Map([...areas.keys()].map((x) => [x, muted(numRgb(w.cultures.get(x)?.color ?? 0x78766f))]))
         : lineageColors([...areas.keys()], rootOf, (x) => people.get(x) ?? 0)
       for (let c = 0; c < n; c++) { const k = v.category[c]!; if (k) paint(c, color.get(k) ?? [120, 118, 112], 175) }
       v.about = `${id === 'religion' ? 'The main religion' : id === 'language' ? 'The main language' : 'The main culture'} of the nearest settlement, drawn up to ${REACH_KM} km around it. ${id === 'culture' ? '' : 'Related ones share a hue.'}`.trim()

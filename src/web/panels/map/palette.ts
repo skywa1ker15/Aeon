@@ -3,6 +3,8 @@ export type Rgb = [number, number, number]
 export type Stop = [at: number, color: string]
 export const hexRgb = (h: string): Rgb => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]
 export const numRgb = (n: number): Rgb => [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+/** Pulls a vivid colour toward grey of the same weight, so territories sit on the sheet like pigment. */
+export const muted = (c: Rgb): Rgb => { const y = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; return c.map((v) => Math.min(255, v * 0.72 + y * 0.28 + 4)) as Rgb }
 export const rgbCss = (c: Rgb): string => `rgb(${Math.round(c[0])} ${Math.round(c[1])} ${Math.round(c[2])})`
 
 /** Ramp sampler with a 256-step table. */

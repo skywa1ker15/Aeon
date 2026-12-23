@@ -188,5 +188,5 @@ function YearRange({ side, value, now, onChange }: { side: number; value: Period
         }} />
     </Field>
   )
-  return <div className="hist-years" role="group" aria-label={side ? 'Second period' : 'First period'}>{field('from', side ? 'With year' : 'Compare year')}{field('to', 'to year')}</div>
+  return <div className="hist-years" role="group" aria-label={side ? 'Second period' : 'First period'}>{field('from', 'From year')}{field('to', 'To year')}</div>
 }

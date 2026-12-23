@@ -1,5 +1,6 @@
 import type { Rng } from '../../../sim/core/rng.ts'
 import { hashInts, Rng as Stream } from '../../../sim/core/rng.ts'
+import type { SettlementPlan } from '../settlementLayout.ts'
 import type { Place, TerrainField } from '../types.ts'
 import { patternOf, RIG } from './faunaBodies.ts'
 import type { Body } from './faunaBodies.ts'
@@ -29,6 +30,7 @@ export interface Animal {
   ground: number; lift: number
   lod: number
 }
+/** Half-sizes, and the cosine and sine of its turn. */
 interface Rect { x: number; z: number; w: number; d: number; c: number; s: number }
 export interface Group {
   entry: Entry; body: Body; rng: Rng; animals: Animal[]; shown: number
@@ -53,13 +55,14 @@ interface Pool { x: number; z: number; level: number; depth: number; open: numbe
 const TAU = Math.PI * 2
 /** Seconds a bird takes to climb to its flock or come down from it. */
 const GLIDE = 9
-const way = { x: 0, z: 0 }
+/** Result of `path`. */
+const point = { x: 0, z: 0 }
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 const turnTo = (a: number, b: number, step: number): number => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; else if (d < -Math.PI) d += TAU; return a + Math.max(-step, Math.min(step, d)) }
 const ease = (a: number, b: number, rate: number, dt: number): number => a + (b - a) * (1 - Math.exp(-rate * dt))
 const bell = (h: number, at: number, wide: number): number => Math.exp(-(((h - at) / wide) ** 2))
 /** Most animals feed at dawn and dusk and rest at noon and midnight. */
-export const activity = (hour: number): number => Math.min(1, 0.32 + 0.75 * Math.max(bell(hour, 6.5, 2), bell(hour, 18.3, 2.1)) - (hour < 4 || hour > 21.5 ? 0.2 : 0))
+const activity = (hour: number): number => Math.min(1, 0.32 + 0.75 * Math.max(bell(hour, 6.5, 2), bell(hour, 18.3, 2.1)) - (hour < 4 || hour > 21.5 ? 0.2 : 0))
 const daylight = (hour: number): number => ramp(4.8, 6, hour) * ramp(20.6, 19.2, hour)
 
 export class FaunaLife {
@@ -114,11 +117,12 @@ export class FaunaLife {
       return { x: pool.x, z: pool.z, pool, pen: null }
     }
     if (entry.stock) {
-      const pens = this.place.layout?.buildings.filter((b) => b.kind === PASTURE) ?? []
-      const b = pens[index % Math.max(1, pens.length)]
-      if (b) return { x: b.x, z: b.z, pool: null, pen: { x: b.x, z: b.z, w: b.w * 0.44, d: b.d * 0.44, c: Math.cos(b.rot), s: Math.sin(b.rot) } }
+      // Fenced plots where the plan has them, otherwise open ground around the shelter.
+      const layout = this.place.layout as Partial<SettlementPlan> | null, folds = layout?.paddocks?.length ? layout.paddocks : (layout?.buildings ?? []).filter((b) => b.kind === PASTURE).map((b) => ({ ...b, w: 34, d: 26 }))
+      const b = folds[index % Math.max(1, folds.length)]
+      if (b) return { x: b.x, z: b.z, pool: null, pen: { x: b.x, z: b.z, w: b.w / 2 - 2.4, d: b.d / 2 - 2.2, c: Math.cos(b.rot), s: Math.sin(b.rot) } }
     }
-    const near = entry.stock ? [0, 30] : entry.way === 'small' || entry.way === 'swarm' || entry.way === 'flock' ? [-10, 170] : entry.way === 'basker' ? [0, 260] : entry.way === 'hunter' || entry.way === 'loner' ? [120, 430] : [35, 330 + index * 90]
+    const near = entry.stock ? [0, 30] : entry.way === 'small' || entry.way === 'swarm' || entry.way === 'flock' ? [-10, 170] : entry.way === 'basker' ? [0, 260] : entry.way === 'hunter' || entry.way === 'loner' ? [120, 430] : [12, 210 + index * 110]
     let best: { x: number; z: number } | null = null, score = -1e9
     for (let i = 0; i < 26; i++) {
       const a = rng.next() * TAU, r = e.keep + lerp(near[0]!, near[1]!, rng.next() ** 1.5), x = e.cx + Math.cos(a) * r, z = e.cz + Math.sin(a) * r
@@ -172,7 +176,6 @@ export class FaunaLife {
       left -= g.shown
     }
   }
-  slots(): number { return this.groups.reduce((n, g) => n + g.animals.length, 0) }
 
   update(dt: number, t: number, hour: number, storm: number, hunters: number, eye: { x: number; y: number; z: number }): void {
     const e = this.env
@@ -208,7 +211,10 @@ export class FaunaLife {
   private spot(g: Group, a: Animal): void {
     const r = g.rng, p = g.pen
     if (p) {
-      const u = r.range(-1, 1) * p.w, v = r.range(-1, 1) * p.d
+      const u = r.range(-1, 1) * p.w
+      let v = r.range(-1, 1) * p.d
+      // The shelter stands in one corner.
+      if (u < -7 && v < 0) v = -v
       a.tx = p.x + u * p.c + v * p.s; a.tz = p.z - u * p.s + v * p.c
     } else {
       a.tx = g.x + a.ox + r.range(-0.7, 0.7) * g.gap; a.tz = g.z + a.oz + r.range(-0.7, 0.7) * g.gap
@@ -350,9 +356,11 @@ export class FaunaLife {
   }
   /** Birds come down where their path is about to pass, and leave along the part of it that starts here. */
   private takeWing(g: Group, up: boolean): void {
+    // Everyone finishes the last climb or descent first.
+    if (g.animals.some((a) => a.on && (up ? a.air > 0.02 : a.air < 0.98))) return
     if (up) {
       let near = Infinity, best = 0
-      for (let i = 0; i < 48; i++) { this.path(g, this.env.t + i * 2.5 + GLIDE * 0.5); const d = Math.hypot(way.x - g.x, way.z - g.z); if (d < near) { near = d; best = i * 2.5 } }
+      for (let i = 0; i < 48; i++) { this.path(g, this.env.t + i * 2.5 + GLIDE * 0.5); const d = Math.hypot(point.x - g.x, point.z - g.z); if (d < near) { near = d; best = i * 2.5 } }
       g.shift += best
       for (const a of g.animals) { a.tx = a.x; a.tz = a.z }
       g.airborne = true
@@ -360,36 +368,38 @@ export class FaunaLife {
     }
     for (let i = 0; i < 12; i++) {
       this.path(g, this.env.t + GLIDE + i)
-      if (!this.free(way.x, way.z, i < 8)) continue
-      g.x = way.x; g.z = way.z
+      if (!this.free(point.x, point.z, i < 8)) continue
+      g.x = point.x; g.z = point.z
       for (const a of g.animals) this.spot(g, a)
       g.airborne = false
       return
     }
   }
-  /** Point of a flock's flight path at a time, written to `way`. */
+  /** Point of a flock's flight path at a time, written to `point`. */
   private path(g: Group, time: number): void {
     const soar = g.entry.way === 'soarer', line = !soar && g.entry.species.bodyMassKg > 1.1, wide = soar ? 34 + 20 * (g.p0 / TAU) : line ? 190 : 75 + 45 * (g.p1 / TAU)
     const s = time + g.shift, w = (soar ? 8 : line ? 12 : 6.5) / wide
-    way.x = g.hx + wide * Math.sin(w * s + g.p0) + (soar ? 0.12 * wide * Math.sin(w * 0.31 * s + g.p1) : 0.45 * wide * Math.sin(w * 1.7 * s + g.p1))
-    way.z = g.hz + wide * Math.cos(w * s + g.p0) + (soar ? 0.12 * wide * Math.cos(w * 0.27 * s) : 0.4 * wide * Math.sin(w * 1.3 * s + g.p1 * 2))
+    point.x = g.hx + wide * Math.sin(w * s + g.p0) + (soar ? 0.12 * wide * Math.sin(w * 0.31 * s + g.p1) : 0.45 * wide * Math.sin(w * 1.7 * s + g.p1))
+    point.z = g.hz + wide * Math.cos(w * s + g.p0) + (soar ? 0.12 * wide * Math.cos(w * 0.27 * s) : 0.4 * wide * Math.sin(w * 1.3 * s + g.p1 * 2))
   }
   /** Birds follow one smooth closed path with a personal delay, so a flock streams and turns like one body. */
   private fly(g: Group, a: Animal, i: number, dt: number): void {
     const e = this.env, d = g.body.dims, m = g.entry.species.bodyMassKg, soar = g.entry.way === 'soarer', line = !soar && m > 1.1
     const side = i === 0 ? 0 : i % 2 ? 1 : -1, rank = Math.ceil(i / 2), t = e.t - (line ? (rank * d.length * 1.3) / 12 : soar ? 0 : (a.ox + g.gap * 4) / 6.5)
-    this.path(g, t); const x0 = way.x, z0 = way.z
-    this.path(g, t + 0.2); const yaw = Math.atan2(way.x - x0, way.z - z0)
-    this.path(g, t + 1); const x1 = way.x, z1 = way.z
-    this.path(g, t + 1.2); const yaw2 = Math.atan2(way.x - x1, way.z - z1)
+    this.path(g, t); const x0 = point.x, z0 = point.z
+    this.path(g, t + 0.2); const yaw = Math.atan2(point.x - x0, point.z - z0)
+    this.path(g, t + 1); const x1 = point.x, z1 = point.z
+    this.path(g, t + 1.2); const yaw2 = Math.atan2(point.x - x1, point.z - z1)
     let curve = (yaw2 - yaw) % TAU
     if (curve > Math.PI) curve -= TAU; else if (curve < -Math.PI) curve += TAU
     const across = line ? side * rank * d.width * 1.2 : soar ? 0 : a.oz + Math.sin(e.t * 0.9 + a.seed * 40) * g.gap * 0.5
     const high = soar ? 48 + 34 * (g.p1 / TAU) + 7 * Math.sin(e.t * 0.05 + g.p0) : line ? 42 + 16 * Math.sin(e.t * 0.04 + g.p1) : 17 + 10 * Math.sin(e.t * 0.13 + g.p1) + a.oy * g.gap * 0.9 + Math.sin(e.t * 1.3 + a.seed * 50) * g.gap * 0.25
     const X = x0 + Math.cos(yaw) * across, Z = z0 - Math.sin(yaw) * across
-    if (a.lod < 0 || (this.tick + a.slot) % 11 === 0) a.ground = lerp(e.field.heightAt(X, Z), a.lod < 0 ? e.field.heightAt(X, Z) : a.ground, 0.7)
     const f = a.air * a.air * (3 - 2 * a.air), busy = Math.max(4 * f * (1 - f), g.airborne ? 0 : 0.5 * f), ox = a.x, oz = a.z
     a.x = lerp(a.tx, X, f); a.z = lerp(a.tz, Z, f)
+    if (a.lod < 0) a.ground = e.field.heightAt(a.x, a.z)
+    else if ((this.tick + a.slot) % 8 === 0) a.lift = (e.field.heightAt(a.x, a.z) - a.ground) / 8
+    if (a.lod >= 0) a.ground += a.lift
     a.y = a.ground + high * f + d.stand * a.size * (1 - f)
     if (f > 0.97) a.yaw = yaw
     else if (Math.hypot(a.x - ox, a.z - oz) > 1e-3) a.yaw = turnTo(a.yaw, Math.atan2(a.x - ox, a.z - oz), dt * 4)
@@ -402,7 +412,7 @@ export class FaunaLife {
     a.pitch = ease(a.pitch, busy * (g.airborne ? 0.3 : -0.1), 3, dt)
     a.rest = 1 - ramp(0.02, 0.12, a.air)
     a.neck = ease(a.neck, 0, 3, dt); a.head = ease(a.head, 0, 3, dt); a.look = 0; a.amp = 0; a.slope = 0
-    if (a.air < 0.06) { a.ground = e.field.heightAt(a.x, a.z); a.lift = 0; a.pitch = 0; a.v = 0; a.mode = WATCH; a.timer = 1 + a.seed * 3 }
+    if (a.air < 0.03) { a.ground = e.field.heightAt(a.x, a.z); a.lift = 0; a.pitch = 0; a.v = 0; a.mode = WATCH; a.timer = 1 + a.seed * 3 }
   }
 
   // ───────── in the water, and insects

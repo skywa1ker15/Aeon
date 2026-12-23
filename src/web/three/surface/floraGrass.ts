@@ -146,9 +146,9 @@ const MAIN = /* glsl */ `
 
 interface GrassTier { side: number; step: number; near: [number, number]; blades: boolean }
 const TIERS: Record<'high' | 'medium' | 'low', GrassTier[]> = {
-  high: [{ side: 170, step: 0.165, near: [-9, -8], blades: true }, { side: 190, step: 0.6, near: [7, 12], blades: false }],
-  medium: [{ side: 110, step: 0.19, near: [-9, -8], blades: true }, { side: 130, step: 0.72, near: [5, 9], blades: false }],
-  low: [{ side: 84, step: 0.9, near: [-9, -8], blades: false }],
+  high: [{ side: 170, step: 0.165, near: [-9, -8], blades: true }, { side: 232, step: 0.49, near: [7, 12], blades: false }],
+  medium: [{ side: 110, step: 0.19, near: [-9, -8], blades: true }, { side: 160, step: 0.6, near: [5, 9], blades: false }],
+  low: [{ side: 96, step: 0.8, near: [-9, -8], blades: false }],
 }
 
 /** Two rings of grass that travel with the camera without any per-blade data. */

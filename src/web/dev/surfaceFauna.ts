@@ -116,7 +116,7 @@ if (!q.has('scene')) {
     cell: 0, extent: 1500, seaY: -50, heightAt: height, waterAt: (x, z) => (wet(x, z) ? lake : -Infinity), normalAt: (_x, _z, o) => o.set(0, 1, 0),
     sample: (x, z) => ({ biome: 8, forest: 0.5 + 0.5 * Math.sin(x * 0.02) * Math.cos(z * 0.017), vegetation: 0.6, moisture: 0.5, snow: 0, farmed: 0, temp: 16, river: 0 }), walkable: (x, z) => !wet(x, z),
   }
-  const layout: SettlementLayout = { settlementId: 1, radius: 60, center: { x: 0, z: 0 }, buildings: [{ kind: BUILDINGS.indexOf('pasture'), x: 40, z: 30, y: 0, rot: 0.3, w: 46, d: 34, h: 1, seed: 1, wealth: 0 }], roads: [], walls: null, fields: [], plazas: [] }
+  const layout: SettlementLayout = { settlementId: 1, radius: 60, center: { x: 0, z: 0 }, buildings: [{ kind: BUILDINGS.indexOf('pasture'), x: 40, z: 30, y: 0, rot: 0.3, w: 7, d: 5, h: 3, seed: 1, wealth: 0 }], roads: [], walls: null, fields: [], plazas: [] }
   const g = new THREE.PlaneGeometry(1600, 1600, 220, 220).rotateX(-Math.PI / 2), p = g.getAttribute('position')
   for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)))
   g.computeVertexNormals()

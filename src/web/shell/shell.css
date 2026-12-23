@@ -9,7 +9,7 @@
 .sh-root > * { pointer-events: auto }
 .sh-root h1, .sh-root .sh-bar h2, .sh-root .sh-plate p { margin: 0 }
 /* Centred on the open view: it reaches as far under the header as under the timeline. */
-.sh-planet { position: absolute; grid-row: 3; grid-column: 1 / -1; inset: calc(-1 * var(--head)) 0 }
+.sh-planet { position: absolute; grid-row: 3 / 4; grid-column: 1 / -1; inset: calc(-1 * var(--head)) 0 }
 .sh-planet canvas { display: block }
 .sh-glass { background: var(--glass); backdrop-filter: blur(22px) saturate(1.2) }
 .sh-root[data-quality='low'] .sh-glass { background: rgb(16 19 20 / 0.97); backdrop-filter: none }
@@ -99,7 +99,7 @@
 .sh-check input, .sh-choice input { accent-color: #d6d3cb; width: 16px; height: 16px; margin: 0; flex: none }
 .sh-choices { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px }
 .sh-choice { display: flex; align-items: center; gap: 10px; min-height: 34px; cursor: pointer }
-.sh-keys dl { display: grid; grid-template-columns: 48px 1fr; gap: 6px; margin: 0; color: var(--text-2) }
+.sh-keys dl { display: grid; grid-template-columns: 68px 1fr; gap: 6px; margin: 0; color: var(--text-2) }
 .sh-keys dd { margin: 0 }
 .sh-keys kbd { margin: 0 }
 
@@ -201,3 +201,4 @@
   .sh-search [role='option'] { padding: 11px 10px }
   .sh-strip { padding: 8px 16px; align-items: flex-start }
 }
+@media (pointer: coarse) { .sh-keys { display: none } }

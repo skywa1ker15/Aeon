@@ -1,5 +1,5 @@
 import type { HistoricalEvent, SimContext } from '../../types.ts'
-import { seasonalRain } from '../environment-weather.ts'
+import { seasonalRain } from '../environment.ts'
 import { G, O } from './goods.ts'
 import { foodWorkers } from './household.ts'
 import { POOR_SOIL } from './land.ts'
@@ -9,7 +9,6 @@ import type { Turn } from './turn.ts'
 const HARVEST_KILLERS = new Set(['drought', 'flood', 'wildfire', 'storm', 'hurricane', 'eruption', 'earthquake', 'temperature_extreme', 'tsunami', 'blight'])
 const WARLIKE = new Set(['war_declared', 'battle', 'siege', 'raid', 'occupation', 'rebellion', 'blockade'])
 const SICKNESS = new Set(['epidemic', 'pandemic'])
-
 const FOOD_JOBS = new Set([O.forager, O.hunter, O.fisher, O.farmer, O.herder])
 /** Opening words of the line that closes a famine. */
 const ENOUGH = 'Food was sufficient again'

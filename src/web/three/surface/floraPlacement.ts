@@ -275,9 +275,11 @@ export function buildTreeChunk(site: Site, cx: number, cz: number): { trees: Bat
     if (lat.wet && site.field.waterAt(x, z) > -1e4) continue
     let [kind, , lo, hi] = choose(inWood ? set.woods : set.open, r1)
     const size = hashInts(gi, gj, 5) / 4294967296, hue = hashInts(gi, gj, 6) / 4294967296, fate = hashInts(gi, gj, 7) / 4294967296
+    // Palms need water within reach of their roots.
+    if (biome === 12 && (kind === TREE.PALM || kind === TREE.PALM2) && lerpAt(lat.moist, NODES, uc, vc) < 0.3) { if (size > 0.45) continue; kind = TREE.ACACIA2; hi = lo }
     let state = 0, scale = lo + (hi - lo) * Math.pow(size, inWood ? 0.75 : 1)
     if (site.fires.length && site.burnt(x, z, fate)) { state = 2; if (fate < 0.3) { kind = TREE.SNAG + (size > 0.5 ? 1 : 0); scale = 0.6 + size * 0.5 } }
-    else if (inWood && fate < 0.022) { if (fate < 0.014 && biome !== 12) { kind = TREE.SNAG + (size > 0.5 ? 1 : 0); scale = 0.5 + size * 0.6 } else state = 1 }
+    else if (inWood && fate < 0.012) { if (fate < 0.007 && biome !== 12) { kind = TREE.SNAG + (size > 0.5 ? 1 : 0); scale = 0.5 + size * 0.6 } else state = 1 }
     put(x, site.field.heightAt(x, z) - 0.05, z, scale, r3 * 6.283 + size, kind, hue, state, inWood ? woods : 0)
   }
   const trees = take()
@@ -297,7 +299,10 @@ export function buildClumpChunk(site: Site, cx: number, cz: number): Batch {
     if (!set) continue
     const woods = lerpAt(lat.forest, NODES, u, v)
     if (r0 > woods * 1.1) continue
-    const [kind, , lo, hi] = choose(set.woods, r1), c = clumpOf(kind)
+    const biome = lat.biome[near(NODES, u, v)]!, [kind, , lo, hi] = choose(set.woods, r1)
+    let c = clumpOf(kind)
+    // Birches stand among other trees except in the north, so whole groups of them are rare.
+    if (c === 1 && biome !== 5 && r3 > 0.25) c = 0
     if (c < 0 || (lat.wet && site.field.waterAt(x, z) > -1e4) || (site.mask && site.mask.at(x, z) & (NO_TREE | NO_GRASS))) continue
     const state = site.fires.length && site.burnt(x, z, r1) ? 2 : 0
     put(x, site.field.heightAt(x, z) - 1.2, z, Math.pow((lo + hi) * 0.5, 0.6) * (0.9 + 0.3 * r2), 0, CLUMP_BASE + c, r3, state, 0.9)
@@ -346,12 +351,13 @@ export function buildPlantChunk(site: Site, cx: number, cz: number): Batch {
 export function buildField(site: Site, i: number): Batch {
   const q = site.layout!.fields[i]!, c = Math.cos(q.rot), s = Math.sin(q.rot), nx = Math.floor((q.w - 1) / CROP_PATCH), nz = Math.floor((q.d - 1) / CROP_PATCH)
   const kind = PLANT_BASE + CROPS[((q.crop % CROPS.length) + CROPS.length) % CROPS.length]!
+  // One tone per field: neighbours differ, patches within a field never do.
+  const shade = hashInts(site.seed, i, 3) / 4294967296
   for (let b = 0; b < nz; b++) for (let a = 0; a < nx; a++) {
     const u = (a - (nx - 1) / 2) * CROP_PATCH, v = (b - (nz - 1) / 2) * CROP_PATCH, x = q.x + u * c + v * s, z = q.z - u * s + v * c
     if (site.field.waterAt(x, z) > -1e4) continue
     const h = hashInts(site.seed, i, a, b) / 4294967296
-    // Growth differs a little across the field, never patch by patch.
-    put(x, site.field.heightAt(x, z) - 0.03, z, 1, q.rot + (h > 0.5 ? Math.PI : 0), kind, 0.35 + 0.35 * noise2(x / 14, z / 14) + (h - 0.5) * 0.06, 0, 0)
+    put(x, site.field.heightAt(x, z) - 0.03, z, 1, q.rot + (h > 0.5 ? Math.PI : 0), kind, shade, 0, 0)
   }
   return take()
 }

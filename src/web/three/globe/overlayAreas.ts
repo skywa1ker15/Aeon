@@ -5,6 +5,7 @@ import type { World } from '../../../sim/types.ts'
 import { controlCells, PatchWriter, stencil } from './overlayField.ts'
 import { LIFT, trianglesOf, type GroundShape } from './overlayShape.ts'
 import { GLSL_OUTPUT, hashArray, ORDER, overlayMaterial, overlayMesh, packColor, type SharedUniforms } from './overlayShared.ts'
+import { GLSL_NOISE } from './planetNoise.ts'
 
 const CRACKS = 0, WAVES = 1, EMBERS = 2, SWIRL = 3, RINGS = 4, STIPPLE = 5
 export const HAZARD_LOOK: Record<HazardKind, [color: number, pattern: number]> = {
@@ -126,19 +127,19 @@ const veilVertex = /* glsl */ `
 attribute float aKnown;
 varying vec3 vPos; varying float vKnown;
 void main() { vPos = (modelMatrix * vec4(position, 1.0)).xyz; vKnown = aKnown; gl_Position = pulled(modelViewMatrix * vec4(position, 1.0)); }`
-const veilFragment = /* glsl */ `
+const veilFragment = GLSL_NOISE + /* glsl */ `
 uniform float uSpacing;
 varying vec3 vPos; varying float vKnown;
 void main() {
   vec3 n = normalize(vPos);
-  float ragged = noise3(n * 0.5 / uSpacing) * 0.6 + noise3(n * 1.3 / uSpacing) * 0.4 - 0.5;
-  float k = vKnown + ragged * 0.34, hidden = 1.0 - smoothstep(0.3, 0.62, k);
+  float ragged = noise(n * 0.45 / uSpacing).x * 0.6 + noise(n * 1.2 / uSpacing).x * 0.4;
+  float k = vKnown + ragged * 0.2, hidden = 1.0 - smoothstep(0.3, 0.62, k);
   if (hidden < 0.004) discard;
-  // Old paper: broad stains, fine fibre, a darker scorched rim and faint survey lines fading into the unknown.
-  float stain = noise3(n * 7.0) * 0.55 + noise3(n * 19.0) * 0.3 + noise3(n * 61.0) * 0.15;
-  float fibre = noise3(n * vec3(420.0, 130.0, 420.0));
+  // Old paper: broad stains, fine fibre, a darker scorched rim and a few survey lines along the edge of the known.
+  float stain = 0.5 + noise(n * 7.0).x * 0.4 + noise(n * 19.0).x * 0.22 + noise(n * 61.0).x * 0.12;
+  float fibre = 0.5 + noise(n * vec3(330.0, 110.0, 330.0)).x * 0.5;
   vec3 paper = mix(vec3(0.036, 0.028, 0.019), vec3(0.092, 0.073, 0.05), stain) * (0.9 + fibre * 0.2);
-  float rim = smoothstep(0.62, 0.42, k) * smoothstep(0.12, 0.36, k), lines = stripe(k * 11.0, 0.16) * smoothstep(-0.12, 0.3, k) * (1.0 - smoothstep(0.3, 0.42, k));
+  float rim = smoothstep(0.62, 0.42, k) * smoothstep(0.12, 0.36, k), lines = stripe(k * 11.0, 0.16) * smoothstep(0.03, 0.25, vKnown) * (1.0 - smoothstep(0.3, 0.42, k));
   paper = mix(paper, vec3(0.3, 0.23, 0.14), lines * 0.4) * (1.0 - rim * 0.35);
   gl_FragColor = vec4(paper * mix(0.5, 1.15, daylight(n)), hidden * 0.93 * smoothstep(-0.05, 0.12, dot(n, normalize(cameraPosition - vPos))));
   ${GLSL_OUTPUT}

@@ -37,9 +37,9 @@ export function createTerrainField(world: World, cell: number): StageField {
   const lapse = (x: number, z: number): number => ((heightAt(x, z) - at(x, z, ECO.ground)) / V_SCALE) * 0.0065
   // The same steps in the same order as the ground shader; change both together.
   const forestAt = (x: number, z: number): number => {
-    const n = patchAt(core.patch, 0, x / 2048, z / 2048) * 0.6 + patchAt(core.patch, 1, x / 517, z / 517) * 0.4, u = clamp((n - 0.5) * 1.7 + 0.5, 0, 1)
+    const glade = patchAt(core.patch, 1, x / 517, z / 517), n = patchAt(core.patch, 0, x / 2048, z / 2048) * 0.6 + glade * 0.4, u = clamp((n - 0.5) * 1.7 + 0.5, 0, 1)
     const cover = smooth(u - 0.15, u + 0.15, at(x, z, ECO.forest) * 1.12 - 0.05)
-    return cover * smooth(-3, 0.5, at(x, z, ECO.mean) - lapse(x, z)) * (clearing > 0 ? smooth(clearing, clearing * 1.7 + 25, Math.hypot(x, z)) : 1)
+    return cover * smooth(-3, 0.5, at(x, z, ECO.mean) - lapse(x, z)) * (clearing > 0 ? smooth(clearing, clearing * 1.7 + 25, Math.hypot(x, z) / (0.6 + 0.8 * glade)) : 1)
   }
   const nearest = (x: number, z: number, wet: boolean): number => {
     let best: NearCell | null = null, bd = Infinity

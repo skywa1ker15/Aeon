@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { BONE, MAT, PART, cloakWeights, sm } from './peopleBody.ts'
 import type { FigureBuilder } from './peopleBody.ts'
 import { blob, carve, compose, cone, emptyShell, lines, surfaceNets } from './peopleSdf.ts'
-import type { Prim, Shell } from './peopleSdf.ts'
+import type { Prim, Shell, Steps } from './peopleSdf.ts'
 
 /**
  * Things people wear on top of their clothes and things they hold. Held pieces are modelled around the grip:
@@ -12,7 +12,7 @@ type V3 = [number, number, number]
 const mat = (p: V3 = [0, 0, 0], r: V3 = [0, 0, 0], s: V3 | number = 1): THREE.Matrix4 =>
   new THREE.Matrix4().compose(new THREE.Vector3(...p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...r)), typeof s === 'number' ? new THREE.Vector3(s, s, s) : new THREE.Vector3(...s))
 
-export function addProps(b: FigureBuilder, d: 0 | 1 | 2): void {
+export function* addProps(b: FigureBuilder, d: 0 | 1 | 2): Steps<void> {
   const seg = [12, 7, 4][d]!, round = [22, 12, 7][d]!
   const rod = (part: number, m: number, bone: number, y0: number, y1: number, r0: number, r1 = r0, at: V3 = [0, 0, 0], rot: V3 = [0, 0, 0]): void =>
     b.solid(new THREE.CylinderGeometry(r1, r0, y1 - y0, Math.max(4, seg >> 1), 1).translate(0, (y0 + y1) / 2, 0), mat(at, rot), part, m, bone)
@@ -35,14 +35,14 @@ export function addProps(b: FigureBuilder, d: 0 | 1 | 2): void {
     ring(PART.necklace, MAT.gold, C, 0.078, 0.0038, [0, 1.472, 0.014], [Math.PI / 2 + 0.62, 0, 0], [1, 1.16, 1])
     if (d === 0) for (const x of [-0.034, 0, 0.034]) b.solid(new THREE.SphereGeometry(x === 0 ? 0.0095 : 0.0065, 8, 6), mat([x, 1.421 + Math.abs(x) * 0.3, 0.09 - Math.abs(x) * 0.2]), PART.necklace, MAT.gold, C)
   }
-  const cover = (part: number, m: number, prims: Prim[]): void => {
+  const cover = function* (part: number, m: number, prims: Prim[]): Steps<void> {
     if (d === 2) return
     const step = d === 0 ? 0.018 : 0.034, box = { lo: [-0.15, 1.44, -0.17] as V3, hi: [0.15, 1.82, 0.13] as V3 }, f = compose(prims, true), g = (i: number): number[] => lines(box.lo[i]!, box.hi[i]!, () => step)
-    b.add(surfaceNets(f, g(0), g(1), g(2)), part, m, (_x, y) => { const t = sm(1.49, 1.6, y); return [[BONE.head, t], [BONE.chest, 1 - t]] }, { field: f, aoReach: 0.02 })
+    yield* b.add(yield* surfaceNets(f, g(0), g(1), g(2)), part, m, (_x, y) => { const t = sm(1.49, 1.6, y); return [[BONE.head, t], [BONE.chest, 1 - t]] }, { field: f, aoReach: 0.02 })
   }
   const face = (r: V3): Prim => carve(blob([0, 1.626, 0.115], r, 0.012))
-  cover(PART.hood, MAT.fur, [blob([0, 1.68, -0.024], [0.101, 0.112, 0.12], 0), cone([0, 1.6, -0.035], [0, 1.49, -0.035], 0.093, 0.118, 0.03, { axis: 2, by: 0.92 }), face([0.066, 0.092, 0.095])])
-  cover(PART.scarf, MAT.accent, [blob([0, 1.68, -0.022], [0.09, 0.1, 0.112], 0), cone([0, 1.6, -0.03], [0, 1.488, -0.03], 0.079, 0.108, 0.03, { axis: 2, by: 0.9 }), face([0.0585, 0.09, 0.095])])
+  yield* cover(PART.hood, MAT.fur, [blob([0, 1.68, -0.024], [0.101, 0.112, 0.12], 0), cone([0, 1.6, -0.035], [0, 1.49, -0.035], 0.093, 0.118, 0.03, { axis: 2, by: 0.92 }), face([0.066, 0.092, 0.095])])
+  yield* cover(PART.scarf, MAT.accent, [blob([0, 1.68, -0.022], [0.09, 0.1, 0.112], 0), cone([0, 1.6, -0.03], [0, 1.488, -0.03], 0.079, 0.108, 0.03, { axis: 2, by: 0.9 }), face([0.0585, 0.09, 0.095])])
 
   // Carried on the body
   lathe(PART.packBasket, MAT.straw, C, [[0, -0.19], [0.1, -0.19], [0.125, -0.05], [0.14, 0.17], [0.132, 0.175], [0.11, -0.02]], [0, 1.27, -0.265], [0.06, 0, 0])
@@ -53,9 +53,10 @@ export function addProps(b: FigureBuilder, d: 0 | 1 | 2): void {
   b.solid(new THREE.SphereGeometry(1, round, d === 0 ? 11 : 6), mat([0.012, 1.452, -0.198], [0.1, 0, 0.1], [0.055, 0.062, 0.062]), PART.baby, MAT.babySkin, C)
   if (d < 2) ring(PART.baby, MAT.swaddle, C, 0.205, 0.02, [0, 1.29, -0.045], [Math.PI / 2 + 0.05, 0.28, 0], [0.92, 0.94, 2])
   box(PART.belt, MAT.leather, BONE.pelvis, 0.045, 0.085, 0.09, [-0.175, 0.975, 0.02], [0, 0, -0.12])
-  b.add(sheet(d, 0.93, [[1.075, 0.165, 0.128], [0.92, 0.212, 0.172], [0.5, 0.25, 0.225]], 1), PART.apron, MAT.leather, (_x, y, z) => { const t = sm(0.03, 0.16, 1 + 0.25 * z - y), l = sm(-0.13, 0.13, _x); return [[BONE.pelvis, 1 - t], [BONE.thighL, t * l], [BONE.thighR, t * (1 - l)]] })
-  b.add(sheet(d, 1.72, [[1.5, 0.13, 0.085], [1.455, 0.205, 0.135], [1.3, 0.27, 0.185], [0.95, 0.29, 0.225], [0.36, 0.34, 0.31]], -1), PART.cloak, MAT.accent, cloakWeights)
+  yield* b.add(sheet(d, 0.93, [[1.075, 0.165, 0.128], [0.92, 0.212, 0.172], [0.5, 0.25, 0.225]], 1), PART.apron, MAT.leather, (_x, y, z) => { const t = sm(0.03, 0.16, 1 + 0.25 * z - y), l = sm(-0.13, 0.13, _x); return [[BONE.pelvis, 1 - t], [BONE.thighL, t * l], [BONE.thighR, t * (1 - l)]] })
+  yield* b.add(sheet(d, 1.72, [[1.5, 0.13, 0.085], [1.455, 0.205, 0.135], [1.3, 0.27, 0.185], [0.95, 0.29, 0.225], [0.36, 0.34, 0.31]], -1), PART.cloak, MAT.accent, cloakWeights)
 
+  yield
   // Long tools
   rod(PART.spear, MAT.wood, R, -0.95, 0.98, 0.0135, 0.0115)
   spike(PART.spear, MAT.metal, R, 0.033, 0.2, [0, 1.07, 0], [0, 0, 0], [1, 1, 0.38])
@@ -72,6 +73,7 @@ export function addProps(b: FigureBuilder, d: 0 | 1 | 2): void {
   if (d === 0) rod(PART.rod, MAT.paper, R, 0, 2.1, 0.0014, 0.0014, [0, 2.05, 0], [2.1, 0, 0])
   if (d === 2) return
 
+  yield
   // Hand tools
   rod(PART.hammer, MAT.wood, R, -0.07, 0.27, 0.0125, 0.0135)
   box(PART.hammer, MAT.metal, R, 0.044, 0.048, 0.12, [0, 0.255, 0.008])
@@ -97,10 +99,11 @@ export function addProps(b: FigureBuilder, d: 0 | 1 | 2): void {
   limb(PART.bow, 0.13)
   rod(PART.bow, MAT.paper, L, -0.592, 0.592, 0.0022, 0.0022, [0, 0, -0.11])
   limb(DRAWN, 0.24)
-  for (const s of [-1, 1]) b.add(string([0, s * 0.568, -0.22]), DRAWN, MAT.paper, (_x, y) => (Math.abs(y) > 0.1 ? [[L, 1]] : [[R, 1]]))
+  for (const s of [-1, 1]) yield* b.add(string([0, s * 0.568, -0.22]), DRAWN, MAT.paper, (_x, y) => (Math.abs(y) > 0.1 ? [[L, 1]] : [[R, 1]]))
   rod(DRAWN, MAT.wood, R, 0, 0.72, 0.0042)
   spike(DRAWN, MAT.metal, R, 0.012, 0.05, [0, 0.74, 0], [0, 0, 0], [1, 1, 0.4])
 
+  yield
   // Vessels, books, instruments
   const bowl = (part: number, bone: number, r: number, h: number, m: number, at: V3): void => lathe(part, m, bone, [[0, 0], [r * 0.68, 0.004], [r * 0.93, h * 0.5], [r, h], [r * 0.94, h], [r * 0.84, h * 0.5], [r * 0.55, h * 0.16], [0, h * 0.12]], at)
   bowl(PART.basket, L, 0.2, 0.17, MAT.straw, [0, -0.06, 0])

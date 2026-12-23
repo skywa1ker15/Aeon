@@ -44,7 +44,7 @@ export function buildRivers(shape: PlanetShape, geometry: THREE.BufferGeometry):
     const nl = swing / Math.max(1e-12, Math.hypot(nx, ny, nz))
     nx *= nl; ny *= nl; nz *= nl
     const point = (t: number, out: number[]): void => {
-      const s = 1 - t, sin = Math.sin(Math.PI * t), k = sin * sin * Math.sin(3 * Math.PI * t)
+      const s = 1 - t, sin = Math.sin(Math.PI * t), k = sin * sin * Math.sin(2 * Math.PI * t)
       const x = a[0]! * s * s + 2 * b[0]! * s * t + c[0]! * t * t + nx * k, y = a[1]! * s * s + 2 * b[1]! * s * t + c[1]! * t * t + ny * k, z = a[2]! * s * s + 2 * b[2]! * s * t + c[2]! * t * t + nz * k
       const l = 1 / Math.sqrt(x * x + y * y + z * z)
       out[0] = x * l; out[1] = y * l; out[2] = z * l
@@ -60,7 +60,7 @@ export function buildRivers(shape: PlanetShape, geometry: THREE.BufferGeometry):
     }
   }
   /** Meander of a piece, seeded by its cell: to one side or the other. */
-  const swing = (c: number): number => spacing * 0.16 * ((hashInts(shape.seedHash, c) % 2000) / 1000 - 1)
+  const swing = (c: number): number => spacing * 0.14 * ((hashInts(shape.seedHash, c) % 2000) / 1000 - 1)
   for (const c of drawn) {
     const d = p.downstream[c]!, from = bent(c), to = bent(d), half = mid(from, to), w = halfWidth(p.river[c]!)
     if (!fed[c]) curve(from, mid(from, half), half, w * 0.3, w, swing(c) / 2)

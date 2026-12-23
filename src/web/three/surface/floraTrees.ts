@@ -135,7 +135,7 @@ function conifer(o: Conifer): (near: QuadMesh, mid: QuadMesh) => void {
       }
     }
     for (let i = 0; i < o.whorls; i++) {
-      const t0 = 1 - Math.pow(1 - i / o.whorls, 1.18), n = Math.max(4, Math.round(o.per * lerp(1.1, 0.7, t0)))
+      const t0 = 1 - Math.pow(1 - i / o.whorls, 1.42), n = Math.max(4, Math.round(o.per * lerp(1.1, 0.7, t0)))
       for (let k = 0; k < n; k++) {
         // Boughs climb in a loose spiral, never in level tiers.
         const t = Math.min(0.99, t0 + (r.range(-0.6, 0.6) + k / n) / o.whorls * 1.1), y = o.h * lerp(o.clear, 0.975, Math.max(0, t)), R = width(Math.max(0, t)), at = along(trunk, y / o.h), az = (k / n) * TAU + i * 1.13 + r.range(-0.3, 0.3), l = Math.max(0.6, R * r.range(1 - o.ragged, 1.08)), el = lerp(o.el, o.el + 0.75, t * t) + r.range(-0.2, 0.16), w = Math.max(0.42, l * o.wide), rand = r.next()
@@ -218,8 +218,8 @@ export const TREES: TreeVariant[] = [
   v('oak', D, [0x445828, 0x6c7e39, 0x6a4b33, 0x8c683f], 0x64543f, 18, 6.6, T, 0.5, 0.5, branchy({ ...OAK, seed: 2, h: 18, trunk: 0.42, clear: 0.27, top: 0.76, crown: 6.1, shape: oak, card: 2.05, cards: 430 })),
   v('beech', D, [0x46602b, 0x748a3e, 0x7f5836, 0xa88545], 0x857b6d, 20, 5.6, T, 0.6, 0.5, branchy({ ...OAK, seed: 3, h: 20, trunk: 0.36, clear: 0.24, top: 0.82, crown: 5.2, shape: egg, el0: 0.3, el1: 1.2, card: 1.95, cards: 440 })),
   v('maple', D, [0x4a642c, 0x7a8d40, 0x7d4634, 0xaa7742], 0x7a6d5e, 17, 5.8, T, 0.6, 0.5, branchy({ ...OAK, seed: 4, h: 17, trunk: 0.34, clear: 0.2, top: 0.8, crown: 5.4, shape: egg, el0: 0.35, el1: 1.2, card: 1.95, cards: 440 })),
-  v('birch', D, [0x546f34, 0x84994a, 0x9a8040, 0xbca35c], 0xe3ddd0, 15, 3.6, T, 0.95, 0.5, branchy({ seed: 5, h: 15, trunk: 0.17, clear: 0.24, top: 0.92, crown: 3.1, shape: egg, limbs: 15, el0: 0.55, el1: 1.2, curl: 0.15, subs: 3, card: 1.55, cards: 420, layer: LAYER.BIRCHLEAF, bark: LAYER.BIRCH, hang: 0.62, wander: 0.07 })),
-  v('birch', D, [0x587338, 0x899c4e, 0xa08644, 0xc2aa62], 0xded6c6, 17, 3.4, T, 0.95, 0.5, branchy({ seed: 6, h: 17, trunk: 0.18, clear: 0.32, top: 0.93, crown: 2.9, shape: egg, limbs: 15, el0: 0.6, el1: 1.25, curl: 0.1, subs: 3, card: 1.55, cards: 420, layer: LAYER.BIRCHLEAF, bark: LAYER.BIRCH, hang: 0.7, wander: 0.08 })),
+  v('birch', D, [0x4e6832, 0x778c45, 0x9a8040, 0xbca35c], 0xd6cfc0, 15, 3.6, T, 0.95, 0.5, branchy({ seed: 5, h: 15, trunk: 0.17, clear: 0.24, top: 0.92, crown: 3.1, shape: egg, limbs: 15, el0: 0.55, el1: 1.2, curl: 0.15, subs: 3, card: 1.55, cards: 420, layer: LAYER.BIRCHLEAF, bark: LAYER.BIRCH, hang: 0.62, wander: 0.07 })),
+  v('birch', D, [0x526b35, 0x7b8f48, 0xa08644, 0xc2aa62], 0xd2cab9, 17, 3.4, T, 0.95, 0.5, branchy({ seed: 6, h: 17, trunk: 0.18, clear: 0.32, top: 0.93, crown: 2.9, shape: egg, limbs: 15, el0: 0.6, el1: 1.25, curl: 0.1, subs: 3, card: 1.55, cards: 420, layer: LAYER.BIRCHLEAF, bark: LAYER.BIRCH, hang: 0.7, wander: 0.08 })),
   v('spruce', E, [0x303f24, 0x55663c, 0x303f24, 0x55663c], 0x5d4b3c, 22, 3.6, -1, 0.35, 0.2, conifer({ seed: 7, h: 22, trunk: 0.28, clear: 0.07, crown: 3.4, taper: 0.86, whorls: 33, per: 5.4, el: -0.08, droop: 0.55, layer: LAYER.SPRUCE, wide: 0.72, ragged: 0.24 })),
   v('spruce', E, [0x354528, 0x5c6d41, 0x354528, 0x5c6d41], 0x5a4838, 17, 3.2, -1, 0.35, 0.2, conifer({ seed: 8, h: 17, trunk: 0.23, clear: 0.04, crown: 3.1, taper: 0.95, whorls: 31, per: 5.4, el: 0.05, droop: 0.5, layer: LAYER.SPRUCE, wide: 0.74, ragged: 0.3 })),
   v('pine', E, [0x34492a, 0x647a42, 0x34492a, 0x647a42], 0x7d6450, 20, 4.2, -1, 0.4, 0.3, branchy({ seed: 9, h: 20, trunk: 0.3, clear: 0.5, top: 0.92, crown: 3.8, shape: (t) => 1.02 - 0.5 * t, limbs: 13, el0: 0.12, el1: 0.95, curl: 0.35, subs: 4, card: 1.75, cards: 400, layer: LAYER.PINE, bark: LAYER.BARK, wander: 0.1 })),
@@ -228,11 +228,11 @@ export const TREES: TreeVariant[] = [
   v('acacia', E, [0x53622f, 0x87914a, 0x94864a, 0xb09b60], 0x67553f, 6.8, 5, -1, 0.4, 1, branchy({ seed: 12, h: 6.8, trunk: 0.21, clear: 0.36, top: 0.6, crown: 4.6, shape: (t) => 1.05 - 0.45 * t, limbs: 9, el0: 0.5, el1: 0.9, curl: -0.3, subs: 5, card: 1.55, cards: 400, layer: LAYER.ACACIA, bark: LAYER.BARK, flat: 1, wander: 0.16 })),
   v('palm', E, [0x41602a, 0x7b8d3c, 0x8a7a45, 0xa08a55], 0x8d7f6a, 11, 4.2, -1, 0.7, 0.4, palm(13, 10, 2.1, 27, 3.7)),
   v('palm', E, [0x3f5e2b, 0x74893b, 0x8a7a45, 0xa08a55], 0x86775f, 8, 4, -1, 0.7, 0.4, palm(14, 6.6, 0.8, 25, 3.5)),
-  v('emergent', E, [0x33502a, 0x66803a, 0x6d7038, 0x8a8348], 0x8d8476, 36, 10.5, -1, 0.35, 0.2, branchy({ seed: 15, h: 36, trunk: 0.72, clear: 0.6, top: 0.84, crown: 10, shape: (t) => 1.05 - 0.4 * t, limbs: 12, el0: 0.35, el1: 1, curl: 0.12, subs: 4, card: 3.3, cards: 430, layer: LAYER.JUNGLE, bark: LAYER.BARK, buttress: true })),
-  v('jungle', E, [0x2f5024, 0x628138, 0x5f6c30, 0x838a45], 0x6f6351, 19, 5.8, -1, 0.5, 0.2, branchy({ ...OAK, seed: 16, h: 19, trunk: 0.32, clear: 0.3, top: 0.8, crown: 5.5, shape: egg, el0: 0.3, el1: 1.1, card: 2.3, cards: 420, layer: LAYER.JUNGLE })),
-  v('jungle', E, [0x365829, 0x71903f, 0x67742f, 0x8c914b], 0x77695a, 14, 5, -1, 0.5, 0.2, branchy({ ...OAK, seed: 17, h: 14, trunk: 0.26, clear: 0.22, top: 0.76, crown: 4.8, shape: egg, el0: 0.25, el1: 1.1, card: 2.2, cards: 420, layer: LAYER.JUNGLE })),
-  v('snag', E, [0x807a6e, 0x807a6e, 0x807a6e, 0x807a6e], 0x9a9184, 10, 3, -1, 0.15, 0, branchy({ seed: 18, h: 13, trunk: 0.27, clear: 0.3, top: 0.76, crown: 3.4, shape: egg, limbs: 11, el0: 0.2, el1: 0.9, curl: 0.25, subs: 4, card: 1, cards: 0, layer: B, bark: LAYER.BARK, broken: true, wander: 0.2 })),
-  v('snag', E, [0x7a7468, 0x7a7468, 0x7a7468, 0x7a7468], 0x8f8577, 13, 3, -1, 0.15, 0, branchy({ seed: 19, h: 17, trunk: 0.3, clear: 0.25, top: 0.8, crown: 2.6, shape: (t) => 1 - 0.6 * t, limbs: 16, el0: -0.05, el1: 0.6, curl: -0.1, subs: 2, card: 1, cards: 0, layer: B, bark: LAYER.BARK, broken: true, wander: 0.1 })),
+  v('emergent', E, [0x34492a, 0x5f7339, 0x686b38, 0x848047], 0x8d8476, 36, 10.5, -1, 0.35, 0.2, branchy({ seed: 15, h: 36, trunk: 0.72, clear: 0.6, top: 0.84, crown: 10, shape: (t) => 1.05 - 0.4 * t, limbs: 12, el0: 0.35, el1: 1, curl: 0.12, subs: 4, card: 3.3, cards: 430, layer: LAYER.JUNGLE, bark: LAYER.BARK, buttress: true })),
+  v('jungle', E, [0x314727, 0x5a6f36, 0x5c6732, 0x7d8344], 0x6f6351, 19, 5.8, -1, 0.5, 0.2, branchy({ ...OAK, seed: 16, h: 19, trunk: 0.32, clear: 0.3, top: 0.8, crown: 5.5, shape: egg, el0: 0.3, el1: 1.1, card: 2.3, cards: 420, layer: LAYER.JUNGLE })),
+  v('jungle', E, [0x384f2b, 0x667c3d, 0x636e33, 0x858a4a], 0x77695a, 14, 5, -1, 0.5, 0.2, branchy({ ...OAK, seed: 17, h: 14, trunk: 0.26, clear: 0.22, top: 0.76, crown: 4.8, shape: egg, el0: 0.25, el1: 1.1, card: 2.2, cards: 420, layer: LAYER.JUNGLE })),
+  v('snag', E, [0x6e675b, 0x6e675b, 0x6e675b, 0x6e675b], 0x736a5d, 10, 3, -1, 0.15, 0, branchy({ seed: 18, h: 13, trunk: 0.27, clear: 0.3, top: 0.76, crown: 3.4, shape: egg, limbs: 11, el0: 0.2, el1: 0.9, curl: 0.25, subs: 4, card: 1, cards: 0, layer: B, bark: LAYER.BARK, broken: true, wander: 0.2 })),
+  v('snag', E, [0x6a6358, 0x6a6358, 0x6a6358, 0x6a6358], 0x6b6256, 13, 3, -1, 0.15, 0, branchy({ seed: 19, h: 17, trunk: 0.3, clear: 0.25, top: 0.8, crown: 2.6, shape: (t) => 1 - 0.6 * t, limbs: 16, el0: -0.05, el1: 0.6, curl: -0.1, subs: 2, card: 1, cards: 0, layer: B, bark: LAYER.BARK, broken: true, wander: 0.1 })),
   v('shrub', D, [0x4a6129, 0x7d8b3f, 0x8b5b26, 0xa97a30], 0x6b5a47, 2.6, 1.9, T, 0.7, 0.6, branchy({ seed: 20, h: 2.6, trunk: 0.045, clear: 0.02, top: 0.4, crown: 1.9, shape: () => 1, limbs: 11, el0: 0.65, el1: 1.35, curl: 0.12, subs: 5, card: 0.72, cards: 440, layer: B, bark: LAYER.BARK, shrub: true, wander: 0.13 })),
   v('scrub', E, [0x5c6638, 0x8d8f58, 0x8a7d50, 0xa5966a], 0x75644f, 1.6, 1.4, -1, 0.5, 0.9, branchy({ seed: 21, h: 1.6, trunk: 0.034, clear: 0.02, top: 0.4, crown: 1.5, shape: () => 1, limbs: 12, el0: 0.45, el1: 1.3, curl: 0.2, subs: 5, card: 0.52, cards: 420, layer: LAYER.SCRUB, bark: LAYER.BARK, shrub: true, wander: 0.2 })),
   v('cactus', E, [0x55713f, 0x7d9258, 0x6f7a4a, 0x8d8f60], 0xe2d8b8, 6, 1.3, -1, 0, 0.3, cactus(22, 6, 4)),
@@ -252,7 +252,7 @@ export const CLUMPS: { of: number; trees: [number, number, number, number][] }[]
   ]
 })()
 /** Clump that stands in for a tree kind at the horizon. */
-export const clumpOf = (tree: number): number => tree <= 3 ? 0 : tree <= 5 ? 1 : tree <= 7 ? 2 : tree <= 9 ? 3 : tree <= 11 ? 4 : tree >= 12 && tree <= 16 ? 5 : -1
+export const clumpOf = (tree: number): number => tree <= 3 ? 0 : tree <= 5 ? 1 : tree <= 7 ? 2 : tree <= 9 ? 3 : tree <= 11 ? 4 : tree >= 14 && tree <= 16 ? 5 : -1
 
 export function buildTree(i: number): { near: QuadMesh; mid: QuadMesh } {
   const near = new QuadMesh(NEAR_QUADS), mid = new QuadMesh(MID_QUADS)

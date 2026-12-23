@@ -6,23 +6,25 @@ import { Grass } from './surface/floraGrass.ts'
 import { createImpostors, measure } from './surface/floraImpostor.ts'
 import { createPalette, GeometryTable, impostorMaterial, Instances, plantDepthMaterial, plantMaterial, type FloraUniforms, type Tier } from './surface/floraMaterial.ts'
 import { smooth } from './surface/floraMesh.ts'
-import { buildClumpChunk, buildField, buildPlantChunk, buildTreeChunk, CLUMP_BASE, CLUMP_CHUNK, EMPTY, PLANT_BASE, PLANT_CHUNK, Site, TREE_CHUNK, type Batch } from './surface/floraPlacement.ts'
+import { buildClumpChunk, buildField, buildPlantChunk, buildTreeChunk, CLUMP_CHUNK, EMPTY, PLANT_BASE, PLANT_CHUNK, Site, TREE_CHUNK, type Batch } from './surface/floraPlacement.ts'
 import { buildPlant, PLANT, PLANT_FAR_QUADS, PLANT_NEAR_QUADS, PLANTS } from './surface/floraPlants.ts'
 import { buildTree, CLASS, CLUMPS, MID_QUADS, NEAR_QUADS, TREES } from './surface/floraTrees.ts'
 
 /** Distances in metres; tree ranges are multiplied by each species' size. */
-interface Preset { atlas: number; frame: number; near: number; mid: number; far: number; horizon: number; plantNear: number; plantFar: number; crops: number; caps: [near: number, mid: number, far: number, clumps: number, plants: number, plantsFar: number] }
+interface Preset { atlas: number; frame: number; near: number; mid: number; far: number; horizon: number; plantNear: number; plantFar: number; caps: [near: number, mid: number, far: number, clumps: number, plants: number, plantsFar: number] }
 const PRESETS: Record<Quality, Preset> = {
-  high: { atlas: 512, frame: 192, near: 56, mid: 150, far: 1000, horizon: 3400, plantNear: 26, plantFar: 92, crops: 110, caps: [700, 3600, 52000, 30000, 2600, 14000] },
-  medium: { atlas: 512, frame: 128, near: 34, mid: 105, far: 680, horizon: 2600, plantNear: 18, plantFar: 64, crops: 80, caps: [420, 2000, 26000, 18000, 1600, 9000] },
-  low: { atlas: 256, frame: 96, near: 15, mid: 62, far: 420, horizon: 1700, plantNear: 9, plantFar: 34, crops: 55, caps: [160, 800, 11000, 8000, 600, 4500] },
+  high: { atlas: 512, frame: 256, near: 56, mid: 150, far: 1000, horizon: 3400, plantNear: 26, plantFar: 92, caps: [700, 3600, 52000, 30000, 2600, 14000] },
+  medium: { atlas: 512, frame: 160, near: 34, mid: 105, far: 680, horizon: 2600, plantNear: 18, plantFar: 64, caps: [420, 2000, 26000, 18000, 1600, 9000] },
+  low: { atlas: 256, frame: 96, near: 15, mid: 62, far: 420, horizon: 1700, plantNear: 9, plantFar: 34, caps: [160, 800, 11000, 8000, 600, 4500] },
 }
 /** Largest detail multiplier among trees, and of crops among plants. */
 const MAX_LOD = Math.max(...TREES.map((t) => t.lod)), CROP_LOD = Math.max(...PLANTS.map((p) => p.lod))
 const LODS = Float32Array.from([...TREES.map((t) => t.lod), ...CLUMPS.map(() => 1), ...PLANTS.map((p) => p.lod)])
 const HEIGHTS = Float32Array.from([...TREES.map((t) => t.height * 1.3), ...CLUMPS.map(() => 20), ...PLANTS.map((p) => p.height)])
 /** How far the camera may move before instance lists are sorted into tiers again. */
-const SLACK = 3
+const SLACK = 3, HORIZON_SLACK = 60
+/** Shortest time between two sortings while the camera flies, in milliseconds. */
+const SORT_EVERY = 80
 const CLIMATE_N = 16
 
 interface Chunk { x: number; z: number; d: number; version: number; batch: Batch; extras: Batch }
@@ -98,10 +100,10 @@ export function createSurfaceFlora(): SurfaceLayer {
   let trees: Stream, horizon: Stream, under: Stream
   let fields: { x: number; z: number; r: number; batch: Batch }[] = [], fieldQueue: number[] = []
   let nearStage: Staged, midStage: Staged
-  const sortedAt = new THREE.Vector3(NaN, 0, 0), climate = new Float32Array(CLIMATE_N * CLIMATE_N * 4)
-  let season = -1, warm = 0, shadows = true
+  const sortedAt = new THREE.Vector3(), horizonAt = new THREE.Vector3(NaN, 0, 0), lastView = new THREE.Matrix4(), climate = new Float32Array(CLIMATE_N * CLIMATE_N * 4)
+  let season = -1, listSeason = -1, warm = 0, shadows = true
   /** Frames that may work longer because a new place is still behind cloud. */
-  let rush = 0
+  let rush = 0, lastUpdate = 0, lastSort = 0
 
   function init(s: THREE.Scene, c: THREE.PerspectiveCamera, ctx: ViewContext): void {
     scene = s; camera = c; quality = ctx.quality; preset = PRESETS[quality]; shadows = quality !== 'low'
@@ -135,8 +137,6 @@ export function createSurfaceFlora(): SurfaceLayer {
     // The simplified trees also cast the shadows of the near ones.
     mid = add('middle trees', new Instances(MID_QUADS, p.caps[1]), plantMaterial(shared, fMid, a2c), shadows ? plantDepthMaterial(shared, fMid) : null)
     const fpNear = tier(pNear, PLANT_BASE, [-2, -1, p.plantNear * 0.85, p.plantNear], 0), fpFar = tier(pFar, PLANT_BASE, [p.plantNear * 0.85, p.plantNear, p.plantFar * 0.8, p.plantFar], 0)
-    // Crops and other large-range plants also leave the near tier at the plain distance.
-    fpNear.lodIn = fpFar.lodIn = 0
     plants = add('near plants', new Instances(PLANT_NEAR_QUADS, p.caps[4]), plantMaterial(shared, fpNear, a2c), quality === 'high' ? plantDepthMaterial(shared, fpNear) : null)
     plantsFar = add('plants', new Instances(PLANT_FAR_QUADS, p.caps[5]), plantMaterial(shared, fpFar, a2c), null)
     impostors = createImpostors(p.frame, tNear, shared, palette, () => bounds)
@@ -226,14 +226,15 @@ export function createSurfaceFlora(): SurfaceLayer {
     const bloom = Math.max(smooth(0.05, 0.4, t) * (1 - smooth(1.1, 1.8, t)), warm * 0.55)
     u[CLASS.BLOOM]!.set(0, 1, bloom, fresh * 0.5)
     u[CLASS.FALL]!.set(1, Math.min(smooth(2.1, 2.4, t), 1 - smooth(2.75, 3.1, t)) * cold, 1, 0)
-    listed = false
+    // Leaf litter is part of the lists, so they follow the season in steps.
+    if (Math.abs(phase - listSeason) > 0.08) { listSeason = phase; listed = false }
   }
 
   // ───────── sorting plants into detail tiers
 
   function arrange(): void {
     const p = preset, cx = camPos.x, cy = camPos.y, cz = camPos.z, falling = shared.uSeason.value[CLASS.FALL]!.y, litter = shared.uSeason.value[CLASS.DECIDUOUS]!.x
-    nearStage.n = midStage.n = 0; far.n = clumps.n = plants.n = plantsFar.n = 0
+    nearStage.n = midStage.n = 0; far.n = plants.n = plantsFar.n = 0
     const nearOut = p.near + SLACK, midOut = p.mid + SLACK, farIn = p.mid * 0.94 - SLACK, half = TREE_CHUNK * 0.71
     for (const c of trees.list) {
       const { batch: b } = c
@@ -255,14 +256,15 @@ export function createSurfaceFlora(): SurfaceLayer {
       const e = c.extras
       if (flat - half < p.plantFar) for (let i = 0; i < e.n; i++) small(e, i, p.plantFar * 1.2)
     }
-    for (const c of horizon.list) {
-      const flat = Math.hypot((c.x + 0.5) * CLUMP_CHUNK - cx, (c.z + 0.5) * CLUMP_CHUNK - cz)
-      if (flat + CLUMP_CHUNK * 0.71 > p.far * 0.86) clumps.append(c.batch)
-    }
     for (const c of under.list) for (let i = 0; i < c.batch.n; i++) small(c.batch, i, p.plantFar * 2)
-    const cropRange = p.crops * CROP_LOD
+    const cropRange = p.plantFar * CROP_LOD
     for (const f of fields) if (f && Math.hypot(f.x - cx, f.z - cz) - f.r < cropRange) for (let i = 0; i < f.batch.n; i++) small(f.batch, i, cropRange)
-    far.flush(); clumps.flush(); plants.flush(); plantsFar.flush()
+    far.flush(); plants.flush(); plantsFar.flush()
+  }
+  function arrangeHorizon(): void {
+    clumps.n = 0
+    for (const c of horizon.list) if (Math.hypot((c.x + 0.5) * CLUMP_CHUNK - camPos.x, (c.z + 0.5) * CLUMP_CHUNK - camPos.z) + CLUMP_CHUNK * 0.71 > preset.far * 0.86 - HORIZON_SLACK) clumps.append(c.batch)
+    clumps.flush()
   }
   function small(b: Batch, i: number, range: number): void {
     const k = i * 4, x = b.a[k]! - camPos.x, y = b.a[k + 1]! - camPos.y, z = b.a[k + 2]! - camPos.z, d = Math.sqrt(x * x + y * y + z * z)
@@ -285,10 +287,12 @@ export function createSurfaceFlora(): SurfaceLayer {
 
   function update(_dt: number, ctx: ViewContext): void {
     if (!site || !place) return
-    const start = performance.now()
+    // Where frames are slow anyway, a share of the frame time is the fairer budget.
+    const start = performance.now(), gap = Math.min(3000, start - lastUpdate)
+    lastUpdate = start
     while (setup.length > 0) {
       setup.shift()!(ctx)
-      if (performance.now() - start > 24) break
+      if (performance.now() - start > Math.max(24, gap * 0.6)) break
     }
     if (setup.length > 0) return
     group.visible = true
@@ -304,22 +308,28 @@ export function createSurfaceFlora(): SurfaceLayer {
     shared.uWind.value.set(Math.cos(a), Math.sin(a), ctx.reducedMotion ? 0.15 : 0.25 + ctx.weather.wind * 1.2 + ctx.weather.storm * 0.8)
     setSeason(ctx.seasonPhase)
 
-    const moved = [trees.aim(camPos.x, camPos.z, version, dirty), horizon.aim(camPos.x, camPos.z, version, dirty), under.aim(camPos.x, camPos.z, version, dirty)].some(Boolean)
+    const horizonMoved = horizon.aim(camPos.x, camPos.z, version, dirty), moved = trees.aim(camPos.x, camPos.z, version, dirty)
+    if (under.aim(camPos.x, camPos.z, version, dirty) || moved) listed = false
     dirty = false
     const high = camPos.y - site.field.heightAt(camPos.x, camPos.z)
     // Streaming: what is under the camera first, a few milliseconds per frame.
-    const limit = start + (rush > 0 ? 24 : 6)
-    let built = false
-    const work = (): boolean => (high < 260 && (under.step(site!, version) || field())) || trees.step(site!, version) || field() || horizon.step(site!, version)
-    while (performance.now() < limit && work()) built = true
+    const limit = start + Math.max(rush > 0 ? 24 : 6, gap * 0.25)
+    let built = false, farBuilt = horizonMoved
+    while (performance.now() < limit) {
+      if ((high < 260 && (under.step(site, version) || field())) || trees.step(site, version) || field()) built = true
+      else if (horizon.step(site, version)) farBuilt = true
+      else break
+    }
     grass.update(site, camPos, ahead, rush > 0 ? 6000 : 900, true)
     if (rush > 0) rush--
-    if (moved || built || !listed || sortedAt.distanceToSquared(camPos) > SLACK * SLACK) {
-      sortedAt.copy(camPos)
-      arrange()
-      listed = true
-    }
-    frustum.setFromProjectionMatrix(viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    if (farBuilt || horizonAt.distanceToSquared(camPos) > HORIZON_SLACK * HORIZON_SLACK || Number.isNaN(horizonAt.x)) { horizonAt.copy(camPos); arrangeHorizon() }
+    // From high up only billboards are left, which tolerate a coarser list.
+    const slack = Math.max(SLACK, (high - 250) * 0.1), sort = built || !listed || (sortedAt.distanceToSquared(camPos) > slack * slack && start - lastSort > SORT_EVERY)
+    if (sort) { sortedAt.copy(camPos); lastSort = start; listed = true; arrange() }
+    viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    if (!sort && viewProj.equals(lastView)) return
+    lastView.copy(viewProj)
+    frustum.setFromProjectionMatrix(viewProj)
     cull(nearStage, near, 0.5)
     cull(midStage, mid, shadows ? 24 : 0.5)
   }

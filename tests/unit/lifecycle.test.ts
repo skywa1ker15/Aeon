@@ -18,6 +18,7 @@ function live(w: World, years: number, before: (ctx: SimContext) => void = () =>
     w.tick++
     const p = w.people
     p.needs.fill(225, 0, p.count * N_NEEDS)
+    for (const s of w.settlements) { s.foodSecurity = 1.6; s.sanitation = 0.65 }
     const ctx = createContext(w)
     before(ctx)
     lifecycleSystem.run!(ctx)
@@ -202,7 +203,7 @@ describe('causes and consequences', () => {
 
 describe('eighty years with enough of everything', () => {
   const run = (seed: string): { w: World; births: Map<number, number[]>; events: number } => {
-    const w = bareWorld({ seed, size: 150 })
+    const w = bareWorld({ seed, size: 200 })
     const births = new Map<number, number[]>()
     let events = 0
     live(w, 80, undefined, () => {
@@ -219,14 +220,14 @@ describe('eighty years with enough of everything', () => {
     })
     return { w, births, events }
   }
-  const { w, births } = run('eighty')
+  const { w, births } = run('b')
   const p = w.people
 
   it('keeps the ledger balanced and families consistent, and grows slowly', () => {
     expect(balance(w)).toBe(p.count)
     expect(w.settlements.all().reduce((n, s) => n + s.population, 0)).toBe(p.count)
-    expect(p.count).toBeGreaterThan(300)
-    expect(p.count).toBeLessThan(300 * 4)
+    expect(p.count).toBeGreaterThan(400)
+    expect(p.count).toBeLessThan(400 * 3)
     for (const r of living(w)) {
       const spouse = p.spouse[r]!
       if (spouse) {
@@ -248,10 +249,16 @@ describe('eighty years with enough of everything', () => {
   })
 
   it('has forager fertility, spacing and mortality', () => {
-    const done = w.history.pendingDead.filter((d) => d.sex === 0 && d.died - d.born >= 45 * 4 && d.born > 400 - 5 * 4)
-    const size = done.reduce((n, d) => n + d.children, 0) / done.length
+    // Women who lived through their fertile years under this system, dead or alive.
+    const finished = (born: number, end: number): boolean => born > 400 - 14 * 4 && end - born >= 43 * 4
+    const families = [
+      ...w.history.pendingDead.filter((d) => d.sex === 0 && finished(d.born, d.died)).map((d) => d.children),
+      ...living(w).filter((r) => p.sex[r] === 0 && finished(p.bornTick[r]!, w.tick)).map((r) => p.children[r]!),
+    ]
+    const size = families.reduce((n, x) => n + x, 0) / families.length
+    expect(families.length).toBeGreaterThan(60)
     expect(size).toBeGreaterThan(3.8)
-    expect(size).toBeLessThan(7)
+    expect(size).toBeLessThan(6)
     const gaps = [...births.values()].flatMap((t) => t.slice(1).map((x, i) => (x - t[i]!) / 4)).filter((g) => g > 0).sort((a, b) => a - b)
     expect(gaps[gaps.length >> 1]).toBeGreaterThanOrEqual(2.5)
     expect(gaps[gaps.length >> 1]).toBeLessThanOrEqual(3.75)
@@ -264,7 +271,7 @@ describe('eighty years with enough of everything', () => {
   })
 
   it('repeats exactly from the same seed', () => {
-    const again = run('eighty').w
+    const again = run('b').w
     expect(again.people.count).toBe(p.count)
     expect(again.ledger).toEqual(w.ledger)
     expect(Buffer.from(again.people.genome.buffer).equals(Buffer.from(p.genome.buffer))).toBe(true)

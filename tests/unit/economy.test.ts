@@ -115,8 +115,8 @@ describe('economy', () => {
     expect(s.produced[good('food')]).toBeGreaterThan(s.population * 0.8)
   })
 
-  it('turns a drought into failed harvests, dear food and a famine that names the drought, then into relief', () => {
-    const w = world(400, FARM), s = w.settlements.must(1)
+  it('turns a drought into failed harvests, dear food, a famine that names the drought, an economic crisis, and relief when the rain returns', () => {
+    const w = world(400, FARM), s = w.settlements.must(1), nation = civ(w, s)
     run(w, 60, FARMERS)
     const before = { price: s.price[0]!, security: s.foodSecurity }
     expect(before.security).toBeGreaterThan(0.95)
@@ -130,6 +130,8 @@ describe('economy', () => {
     expect(s.price[0]).toBeGreaterThan(before.price * 1.5)
     expect(s.foodSecurity).toBeLessThan(0.7)
     expect(s.accounts!.famineId).toBe(famine.id)
+    expect(nation.growth).toBeLessThan(0)
+    expect(events(w, 'economic_crisis')[0]!.causes).toContain(famine.id)
     w.hazards.remove(1)
     w.planet.moisture.fill(0.55)
     run(w, 30, FARMERS)
@@ -182,8 +184,18 @@ describe('economy', () => {
     expect(events(w, 'trade_route')[0]!.cause).toMatch(/times as much in/)
     const war = createContext(w).emit({ type: 'war_declared', importance: 3, title: 'War', description: 'War.', cause: 'A quarrel' })
     w.wars.create((id) => ({ id, name: 'Salt War', goal: 'trade', kind: 'interstate', attackers: [ca.id], defenders: [cb.id], startTick: w.tick, endTick: -1, score: 0, casualties: { attackers: 0, defenders: 0, civilians: 0 }, battles: [], outcome: '', causeEventId: 0, eventId: war, guerrilla: 0 }))
+    const busy = route.volume
+    route.blockedBy = cb.id
+    run(w, 8, labour)
+    expect(w.caravans.size).toBe(0)
+    expect(route.volume).toBeLessThan(busy * 0.6)
     relation.atWar = 1
     run(w, 6, labour)
+    // A siege keeps people out of their fields.
+    const free = b.produced[0]!
+    b.besiegedBy = 1
+    run(w, 1, labour)
+    expect(b.produced[0]).toBeLessThan(free * 0.6)
     expect(route.closedTick).toBeGreaterThan(0)
     expect(events(w, 'trade_route').at(-1)!.causes).toContain(war)
     expect(auditStocks(w)).toEqual([])

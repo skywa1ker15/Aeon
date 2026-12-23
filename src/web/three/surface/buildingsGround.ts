@@ -71,7 +71,7 @@ function curve(p: readonly number[], step: number): number[] {
   return out
 }
 
-export interface GroundUniforms { uCropColor: { value: THREE.Color[] }; uCropCover: { value: number[] }; uFade: { value: number }; uPaved: { value: number } }
+export interface GroundUniforms { uCropColor: { value: THREE.Color[] }; uCropCover: { value: number[] }; uFade: { value: number }; uPaved: { value: number }; /** How far the ground is worn round buildings: more where people live close. */ uTrod: { value: number } }
 
 const COMMON_VERTEX = `
 varying vec4 vMark; varying vec2 vPlace, vHalf;`
@@ -92,7 +92,7 @@ vMark = aMark; vPlace = uv; vHalf = aHalf;
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>${COMMON_VERTEX}
 uniform highp sampler2DArray uKit;
-uniform float uSnow, uWet, uFade, uPaved;
+uniform float uSnow, uWet, uFade, uPaved, uTrod;
 uniform vec3 uSoil, uCropColor[4];
 uniform float uCropCover[4];
 ${BUMP}
@@ -100,7 +100,7 @@ vec4 kit(vec2 p, float layer, float size) { return texture(uKit, vec3(p / size, 
       .replace('#include <normal_fragment_maps>', `
 int kind = int(vMark.x + .5);
 vec2 p = vPlace;
-float soft = kit(p + vMark.w * 31., 0., 19.).b * 2. - 1., fine = kit(p, ${LAYER.earth}., 1.7).b * 2. - 1.;
+float soft = (texture(uKit, vec3((p + vMark.w * 31.) / 19., 0.), 2.).b * 2. - 1.) * 1.15, fine = kit(p, ${LAYER.earth}., 1.7).b * 2. - 1.;
 vec4 tex = kit(p, ${LAYER.earth}., ${TILE[LAYER.earth]!.toFixed(1)});
 vec3 col = uSoil * tex.b * 2. * (1. + soft * .9); float a = 0., bump = 1., rough = 1.;
 float s = abs(vMark.y), furrow = 0.;
@@ -132,16 +132,16 @@ if (kind == 0) {
   float edge = min(vHalf.x - abs(p.x), vHalf.y - abs(p.y));
   a = smoothstep(.1, 1.7, edge + soft * 1.6 + fine * .4) * .96;
   float row = p.y / 1.15, ridge = cos(row * 6.2831853), wid = fwidth(row), keep = 1. - smoothstep(.25, .6, wid);
-  float cover = uCropCover[crop];
+  float cover = uCropCover[crop], bed = floor(p.y / 4.6 + vMark.w * 9.); bed = fract(sin(bed * 12.9 + vMark.w * 40.) * 43.7);
   col = uSoil * .74 * tex.b * 2. * (1. + soft * .8) * (1. + ridge * .2 * keep);
-  col = mix(col, uCropColor[crop] * (.72 + .5 * fine + soft * .6) * (1. - .3 * keep * (.5 - ridge * .5)), cover * (.72 + .28 * ridge * keep));
+  col = mix(col, uCropColor[crop] * (.62 + .28 * bed + .5 * fine + soft * .7) * (1. - .3 * keep * (.5 - ridge * .5)), cover * (.72 + .28 * ridge * keep));
   furrow = sin(row * 6.2831853) * .9 * keep;
 } else if (kind == 4) {
   // Trodden earth round a building, darkest against its walls.
   vec2 q = max(abs(p) - vHalf, 0.); float d = length(q);
-  float inside = step(d, 0.);
-  float contact = exp(-d * 1.5) * .62, worn = smoothstep(2.9, .1, d + soft * 2.6 + fine * .5) * .8;
-  col *= .96 - contact * .9; a = max(worn, contact) * (1. - smoothstep(2.6, 3.4, d)); a = max(a, inside * .9);
+  float standing = step(.999, uFade), inside = step(d, 0.);
+  float contact = exp(-d * 1.5) * mix(.2, mix(.62, .25, inside), standing), worn = smoothstep(2.9, .1, d / uTrod + soft * 2.6 + fine * .5) * .8;
+  col *= .96 - contact * .9; a = max(worn, contact) * (1. - smoothstep(2.6, 3.4, d / uTrod)); a = max(a, inside * .85 * standing);
 } else if (kind == 5) {
   tex = kit(p, ${LAYER.rubble}., 1.1);
   col = vec3(.2, .185, .165) * tex.b * 2.;
@@ -182,7 +182,7 @@ const GOLD = new THREE.Color(0.5, 0.34, 0.1), DULL = new THREE.Color(0.17, 0.12,
 
 export interface Ground { mesh: THREE.Mesh; own: GroundUniforms; build(plan: SettlementPlan, set: Setting, f: TerrainField): void; dispose(): void }
 export function createGround(shared: SharedUniforms): Ground {
-  const own: GroundUniforms = { uCropColor: { value: [0, 1, 2, 3].map(() => new THREE.Color()) }, uCropCover: { value: [0, 0, 0, 0] }, uFade: { value: 1 }, uPaved: { value: 0 } }
+  const own: GroundUniforms = { uCropColor: { value: [0, 1, 2, 3].map(() => new THREE.Color()) }, uCropCover: { value: [0, 0, 0, 0] }, uFade: { value: 1 }, uPaved: { value: 0 }, uTrod: { value: 1 } }
   const mesh = new THREE.Mesh(new THREE.BufferGeometry(), groundMaterial(shared, own))
   mesh.receiveShadow = true
   mesh.frustumCulled = false
@@ -208,9 +208,11 @@ export function createGround(shared: SharedUniforms): Ground {
       const paved = plan.roads.length > 0 && set.knows('roads') && plan.mainRoads.length > 0
       const kind = set.knows('automobile') ? KIND.asphalt : paved ? KIND.cobble : KIND.path
       own.uPaved.value = paved && set.tier >= 2 ? 1 : 0
+      const trod = plan.buildings.length > 220 ? 2.3 : plan.buildings.length > 90 ? 1.8 : 1, margin = 7 * trod
+      own.uTrod.value = trod
       plan.buildings.forEach((q) => {
-        const [w, d] = SIZE[BUILDINGS[q.kind]!], hearth = w < 2.6
-        need(`y${q.kind}:${at(q)}`, (b) => b.patch(q.x, q.z, q.w + 7, q.d + 7, q.rot, KIND.yard, (q.seed & 255) / 255, Math.max(3, Math.min(w, d) / 2.4), hearth ? q.w * 0.25 : q.w / 2 - 0.1, hearth ? q.d * 0.25 : q.d / 2 - 0.1))
+        const [w, d] = SIZE[BUILDINGS[q.kind]!], within = w < 2.6 ? 0.25 : BUILDINGS[q.kind] === 'spaceport' ? 0.32 : 0.49
+        need(`y${trod}${q.kind}:${at(q)}`, (b) => b.patch(q.x, q.z, q.w + margin, q.d + margin, q.rot, KIND.yard, (q.seed & 255) / 255, Math.max(3.4, Math.min(w, d) / 2.4), q.w * within, q.d * within))
       })
       for (const q of plan.fixtures) if (q.type === 'tent' || q.type === 'campfire' || q.type === 'haystack') { const r = q.type === 'tent' ? 2.1 * q.size : 0.8; need(`t${at(q)}`, (b) => b.patch(q.x, q.z, r * 2 + 7, r * 2 + 7, q.rot, KIND.yard, (q.seed & 255) / 255, 3, r, r)) }
       for (const q of plan.plazas) need(`p${at(q)}`, (b) => b.patch(q.x, q.z, q.r * 2.5, q.r * 2.5, 0.4, KIND.green, 0.3, 4))
@@ -237,7 +239,7 @@ export function createGround(shared: SharedUniforms): Ground {
       g.setAttribute('aMark', new THREE.BufferAttribute(mark, 4)); g.setAttribute('aHalf', new THREE.BufferAttribute(half, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1))
       mesh.visible = ni > 0
       // The land takes roads and yards back within about two centuries.
-      own.uFade.value = set.ended ? Math.max(0.12, 1 - set.yearsEmpty / 200) : 1
+      own.uFade.value = set.ended ? Math.max(0.12, 0.98 - set.yearsEmpty / 200) : 1
     },
     dispose() { mesh.geometry.dispose(); mesh.material.dispose(); mesh.removeFromParent(); pieces.clear() },
   }

@@ -4,8 +4,8 @@ import type { SettlementLayout } from '../types.ts'
 import { clamp } from './terrainNoise.ts'
 
 /** Layers of the detail array. R brightness (0.5 = unchanged), GB normal x and z, A height. */
-export const DETAIL = { grass: 0, soil: 1, rock: 2, sand: 3, snow: 4, gravel: 5, canopy: 6, water: 7 } as const
-const LAYERS = 8
+export const DETAIL = { grass: 0, soil: 1, rock: 2, sand: 3, snow: 4, gravel: 5, canopy: 6, water: 7, tussock: 8 } as const
+const LAYERS = 9
 
 /** Tileable fractal noise, about -1..1. */
 function cloud(n: number, rng: Rng, cells: number, octaves: number, gain: number, stretch = 1): Float32Array {
@@ -93,10 +93,15 @@ export function makeDetailTexture(n: number): THREE.DataArrayTexture {
     domes(h, n, rng, 620, 5 * k, 12.5 * k, 1)
     write(DETAIL.canopy, h, (i, v) => 0.24 + v * 1.0 + a[i]! * 0.14, 2.4)
   }
+  { // Uneven ground seen from some way off: tussocks, hollows, animal tracks.
+    const a = cloud(n, rng, 9, 5, 0.68), b = cloud(n, rng, 14, 4, 0.6), h = new Float32Array(n * n)
+    for (let i = 0; i < h.length; i++) h[i] = a[i]! * 0.55 + (1 - Math.min(1, Math.abs(b[i]!) * 1.8)) * 0.4
+    write(DETAIL.tussock, h, (_, v) => 0.6 + v * 0.8, 1.5)
+  }
   { // Water: waves that repeat over the tile, travelling mostly one way.
     const h = new Float32Array(n * n)
-    for (let w = 0; w < 26; w++) {
-      const f = 2 + Math.floor(rng.next() ** 1.6 * 20), a = rng.normal(0, 0.75), fx = Math.round(Math.cos(a) * f), fy = Math.round(Math.sin(a) * f), ph = rng.next() * 6.283, amp = 1 / (2 + Math.hypot(fx, fy)) ** 1.15
+    for (let w = 0; w < 38; w++) {
+      const f = 2 + Math.floor(rng.next() ** 1.4 * 20), a = rng.normal(0, 1.15), fx = Math.round(Math.cos(a) * f), fy = Math.round(Math.sin(a) * f), ph = rng.next() * 6.283, amp = 1 / (2 + Math.hypot(fx, fy)) ** 1.15
       for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i++) { const s = Math.sin(((fx * x + fy * y) / n) * 6.28318 + ph); h[i]! += amp * (s + 0.25 * s * s) }
     }
     write(DETAIL.water, h, () => 1, 3.4 * k)

@@ -58,7 +58,7 @@ if (q.has('time')) {
   const box = document.createElement('div')
   box.style.cssText = 'position:fixed;inset:0;visibility:hidden'
   document.body.append(box)
-  const stage = new MapStage(box, { aim() {}, pick() {}, zoom() {} }), out: Record<string, string> = {}
+  const stage = new MapStage(box, { aim() {}, pick() {}, zoom() {}, lost() {} }), out: Record<string, string> = {}
   for (const l of LAYER_GROUPS.flatMap((g) => g.layers)) {
     const t0 = performance.now(), layer = buildLayer(world, l.id, l.variants?.[0]?.id ?? '', () => true), t1 = performance.now()
     stage.setSurface({ world, layer, maps: [], tints: [[0, 0, 0], [0, 0, 0]], hazards: true, focus: 0, detail: 1 })
@@ -75,7 +75,7 @@ async function bench(n: number): Promise<number> {
   const box = document.createElement('div')
   box.style.cssText = 'position:fixed;inset:0;visibility:hidden'
   document.body.append(box)
-  const stage = new MapStage(box, { aim() {}, pick() {}, zoom() {} }), layer = buildLayer(world, 'terrain', '', () => true)
+  const stage = new MapStage(box, { aim() {}, pick() {}, zoom() {}, lost() {} }), layer = buildLayer(world, 'terrain', '', () => true)
   stage.setSurface({ world, layer, maps: [], tints: [[0, 0, 0], [0, 0, 0]], hazards: true, focus: 0, detail: 1 })
   await wait(100)
   let sum = 0

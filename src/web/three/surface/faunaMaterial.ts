@@ -76,7 +76,7 @@ void faunaPose(int id, inout vec3 p, inout vec3 n) {
     float hip = g.y * s, knee = -lift * g.y * (front < 0.5 ? 1.7 : 2.3);
     if (isBird) {
       // In flight the legs trail under the tail.
-      hip += (1.0 - r.x) * -1.35 + 0.12; knee += (1.0 - r.x) * -0.3 - 0.2;
+      hip += (1.0 - r.x) * -1.5 + 0.12; knee += (1.0 - r.x) * 0.25 - 0.2;
     } else {
       hip += r.x * (front < 0.5 ? 1.12 : 1.3); knee += -r.x * (front < 0.5 ? 2.35 : 2.6);
     }
@@ -94,7 +94,7 @@ void faunaPose(int id, inout vec3 p, inout vec3 n) {
     float tuck = r.x, reach = max(0.0, abs(p.x) - aJoint.x) / aJoint.z, bl = aJoint.x * 11.1;
     p.z -= max(0.0, cos(beat)) * h.w * 0.22 * w * w * aJoint.z * (1.0 - tuck);
     // Folded: the span lies back along the flank and the chord hangs down it.
-    vec3 folded = vec3(side * aJoint.x * 1.55 * (1.0 - 0.7 * reach) * (1.0 - 0.75 * aRig.w), aJoint.y + 0.035 * bl - (aJoint.w + 0.1 * bl - p.z) * 0.5 * (1.0 - 0.5 * reach), aJoint.w - reach * 0.6 * bl - (aJoint.w + 0.1 * bl - p.z) * 0.12);
+    vec3 folded = vec3(side * aJoint.x * 1.78 * (1.0 - 0.62 * reach) * (1.0 - 0.75 * aRig.w), aJoint.y + 0.035 * bl - (aJoint.w + 0.1 * bl - p.z) * 0.38 * (1.0 - 0.4 * reach), aJoint.w - reach * 0.6 * bl - (aJoint.w + 0.1 * bl - p.z) * 0.12);
     faunaRoll(p, n, vec2(side * aJoint.x, aJoint.y), side * (a + outer));
     p = mix(p, folded, tuck);
     n = normalize(mix(n, vec3(side * 0.9, 0.45, 0.0), tuck * 0.9));

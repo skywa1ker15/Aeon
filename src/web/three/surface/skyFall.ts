@@ -87,7 +87,7 @@ void main() {
     a = smoothstep(1., .75, r * (1.15 + .22 * sin(w * 3.) + .15 * sin(w * 5. + vTurn)));
     c = vec3(dot(c, vec3(.1)));
   } else a = smoothstep(1., .15, r);
-  if (vKind > 2.5) c = vec3(3.4, 1., .16); else if (vKind > 1.5) c *= uDust;
+  if (vKind > 2.5) c = vec3(1.7, .34, .04); else if (vKind > 1.5) c *= uDust;
   gl_FragColor = vec4(c, a * vAlpha * uAmount);
   if (gl_FragColor.a < .004) discard;
   #include <tonemapping_fragment>

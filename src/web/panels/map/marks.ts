@@ -269,7 +269,7 @@ export class Marks {
       ctx.fillStyle = cssColor(w.civs.get(a.civId)?.color ?? 0xb4b2aa); ctx.fill()
       ctx.strokeStyle = `rgb(${INK.bad})`; ctx.lineWidth = 1.4; ctx.stroke()
     }
-    if (shown.hazards) for (const h of w.hazards) if (seen(h.cell)) labels.push({ text: h.name || humanize(h.kind), cell: h.cell, font: `500 12.5px ${FONT}`, color: '#f0c493', place: 'centre', gap: 0, need: Infinity })
+    if (shown.hazards) for (const h of w.hazards) if (seen(h.cell)) labels.push({ text: h.name || humanize(h.kind), cell: h.cell, font: `500 12.5px ${FONT}`, color: '#f0c493', place: 'centre', gap: 0, need: cellPx > 2.6 ? Infinity : 0 })
     labels.push(...natural.filter((f) => f.kind !== 'ocean' && f.kind !== 'continent').map(nature))
 
     if (d.selected && seen(d.selected.cell)) {

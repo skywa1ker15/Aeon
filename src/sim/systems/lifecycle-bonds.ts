@@ -24,7 +24,7 @@ export const TUNE = {
   chemistry: 0.4,
   /** Coefficient of kinship from which marriage is forbidden (half siblings, aunts, uncles), and the dislike of nearer relatives below it. */
   forbiddenKinship: 0.125, kinAversion: 14,
-  /** Reach of marriage ties between neighbouring places on foot, and how many times farther people go to a known place when no neighbour has anyone. */
+  /** Reach of marriage ties between neighbouring places on foot, and how many times farther people go to a known place when no neighbour suits. */
   marriageRangeKm: 160, farther: 3,
   /** Seasons of mourning before remarriage. */
   mourning: 5,
@@ -241,23 +241,25 @@ export function courtship(ctx: SimContext, rng: Rng, singles: Singles, delay: (s
     const looking = rng.shuffle(women.filter(willing))
     if (looking.length === 0) continue
     const atHome = (singles.men[s.id] ?? []).filter(willing)
-    const unmatched: number[] = []
-    for (const her of looking) {
+    let unmatched = looking.filter((her) => {
       const him = choose(ctx, rng, her, atHome, 0)
       if (him >= 0) marry(ctx, her, him)
-      else unmatched.push(her)
-    }
-    if (unmatched.length === 0 || s.besiegedBy !== 0) continue
-    const suitorsIn = (places: Settlement[]): number[] => places.flatMap((o) => (singles.men[o.id] ?? []).filter(willing))
-    let abroad = suitorsIn(neighbours(ctx, s, settlements))
-    if (abroad.length === 0) abroad = suitorsIn(neighbours(ctx, s, settlements, TUNE.farther).filter((o) => knows(ctx.w, mapOf(ctx.w, s), o.cell)))
-    if (abroad.length === 0) continue
-    for (const her of unmatched) {
-      const him = choose(ctx, rng, her, abroad, 0.1)
-      if (him < 0) continue
-      marry(ctx, her, him, `${p.given[her]} had found no suitable partner in ${s.name}, and ${ctx.w.settlements.must(p.settlement[him]!).name} was the nearest place with an unmarried man who suited her.`)
-      const leaving = mover(ctx, her, him)
-      moveHousehold(ctx, leaving, p.settlement[leaving === her ? him : her]!)
+      return him < 0
+    })
+    if (s.besiegedBy !== 0) continue
+    // Those left over look among the neighbours, then farther away in places their people know.
+    for (const range of [1, TUNE.farther]) {
+      if (unmatched.length === 0) break
+      const places = neighbours(ctx, s, settlements, range)
+      const abroad = (range === 1 ? places : places.filter((o) => knows(ctx.w, mapOf(ctx.w, s), o.cell))).flatMap((o) => (singles.men[o.id] ?? []).filter(willing))
+      unmatched = unmatched.filter((her) => {
+        const him = choose(ctx, rng, her, abroad, 0.1)
+        if (him < 0) return true
+        marry(ctx, her, him, `${p.given[her]} had found no suitable partner in ${s.name}, and ${p.given[him]} was free to marry in ${ctx.w.settlements.must(p.settlement[him]!).name}.`)
+        const leaving = mover(ctx, her, him)
+        moveHousehold(ctx, leaving, p.settlement[leaving === her ? him : her]!)
+        return false
+      })
     }
   }
 }

@@ -49,7 +49,7 @@ void main() {
     // A slow pulse runs from the old home to the new one.
     float head = fract(uTime * 0.09 + vPhase), pulse = exp(-pow((vAlong - head) * 9.0, 2.0));
     ink *= max(groundStripe(run, vLod + 2.6, 0.4), smoothstep(0.3, 0.9, pulse));
-    alpha *= smoothstep(0.0, 0.2, vAlong) * (0.5 + pulse * 0.9); color *= 1.0 + pulse * 0.6;
+    alpha *= smoothstep(0.0, 0.2, vAlong) * (0.5 + pulse * 0.9); color *= 1.0 + pulse * 0.15;
   } else if (vStyle == ${MARCH}.0) {
     float t = run - vSide * sign(vSide) * exp2(vLod) * 0.9 - uTime * exp2(floor(vLod + 3.6)) * 0.35;
     ink *= groundStripe(t, vLod + 3.6, 0.62);

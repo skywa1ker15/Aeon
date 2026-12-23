@@ -21,8 +21,10 @@ export function Lookup<T>({ find, missing, children }: { find: (w: World) => T |
 export function useEvents(w: World, rev: number): HistoricalEvent[] {
   const events = useStore((s) => s.events)
   return useMemo(() => {
-    const seen = new Set(events.map((e) => e.id))
-    const extra = [...w.history.recent, ...w.history.pending].filter((e) => !seen.has(e.id) && seen.add(e.id))
+    // The store keeps events in id order, so a binary search avoids indexing all of them again.
+    const loaded = (id: number): boolean => { let a = 0, b = events.length - 1; while (a <= b) { const m = (a + b) >> 1, x = events[m]!.id; if (x === id) return true; if (x < id) a = m + 1; else b = m - 1 } return false }
+    const seen = new Set<number>()
+    const extra = [...w.history.recent, ...w.history.pending].filter((e) => !seen.has(e.id) && !loaded(e.id) && seen.add(e.id))
     return extra.length === 0 ? events : [...events, ...extra].sort((a, b) => a.id - b.id)
   }, [events, w, rev])
 }
@@ -224,7 +226,7 @@ export function Lineage({ items, id, kind, now, alone, sizeOf }: { items: readon
   const tree = useMemo(() => {
     const byId = new Map(items.map((x) => [x.id, x]))
     const kids = new Map<number, Branch[]>()
-    for (const x of items) if (byId.has(x.parentId)) kids.set(x.parentId, [...(kids.get(x.parentId) ?? []), x])
+    for (const x of items) if (byId.has(x.parentId)) { const xs = kids.get(x.parentId); if (xs) xs.push(x); else kids.set(x.parentId, [x]) }
     const line = new Set<number>()
     let root = byId.get(id)!
     for (let x: Branch | undefined = root; x && !line.has(x.id); x = byId.get(x.parentId)) { line.add(x.id); root = x }

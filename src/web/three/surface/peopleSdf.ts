@@ -94,14 +94,21 @@ export function gradient(f: Field, x: number, y: number, z: number, out: number[
   return f(x, y, z)
 }
 
+/** Work done in small steps, so that a frame can stop in between. */
+export type Steps<T> = Generator<void, T>
+export function finish<T>(g: Steps<T>): T { for (;;) { const r = g.next(); if (r.done) return r.value } }
+
 /** Meshes the zero level of `f` on the given grid lines. Open where the surface leaves the box. */
-export function surfaceNets(f: Field, xs: number[], ys: number[], zs: number[]): Shell {
+export function* surfaceNets(f: Field, xs: number[], ys: number[], zs: number[]): Steps<Shell> {
   const nx = xs.length, ny = ys.length, nz = zs.length, at = (i: number, j: number, k: number): number => i + nx * (j + ny * k)
   const v = new Float32Array(nx * ny * nz)
-  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) v[at(i, j, k)] = f(xs[i]!, ys[j]!, zs[k]!)
+  for (let k = 0; k < nz; k++) {
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) v[at(i, j, k)] = f(xs[i]!, ys[j]!, zs[k]!)
+    if (k % 3 === 0) yield
+  }
   const cell = new Int32Array(nx * ny * nz).fill(-1)
   const out = emptyShell(), g = [0, 0, 0]
-  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+  for (let k = 0; k < nz - 1; k++, yield) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
     let sx = 0, sy = 0, sz = 0, n = 0
     const edge = (a: number, b: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number): void => {
       const va = v[a]!, vb = v[b]!

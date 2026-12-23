@@ -1,4 +1,4 @@
-/** What a place does to infection: sanitation, crowding, climate, healers, medicine, vaccination and personal resistance. */
+/** What places and bodies do to infection: sanitation, crowding, climate, healers, medicine and personal resistance. */
 import { BUILDINGS, GENOME_BYTES, GOODS, MODS, N_IMMUNITIES, N_NEEDS, NEEDS, OCCUPATIONS } from '../../constants.ts'
 import type { Law } from '../../constants.ts'
 import { clamp, clamp01 } from '../../core/dmath.ts'
@@ -7,7 +7,7 @@ import type { Disease, Settlement, SimContext, World } from '../../types.ts'
 import { takeStock } from '../economy.ts'
 import { hereditaryConditions, hereditaryRisk, infectionResistance } from '../genetics.ts'
 import { hasTech } from '../technology.ts'
-import { called, isSlow, LIFELONG } from './strain.ts'
+import { LIFELONG } from './strain.ts'
 import type { Route } from './strain.ts'
 
 const WELL = BUILDINGS.indexOf('well'), AQUEDUCT = BUILDINGS.indexOf('aqueduct'), HOSPITAL = BUILDINGS.indexOf('hospital')
@@ -136,46 +136,5 @@ export function yearlyBodies(ctx: SimContext, s: Settlement, rows: number[]): vo
     if (loss < 0.15) continue
     p.health[row] = Math.min(p.health[row]!, 1 - 0.7 * loss)
     if (rng.chance((1.2 * Math.max(0, loss - 0.35) * w.config.rates.mortality) / Math.max(1, s.mods[M_MEDICINE]!))) ctx.kill(row, 'hereditary illness', { detail: `${hereditaryConditions(genome)[0]}, inherited from both parents` })
-  }
-}
-
-/** Diseases worth protecting against, most threatening first. Four at most, so immune memory is not crowded out. */
-export function vaccineTargets(w: World): Disease[] {
-  const threat = (d: Disease): number => d.lethality * d.contagion * (d.cases > 0 ? 2 : 1)
-  return w.diseases.filter((d) => d.extinctTick < 0 && d.totalDeaths >= 5 && d.immunity >= 16).sort((a, b) => threat(b) - threat(a) || a.id - b.id).slice(0, 4)
-}
-
-/** One yearly campaign: healers protect as many healthy residents as they can reach against the worst uncovered threat. */
-export function vaccinate(ctx: SimContext, s: Settlement, rows: number[], targets: Disease[]): void {
-  const { w } = ctx, p = w.people
-  const modern = hasTech(s, 'vaccines')
-  if (!modern && !hasTech(s, 'inoculation')) return
-  const law = hasLaw(w, s, 'public_health')
-  const capacity = Math.floor(s.labor[HEALER]! * (modern ? 90 : 25) * (law ? 2 : 1) + (modern && law ? rows.length * 0.2 : 0))
-  if (capacity < 1) return
-  for (const d of targets) {
-    // Inoculation with live matter only works for one-time infections that pass from person to person.
-    if (!modern && (isSlow(d) || d.immunity < 40 || (d.transmission !== 'air' && d.transmission !== 'contact'))) continue
-    const open = rows.filter((r) => p.infection[r] === 0 && !p.dead[r] && !isImmune(w, r, d.id))
-    if (open.length < Math.max(2, rows.length * 0.12)) continue
-    const rng = ctx.rng(`health:vaccinate:${s.id}`)
-    let done = 0
-    for (const r of rng.shuffle(open).slice(0, capacity)) {
-      // Old-style inoculation gives a real, usually mild, infection now and then.
-      if (!modern && rng.chance(0.01)) { p.infection[r] = d.id; p.infectedTick[r] = ctx.tick } else immunise(w, r, d.id)
-      done++
-    }
-    const pioneer = !d.vaccinated, civ = w.civs.get(s.civId), who = civ?.name ?? s.name, verb = modern ? 'vaccinating' : 'inoculating'
-    d.vaccinated = (d.vaccinated ?? 0) + done
-    // One entry per people and disease; independent settlements that follow a known example only add a line to it.
-    if (!civ && !pioneer) { ctx.consequence(d.eventId, `${who} began ${verb} against it.`); return }
-    ctx.emit({
-      type: 'medicine', importance: pioneer ? 2 : 1, title: `${who} begins ${verb} against ${called(d)}`,
-      description: `Healers in ${s.name} protected ${done} of ${rows.length} residents against ${called(d)}, which had killed ${d.totalDeaths} people since year ${Math.floor(d.emergedTick / 4)}.`,
-      cause: `${s.name} knows how to ${modern ? 'make vaccines' : 'inoculate'} and ${called(d)} remains a threat${law ? '; a public health law pays for it' : ''}`,
-      causes: [d.eventId], cell: s.cell, settlements: [s.id], civs: [s.civId], consequences: [`${done} people became immune.`], data: { disease: d.id, protected: done },
-      key: `health:vaccine:${s.civId ? `c${s.civId}` : `s${s.id}`}:${d.id}:${modern ? 1 : 0}`, keyYears: 80,
-    })
-    return
   }
 }

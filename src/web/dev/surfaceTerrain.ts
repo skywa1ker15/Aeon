@@ -1,6 +1,6 @@
 /**
  * Contact sheet for the ground: several places and views of one generated world, one frame each.
- *   surfaceTerrain.html?views=at:river,dist:300,az:40,el:8;at:coast,dist:900,hour:18&cols=2&with=surfaceSky&seed=...&level=5&quality=high
+ *   surfaceTerrain.html?views=at:river,dist:300,az:40,el:8;at:coast,dist:900,hour:18&cols=2&with=surfaceSky,surfaceFlora&settle=60&seed=...&level=5&quality=high
  * at: river | coast | lake | alpine | desert | town | wet | cold | a cell number
  * Per view: dist, az, el, hour, x, z, up, season (0..4), rain, snow, fog, cloud, wind, white (snow cover), temp, farmed, fov
  */
@@ -56,8 +56,9 @@ async function main(): Promise<void> {
     weather: { rain: 0, snow: 0, fog: 0.05, wind: 0.35, cloud: 0.25, storm: 0, smoke: 0, ash: 0 }, reducedMotion: false,
   }
   const layers: SurfaceLayer[] = [createSurfaceTerrain()], sun = new THREE.DirectionalLight(0xfff0dc, 3)
-  if (q.get('with') === 'surfaceSky') layers.push((await import('../three/surfaceSky.ts')).createSurfaceSky())
-  else scene.add(sun, new THREE.HemisphereLight(0xbfd4e6, 0x5a5040, 0.9))
+  const extra = (q.get('with') ?? '').split(',').filter(Boolean), files = import.meta.glob('../three/surface*.ts')
+  for (const n of extra) layers.push(((await files[`../three/${n}.ts`]!()) as Record<string, () => SurfaceLayer>)[`createS${n.slice(1)}`]!())
+  if (!extra.includes('surfaceSky')) scene.add(sun, new THREE.HemisphereLight(0xbfd4e6, 0x5a5040, 0.9))
   for (const l of layers) l.init(scene, camera, ctx)
   const info: unknown[] = []
   for (let i = 0; i < views.length; i++) {
@@ -81,6 +82,7 @@ async function main(): Promise<void> {
     camera.updateMatrixWorld()
     // Let everything finish that a visitor would see finish within a second.
     for (let k = 0; k < 2000 && !(k > 3 && field.core.finished()); k++) for (const l of layers) l.update(0.05, ctx, getState())
+    for (let k = Number(q.get('settle') ?? 0); k > 0; k--) for (const l of layers) l.update(0.05, ctx, getState())
     for (let k = 0; k < 80; k++) layers[0]!.update(0.001, ctx, getState())
     const t3 = performance.now(), px = (i % cols) * tw, py = H - (Math.floor(i / cols) + 1) * th
     renderer.setViewport(px, py, tw, th); renderer.setScissor(px, py, tw, th)

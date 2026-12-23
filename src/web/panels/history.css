@@ -85,7 +85,7 @@
 .hist-table thead input { border-bottom: 2px solid var(--side) !important; text-overflow: ellipsis; appearance: textfield }
 .hist-table thead input::-webkit-inner-spin-button { display: none }
 .hist-table thead th:last-child .hist-picker ul { left: auto }
-.hist-years { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2) }
+.hist-years { display: grid; grid-template-columns: 1fr 1fr; align-items: end; gap: var(--s2) }
 .hist-table + .k-note { margin-top: var(--s3) }
 .hist-charts { display: grid; gap: var(--s5); margin-top: var(--s4) }
 .hist-charts figure { margin: 0; min-width: 0 }
@@ -135,6 +135,7 @@
   .hist-text h2 { font-size: 1.5rem }
   .hist-par p { font-size: 1.0938rem; line-height: 1.64 }
   .hist-table thead td { width: 34% }
+  .hist-years { grid-template-columns: minmax(0, 1fr) }
   .hist-table thead th { padding-left: var(--s2) }
 }
 @media (prefers-reduced-motion: reduce) { .hist-par a, .hist-civ path { transition: none } }

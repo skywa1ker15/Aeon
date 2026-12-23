@@ -13,7 +13,7 @@ import type { Place, Quality, SurfaceLayer, ViewContext } from './types.ts'
 
 /** What the sky tells the rest of the scene, at `scene.userData.sky`. Linear colours, updated in place every frame. */
 export interface SkyState {
-  /** Suggested renderer exposure: 1 at noon, more in dim light. Also at `scene.userData.exposure`. */
+  /** Suggested renderer exposure: 1.12 at noon, more in dim light. Also at `scene.userData.exposure`. */
   exposure: number
   /** 0 by day, 1 when stars are out. Use it to light windows and lamps. */
   night: number
@@ -249,7 +249,7 @@ export function createSurfaceSky(): SurfaceLayer {
       air(1, away.r, away.g, away.b, haze)
       air(2, toward.r, toward.g, toward.b, mist)
       air(3, base, 1 / lerp(1500, 240 + 200 * Math.max(blizzard, w.fog), clamp(haze * 1400, 0, 1)), 1 / lerp(13, 7, blizzard), 0.85 * (1 - 0.6 * w.fog))
-      const shade = quality === 'low' || byMoon || struck ? 0 : 0.52 * (1 - over) * smoothstep(w.cloud, 0.06, 0.28) * smoothstep(deg, 3, 12)
+      const shade = quality === 'low' || byMoon || struck ? 0 : 0.44 * (1 - over) * smoothstep(w.cloud, 0.06, 0.28) * smoothstep(deg, 3, 12)
       air(4, driftX, driftZ, 0.78 - 0.5 * w.cloud, shade)
       fog.color.copy(away)
       fog.density = haze + mist * 0.3
@@ -282,8 +282,8 @@ export function createSurfaceSky(): SurfaceLayer {
         tint(b, 1 - 0.25 * warm, 1 - 0.4 * warm, 1 - 0.66 * warm).lerp(c.setRGB(1.55 * l, 0.86 * l, 0.72 * l), 0.5 * (1 - smoothstep(deg, -1, 5)))
       }
       u.uCloudSun.value.multiplyScalar(1 - 0.75 * w.storm)
-      u.uCloudTop.value.copy(airSky).multiplyScalar(0.34 * (1 - 0.35 * w.storm))
-      u.uCloudBase.value.copy(airSky).lerp(c.copy(airSky).setScalar(luma(airSky)), 0.35).multiplyScalar(lerp(0.2, 0.27, over) * (1 - 0.45 * w.storm))
+      u.uCloudTop.value.copy(airSky).multiplyScalar(0.34 * (1 - 0.35 * w.storm) * (1 - 0.22 * w.rain))
+      u.uCloudBase.value.copy(airSky).lerp(c.copy(airSky).setScalar(luma(airSky)), 0.35).multiplyScalar(lerp(0.2, 0.27, over) * (1 - 0.45 * w.storm) * (1 - 0.22 * w.rain))
       c.copy(u.uCloudSun.value).multiplyScalar(0.75).add(u.uCloudTop.value)
       u.uCirrus.value.set(c.r, c.g, c.b, 0.34 * smoothstep(w.cloud, 0.02, 0.35) * (1 - over))
       u.uFlash.value.set(flashDir.x, flashDir.y, flashDir.z, flash * 1.3)
@@ -300,7 +300,7 @@ export function createSurfaceSky(): SurfaceLayer {
       plume.update(ctx.time, wx, wz, key.color, c.copy(airSky).multiplyScalar(1 / Math.PI), key.position, dark)
 
       // ── what others may read
-      sky.exposure = 1 + 0.35 * night + 0.25 * dusk * (1 - night) + 0.12 * over * (1 - night)
+      sky.exposure = 1.12 + 0.25 * night + 0.15 * dusk * (1 - night)
       sky.night = night
       sky.flash = Math.min(1, flash)
       sky.lightDir.copy(key.position)

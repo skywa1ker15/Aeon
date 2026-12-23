@@ -31,7 +31,7 @@ export interface PlanetShape {
   /** Noise offset of this world. */
   seed: [number, number, number]
   /** Per cell, sharpened so that the blended field meets the real value at the cell centre:
-   * height in km (sea floor as -0.3 * sqrt(depth in km)), coast (+ land, - water), ruggedness 0..1. */
+   * height in km (sea floor as -0.3 * sqrt(depth in km)), coast (+ land, - water), ruggedness 0..1 (-3 marks lakes). */
   height: Float32Array
   coast: Float32Array
   rugged: Float32Array
@@ -103,7 +103,7 @@ function build(w: World, key: number): PlanetShape {
     coast[c] = sea ? -Math.min(0.75, 0.48 - km / 9) : p.water[c] === 3 ? -0.52 : Math.min(0.75, 0.48 + km / 8)
   }
   for (let c = 0; c < n; c++) {
-    if (coast[c]! < 0) continue
+    if (coast[c]! < 0) { if (p.water[c] === 3) rugged[c] = -3; continue }
     let lo = height[c]!, hi = lo
     for (let k = 0; k < MAX_NEIGHBORS; k++) { const m = g.neighbors[c * MAX_NEIGHBORS + k]!; if (m >= 0) { const h = Math.max(0, height[m]!); lo = Math.min(lo, h); hi = Math.max(hi, h) } }
     // Slope is what makes ground rugged; great height alone adds a little.
@@ -182,7 +182,7 @@ function coastAt(o: PlanetShape, x: number, y: number, z: number, s: number): nu
     a *= 0.62
   }
   // Free to wander between cells, held back near their centres so every cell stays on its true side.
-  const reach = 0.95 - 0.57 * smooth(0.12, 0.44, Math.abs(s))
+  const reach = 0.95 - 0.67 * smooth(0.12, 0.44, Math.abs(s))
   return s + Math.max(-1, Math.min(1, sum)) * reach
 }
 /** Mountain ridges and valleys, about -0.75..1. Mirrors GLSL ridges. */
@@ -203,9 +203,9 @@ function ridges(o: PlanetShape, x: number, y: number, z: number): number {
 function surface(o: PlanetShape, x: number, y: number, z: number): number {
   sampleField(o, x, y, z)
   const { h, s, r } = field
-  const c = coastAt(o, x, y, z, s)
-  let km = Math.max(h, 0)
-  if (c > 0) km = Math.max(0.006, km + (0.03 + 0.75 * r) * ridges(o, x, y, z) * smooth(0.02, 0.55, c))
+  const c = coastAt(o, x, y, z, s), lake = smooth(-0.05, -0.4, r)
+  let km = Math.max(h, 0) * (lake + (1 - lake) * smooth(0, 0.16, c))
+  if (c > 0) km = Math.max(0.006, km + (0.03 + 0.75 * Math.max(r, 0)) * ridges(o, x, y, z) * smooth(0.02, 0.55, c))
   return 1 + km * o.scale
 }
 
@@ -233,7 +233,7 @@ ${GLSL_NOISE}
 float coastAt(vec3 n, float s) {
   vec3 p = n * (0.62 / uSpacing) + uSeed; float a = 0.85, sum = 0.0;
   for (int i = 0; i < ${COAST_OCTAVES}; i++) { sum += a * noise(p).x; p = TURN * p * 2.13; a *= 0.62; }
-  return s + clamp(sum, -1.0, 1.0) * (0.95 - 0.57 * smoothstep(0.12, 0.44, abs(s)));
+  return s + clamp(sum, -1.0, 1.0) * (0.95 - 0.67 * smoothstep(0.12, 0.44, abs(s)));
 }
 float ridges(vec3 n) {
   vec3 p = n * ${f(RIDGE_SCALE)} + uSeed.yzx; float a = 0.5, keep = 1.0, sum = 0.0;

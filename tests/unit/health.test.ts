@@ -3,7 +3,8 @@ import { BUILDINGS, GOODS, MODS, N_IMMUNITIES, OCCUPATIONS, TECH_INDEX } from '.
 import { bitSet } from '../../src/sim/core/bitset.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import { createDisease, eradicateDisease, healthSystem, introduceDisease } from '../../src/sim/systems/health.ts'
-import { careAt, sanitationTarget, vaccinate } from '../../src/sim/systems/health/care.ts'
+import { vaccinate } from '../../src/sim/systems/health/campaigns.ts'
+import { careAt, sanitationTarget } from '../../src/sim/systems/health/care.ts'
 import { exposureOf } from '../../src/sim/systems/health/emergence.ts'
 import type { DiseaseOptions } from '../../src/sim/systems/health/strain.ts'
 import type { Disease, SimContext, World } from '../../src/sim/types.ts'
@@ -179,7 +180,6 @@ describe('health: conditions and medicine', () => {
     const s = w.settlements.must(1)
     bitSet(s.known, TECH_INDEX.vaccines)
     s.labor[HEALER] = 10
-    d.totalCases = 40
     const ctx = createContext(w)
     vaccinate(ctx, s, ctx.residents(1), [d])
     expect(d.vaccinated).toBe(299)

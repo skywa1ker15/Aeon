@@ -75,10 +75,10 @@ ${GLSL_SHAPE}
 void main() {
   vec3 n = normalize(vP);
   vec4 f = texture(tField, n); f.rgb /= f.a;
-  float c = coastAt(n, f.y), rd = ridges(n), km = max(f.x, 0.0);
-  float land = max(0.006, km + (0.03 + 0.75 * f.z) * rd * smoothstep(0.02, 0.55, c));
-  // Lakes are the only water whose bed is stored above the sea; they get a depth of their own.
-  float sea = min(f.x, 0.0) / 0.3, depth = max(sea * sea * (1.0 + 0.35 * rd), 0.045 + 0.22 * smoothstep(0.0, 0.05, f.x) * smoothstep(-0.25, -0.45, f.y)) * smoothstep(0.0, -0.32, c);
+  // The sea is flat and its shores rise from zero; lakes keep the height of their surroundings.
+  float c = coastAt(n, f.y), rd = ridges(n), lake = (1.0 - smoothstep(-0.4, -0.05, f.z)), km = max(f.x, 0.0) * mix(smoothstep(0.0, 0.16, c), 1.0, lake);
+  float land = max(0.006, km + (0.03 + 0.75 * max(f.z, 0.0)) * rd * smoothstep(0.02, 0.55, c));
+  float sea = min(f.x, 0.0) / 0.3, depth = (sea * sea * (1.0 + 0.35 * rd) + 0.045 + 0.22 * lake) * (1.0 - smoothstep(-0.32, 0.0, c));
   gl_FragColor = vec4((c > 0.0 ? land : km) * uScale, c, rd, depth);
 }`
 /** rgb = slope vector along the ground (height gained per unit of travel), a = ruggedness. */
@@ -90,7 +90,7 @@ void main() {
   vec3 x = normalize(abs(n.y) < 0.9 ? cross(vec3(0, 1, 0), n) : cross(vec3(1, 0, 0), n)), y = cross(n, x);
   float e = uTexel, l = texture(tForm, n - x * e).r, r = texture(tForm, n + x * e).r, d = texture(tForm, n - y * e).r, u = texture(tForm, n + y * e).r;
   vec4 f = texture(tField, n);
-  gl_FragColor = vec4((x * (r - l) + y * (u - d)) / (2.0 * e), f.z / f.a);
+  gl_FragColor = vec4((x * (r - l) + y * (u - d)) / (2.0 * e), max(f.z, 0.0) / f.a);
 }`
 
 const ADDITIVE = {

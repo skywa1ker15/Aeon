@@ -12,6 +12,8 @@ const SWITCHES: [keyof Omit<Overlays, 'climate'>, string][] = [
 const GROUND: [Overlays['climate'], string][] = [['none', 'Natural'], ['temperature', 'Temperature'], ['rain', 'Rainfall'], ['biome', 'Biome'], ['vegetation', 'Plant cover']]
 const QUALITY: [AppState['quality'], string][] = [['auto', 'Automatic'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]
 
+const KEYS = [['/', 'Search'], ['Esc', 'Close what is open'], ['Arrows', 'Turn the planet'], ['+ −', 'Zoom'], ['Enter', 'Go down to the ground'], ['V', 'Stand at street level'], ['Home', 'Rise back to orbit']] as const
+
 /** What is drawn on the planet. */
 export function LayerControls() {
   const overlays = useStore((s) => s.overlays)
@@ -45,7 +47,7 @@ export function SettingControls() {
       <Choices legend="Drawing quality" name="quality" options={QUALITY} value={quality} onChange={(q) => { setState({ quality: q }); writePref('quality', q) }} />
       <div className="sh-set sh-keys">
         <p className="sh-legend">Keys</p>
-        <dl><dt><kbd>/</kbd></dt><dd>Search</dd><dt><kbd>Esc</kbd></dt><dd>Close what is open</dd></dl>
+        <dl>{KEYS.map(([key, what]) => [<dt key={key}><kbd>{key}</kbd></dt>, <dd key={what}>{what}</dd>])}</dl>
       </div>
     </>
   )

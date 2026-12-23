@@ -101,7 +101,7 @@ export function gatherPlants(t: Turn, spare: number): void {
   make(t, O.forager, G.food, taken)
 }
 
-/** 0..1 how well crops do in a cell this season. Rivers and lakes water irrigated fields through a dry spell. */
+/** 0..1 how well crops do in a cell this season. A river waters irrigated fields through a dry spell. */
 function cropGrowth(season: Season, c: number, irrigated: boolean): number {
   const w = season.ctx.w, p = w.planet, temp = p.temp[c] / 100
   const warmth = clamp01((temp - 2) / 14) * clamp01((44 - temp) / 11)
@@ -126,10 +126,9 @@ export function farm(t: Turn, spare: number): void {
   const wanted = farmers * fieldPerFarmer(t)
   // Each harvest wears the soil toward a poor but stable state.
   const wear = 0.0018 * (t.know.fertilizer ? 0.15 : t.know.crop_rotation ? 0.35 : 1)
-  let hands = wanted, food = 0, open = 0
+  let hands = wanted, food = 0
   for (let i = 0; i < near.length && hands > 0; i++) {
     const c = near[i], used = season.worked.get(c) ?? 0, free = p.farmed[c] - used
-    open += Math.max(0, free)
     if (free <= 0) continue
     // Fields a day away cost part of the work in walking.
     const worked = Math.min(free, hands * (i ? 0.75 : 1))

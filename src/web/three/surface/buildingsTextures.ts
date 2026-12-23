@@ -94,7 +94,8 @@ function paint(anisotropy: number): THREE.DataArrayTexture {
       let hh = 0, b = 1, m = 0
       switch (name) {
         case 'daub': { const crack = 1 - step(0, 0.016, Math.abs(at(soft, x * 2, y * 2) - 0.5)); hh = n * 1.4 + g * 0.5 - crack * 0.5; b = 0.8 + n * 0.25 + g * 0.18 - crack * 0.22; m = step(0.55, 0.8, st); break }
-        case 'mudbrick': { bond(tones, x, y, 6, 16, q); const e = step(0.4, 3.4, q.e + (g - 0.5) * 3); hh = e * 0.8 + g * 0.5 + n * 0.4; b = 0.74 + q.t * 0.22 + g * 0.24; m = 1 - e; break }
+        case 'mudbrick': { bond(tones, x, y, 6, 16, q); // Mud render over most of it; the bricks show where rain has taken the render off.
+          const bare = step(0.5, 0.62, at(soft, x + 60, y + 170) + (g - 0.5) * 0.2), e = step(0.4, 3.4, q.e + (g - 0.5) * 3); hh = (e * 0.9 - 0.7) * bare + g * 0.4 + n * 0.8; b = 0.82 + n * 0.22 + g * 0.16 + (q.t * 0.16 - 0.12) * bare; m = (1 - e) * bare; break }
         case 'planks': { const c = Math.floor((x / S) * 10), w = S / 10, e = Math.min(x - c * w, (c + 1) * w - x), t = tones[c * 13]!, gap = step(0.3, 1.8, e); hh = gap * 1.1 + at(fibreV, x + c * 37, y + c * 61) * 0.6; b = (0.66 + t * 0.34 + at(fibreV, x + c * 37, y + c * 61) * 0.34) * (0.42 + gap * 0.58); m = step(0.6, 0.85, n); break }
         case 'logs': { const w = S / 8, r = (y % w) / w, t = tones[Math.floor(y / w) * 17]!, c = Math.sqrt(Math.max(0, 1 - (r * 2 - 1) ** 2)); hh = c * 2 + fh * 0.4; b = (0.72 + t * 0.26 + fh * 0.32) * (0.4 + c * 0.62); m = 1 - step(0.16, 0.42, c); break }
         case 'rubble': { const e = step(0.02, 0.2, stones.edge[i]! + (g - 0.5) * 0.08); hh = Math.min(1, stones.edge[i]! * 1.9) + g * 0.3; b = 0.62 + stones.tone[i]! * 0.42 + g * 0.22 + n * 0.12; m = 1 - e; break }
