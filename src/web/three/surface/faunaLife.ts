@@ -165,7 +165,7 @@ export class FaunaLife {
         if (!this.free(b.x, b.z, false) && !at.pool) { b.x = at.x; b.z = at.z }
         // A natural first moment: some feed, some watch, some lie.
         const q = rng.next()
-        b.mode = q < 0.62 ? FEED : q < 0.82 || way !== 'herd' ? WATCH : LIE
+        b.mode = q < (way === 'hunter' ? 0.1 : 0.62) ? FEED : q < 0.82 || way !== 'herd' ? WATCH : LIE
         if (b.mode === LIE) b.rest = 1
         g.animals.push(b)
       }
@@ -297,14 +297,14 @@ export class FaunaLife {
       else if (g.mood === 'rest' && lies && way !== 'herd') { a.mode = LIE; a.timer = r.range(20, 50) }
       else if (strayed || q < (small ? 0.4 : way === 'basker' ? 0.08 : 0.3)) { this.spot(g, a); a.mode = STEP; a.timer = small ? r.range(1, 3) : r.range(5, 14) }
       else if (lies && q > 1 - calm * 0.1) { a.mode = LIE; a.timer = r.range(30, 90) }
-      else if (q < 0.45 || way === 'basker') { a.mode = WATCH; a.timer = r.range(2, 7) * (way === 'basker' ? 5 : 1); a.look = r.range(-0.8, 0.8) }
+      else if (q < (way === 'hunter' ? 0.9 : 0.45) || way === 'basker') { a.mode = WATCH; a.timer = r.range(2, 7) * (way === 'basker' ? 5 : 1); a.look = r.range(-0.8, 0.8) }
       else { a.mode = FEED; a.timer = small ? r.range(2, 6) : r.range(6, 18) }
     }
 
     let want = 0
     if (a.mode === RUN) want = dist > 2 ? natural * (small ? 1.4 : 2.7) * (0.88 + a.seed * 0.24) : 0
     else if (a.mode === PROWL) want = dist > 1.2 ? natural * 0.34 : 0
-    else if (a.mode === STEP) { want = dist > 0.35 ? natural * (small ? 1.5 : dist > 25 ? 1.05 : 0.38) * (0.85 + a.seed * 0.3) : 0; if (want === 0) a.timer = Math.min(a.timer, 0.3) }
+    else if (a.mode === STEP) { want = dist > 0.35 ? natural * (small ? 2.3 : dist > 25 ? 1.05 : 0.38) * (0.85 + a.seed * 0.3) : 0; if (want === 0) a.timer = Math.min(a.timer, 0.3) }
     if (a.rest > 0.25) want = 0
     if (dist > 0.3 && want > 0) a.yaw = turnTo(a.yaw, Math.atan2(dx, dz), dt * (a.mode === RUN ? 3.4 : small ? 7 : 1.7))
     a.v = ease(a.v, want, small ? 9 : a.mode === RUN ? 2.2 : 3, dt)

@@ -16,7 +16,7 @@ import { apprentice, keepRecords, readable, schooling, teach } from './techlearn
 import { refreshMods } from './techmods.ts'
 import { adopt, announce, capital, introduce, listed, newToPeople, pickInventor, placeName, recordFind, recordLoss } from './techrecord.ts'
 import {
-  ADULT, axisOf, DIFFICULTY, discoveryRate, gifts, GRASP, offersOf, prepared, pressures, strongest, supplied, survey, winterOf,
+  ADULT, attempts, axisOf, DIFFICULTY, discoveryRate, gifts, GRASP, offersOf, prepared, pressures, strongest, supplied, survey, winterOf,
 } from './techrules.ts'
 import type { Search, Setting, Survey } from './techrules.ts'
 import { exchange, linksOf, lookAround, spy } from './techspread.ts'
@@ -119,8 +119,8 @@ function motive(ctx: SimContext, x: Surroundings, s: Settlement, v: Survey, at: 
 function discover(ctx: SimContext, x: Surroundings, s: Settlement, v: Survey, links: Link[], can: Uint32Array, at: Setting, rng: Rng): void {
   const { w } = ctx
   let society = at.civ ? Math.max(at.civ.population, s.population) : s.population
-  if (!at.civ) for (const l of links) society += 0.5 * l.to.population
-  const q: Search = { effort: v.effort, adults: v.adults, research: s.mods[RESEARCH] * (s.hungerSeasons > 4 ? 0.6 : 1), society, contacts: links.length, gravity: w.rules.gravity, rate: w.config.rates.discovery }
+  for (const l of links) if (!at.civ || l.to.civId !== at.civ.id) society += 0.5 * l.to.population
+  const q: Search = { settled: !s.mobile, effort: v.effort, readers: v.readers, research: s.mods[RESEARCH] * (s.hungerSeasons > 4 ? 0.6 : 1), society, contacts: links.length, gravity: w.rules.gravity, rate: w.config.rates.discovery }
   const level = pressures(w, s, v, at)
   const options: number[] = [], rates: number[] = []
   let total = 0
@@ -132,8 +132,8 @@ function discover(ctx: SimContext, x: Surroundings, s: Settlement, v: Survey, li
   const tech = options[rng.weighted(rates)], d = TECH_DEFS[tech]
   const row = pickInventor(ctx, v.rows, tech, rng)
   if (row < 0) return
-  const need = strongest(tech, level), luck = (d.accident ?? 0) * 0.5 * v.adults
-  const accident = rng.chance(luck / (luck + q.effort * q.research * (0.35 + 1.9 * level[need])))
+  const need = strongest(tech, level), { meant, luck } = attempts(tech, level[need], q)
+  const accident = rng.chance(luck / (luck + meant))
   // A pressure too weak to notice explains nothing; then it was the person.
   const drive: Pressure = level[need] < 0.15 ? 'curiosity' : PRESSURES[need]
   const why = motive(ctx, x, s, v, at, drive, row)
@@ -151,7 +151,7 @@ function live(ctx: SimContext, x: Surroundings, s: Settlement): void {
   const v = survey(ctx, s)
   reconcile(ctx, x, s, v, ctx.tick - s.foundedTick < 8 || v.rows.length === 0)
   if (v.adults === 0) { refreshMods(ctx, s, civ); return }
-  teach(ctx, s, v, schooling(s, civ, v.literate), rng)
+  teach(ctx, s, v, schooling(s, civ, v), rng)
   apprentice(ctx, v, rng)
 
   const burnt = keepRecords(s, v, rng)

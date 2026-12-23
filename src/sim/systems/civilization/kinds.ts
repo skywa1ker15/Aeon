@@ -7,7 +7,7 @@ import { fmt, headcount, isTownlike, kindName, listing, plural, recentCause } fr
 const CROWNED: readonly GovernmentKind[] = ['monarchy', 'autocracy', 'theocracy', 'military_rule']
 const LOOSE: readonly GovernmentKind[] = ['tribal_council', 'federation', 'anarchy']
 
-export interface Shape { people: number; places: number; peoples: number; biggest: Settlement | undefined; written: boolean; administered: boolean }
+export interface Shape { people: number; places: number; peoples: number; biggest: Settlement | undefined; written: boolean; administered: boolean; /** Share of the people in permanent places. */ settled: number }
 export function shapeOf(civ: Civ, list: readonly Settlement[]): Shape {
   const people = headcount(list)
   const byCulture = new Map<number, number>()
@@ -16,7 +16,7 @@ export function shapeOf(civ: Civ, list: readonly Settlement[]): Shape {
   for (const n of byCulture.values()) if (n >= people * 0.05) peoples++
   const written = hasTech(civ, 'writing')
   return {
-    people, places: list.length, peoples, written,
+    people, places: list.length, peoples, written, settled: people ? headcount(list.filter((s) => !s.mobile)) / people : 0,
     administered: written && (hasTech(civ, 'bureaucracy') || hasTech(civ, 'law_codes')),
     biggest: list.reduce<Settlement | undefined>((a, b) => (a && a.population >= b.population ? a : b), undefined),
   }
@@ -28,7 +28,7 @@ const FORMS: readonly [CivKind, (x: Shape, gov: GovernmentKind, ease: number) =>
   ['league', (_, gov) => gov === 'federation'],
   ['empire', (x, gov, ease) => x.peoples >= (ease < 1 ? 2 : 3) && x.places >= 7 * ease && x.people >= 800 * ease && x.written && !LOOSE.includes(gov)],
   ['state', (x, gov, ease) => x.administered && x.places >= 2 && x.people >= 450 * ease && !LOOSE.includes(gov)],
-  ['kingdom', (x, gov, ease) => CROWNED.includes(gov) && x.places >= 3 * ease && x.people >= 300 * ease],
+  ['kingdom', (x, gov, ease) => CROWNED.includes(gov) && x.settled >= 0.5 * ease && x.places >= 3 * ease && x.people >= 300 * ease],
   ['city_state', (x, _, ease) => x.places === 1 && x.people >= 180 * ease && x.biggest !== undefined && isTownlike(x.biggest)],
   ['chiefdom', (x, gov, ease) => x.people >= (gov === 'tribal_council' ? 220 : 120) * ease],
 ]

@@ -1,7 +1,7 @@
 /** Life on the move: where bands go, when they settle, when groups split off and when the last few join others. */
-import { BUILDINGS, MODS } from '../constants.ts'
+import { BUILDINGS, CULTURE_AXES, MODS } from '../constants.ts'
 import { clamp01, rateToChance } from '../core/dmath.ts'
-import { cellSizeKm, distanceKm, isLand } from '../core/geo.ts'
+import { cellSizeKm, distanceKm, isCoastal, isLand } from '../core/geo.ts'
 import { cellAngle, findPath, MAX_NEIGHBORS } from '../core/grid.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Settlement, SimContext } from '../types.ts'
@@ -10,17 +10,21 @@ import { languageDistance } from './language.ts'
 import { endSettlement, eventTitle, foundSettlement, kinGroup, kmText, moveSettlement, people, relocate, reuseRuin, ruinAt, shareStock, yearText } from './settlements-records.ts'
 import { bandValue, crossesSea, fishing, has, inContact, isFree, nearestFree, neighboursAt, reachKm, searchAround, seaRangeKm, siteScore, withinKm } from './settlements-sites.ts'
 import type { Scratch } from './settlements-sites.ts'
-import { civicKinds } from './settlements-buildings.ts'
+import { squeeze } from './settlements-size.ts'
 import { refreshMods } from './technology.ts'
 
-const LAND_TRAVEL = MODS.indexOf('land_travel')
+const LAND_TRAVEL = MODS.indexOf('land_travel'), OPENNESS = CULTURE_AXES.indexOf('openness')
 const HUT = BUILDINGS.indexOf('hut'), HEARTH = BUILDINGS.indexOf('hearth')
-/** A band larger than this struggles to feed itself from one camp and to settle quarrels by talking. */
-const BAND_LIMIT = 48
 /** Smallest group that starts a place of its own. */
 export const MIN_GROUP = 12
 /** A permanent daughter settlement needs more hands than a band, and a parent that can spare them. */
 const MIN_COLONY = 22, MIN_PARENT = 70
+/** Daughter villages stay within this many cells of home, where kin and help are a day or two away. */
+const NEARBY = 5
+/** Yearly chance that young families without good fields of their own leave a village for free land, and what inequality adds. */
+const LAND_HUNGER = 0.006, LANDLESS = 0.025
+/** Share of founding groups that look over the horizon first, among a people of average openness. */
+const PIONEERS = 0.14
 
 /** One season of a band: walk toward a goal, step to a better neighbouring cell, or stay. */
 export function roam(ctx: SimContext, x: Scratch, s: Settlement): void {
@@ -206,17 +210,14 @@ export function maybeUnsettle(ctx: SimContext, s: Settlement, rng: Rng): boolean
   return true
 }
 
-/** How many people live together before quarrels, distance to fields and firewood push groups out. */
-const crowdLimit = (s: Settlement): number =>
-  s.mobile ? BAND_LIMIT : (s.civId ? 240 : 150) + 160 * civicKinds(s)
-
 /** Yearly: a crowded or underfed community may lose a group of related families, who start a place of their own. */
 export function maybeSplit(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng): Settlement | null {
   const { w } = ctx
   if (s.population < (s.mobile ? 2 * MIN_GROUP + 4 : MIN_PARENT) || s.besiegedBy || s.destCell >= 0) return null
-  const over = Math.max(0, s.population / crowdLimit(s) - 1)
+  const over = Math.max(0, squeeze(ctx, x, s))
   const underfed = s.population > (s.mobile ? 34 : MIN_PARENT) ? Math.max(0, 0.95 - s.foodSecurity) : 0
-  const rate = (1.6 * Math.min(2, over) + 0.7 * underfed + (s.mobile ? 0 : 0.1 * Math.max(0, 0.6 - s.housing) + 0.1 * Math.max(0, s.unrest - 0.4))) * w.config.rates.migration
+  const landless = LAND_HUNGER + LANDLESS * Math.max(0, s.inequality - 0.3)
+  const rate = (1.6 * Math.min(2, over) + 0.7 * underfed + (s.mobile ? 0 : landless + 0.1 * Math.max(0, 0.6 - s.housing) + 0.1 * Math.max(0, s.unrest - 0.4))) * w.config.rates.migration
   if (!rng.chance(rateToChance(rate, 1))) return null
   const cell = s.mobile ? campNearby(ctx, x, s) : colonySite(ctx, x, s, rng)
   if (cell < 0) return null
@@ -228,9 +229,10 @@ export function maybeSplit(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng)
   const hardship = underfed > 0.15 ? troubleOf(ctx, s) : 0
   // Without fields or a village behind them, the group lives as a band.
   const mobile = s.mobile || (s.kind === 'camp' && !has(s.known, 'agriculture'))
-  const cause = over > 0 && underfed < 0.15 ? `${s.name} had grown to ${people(s.population)}, more than it could hold together`
+  const cause = over > 0 && underfed < 0.15 ? `${s.name} had grown to ${people(s.population)}, more than its fields and trades could keep together`
     : underfed > 0 ? `Food in ${s.name} covered ${Math.round(s.foodSecurity * 100)} percent of the need of its ${people(s.population)}`
-      : s.unrest > 0.4 ? `Quarrels in ${s.name} had become bitter` : `Homes in ${s.name} had room for only ${Math.round(s.housing * 100)} percent of its people`
+      : s.unrest > 0.4 ? `Quarrels in ${s.name} had become bitter` : s.housing < 0.6 ? `Homes in ${s.name} had room for only ${Math.round(s.housing * 100)} percent of its people`
+        : `Young families in ${s.name} had no good fields of their own${s.inequality > 0.45 ? '; a few households held most of what there was' : ''}`
   const t = foundSettlement(ctx, s, group, cell, { mobile, cause, causes: hardship ? [hardship] : [] })
   if (hardship) ctx.consequence(hardship, `${people(group.length)} left ${s.name} and formed ${t.name}`)
   if (mobile) {
@@ -259,20 +261,27 @@ function campNearby(ctx: SimContext, x: Scratch, s: Settlement): number {
   return best
 }
 
-/** The best known site for a daughter settlement: good land, not too far, room around it, old ruins welcome. */
-export function colonySite(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng, tries = 26, floor = 0.24): number {
+/**
+ * The best known site for a daughter settlement: good land, room around it, old ruins welcome. Most groups stay near home.
+ * A few, and those who find nothing left there, go far beyond it, over the sea when their boats allow.
+ */
+export function colonySite(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng, tries = 14, floor = 0.24): number {
   const { w } = ctx
   const p = w.planet
   const step = cellSizeKm(p)
   const boats = seaRangeKm(s.known)
-  const far = Math.max(reachKm(w, s), Math.min(boats, 450))
-  return searchAround(w, rng, s.cell, tries, 1.6 * step, far, floor, (c) => {
+  const look = (maxKm: number, n: number, toll: number): number => searchAround(w, rng, s.cell, n, 1.6 * step, maxKm, floor, (c) => {
     if (!knows(w, s.mapId, c)) return 0
-    const km = distanceKm(p, s.cell, c)
     const owner = p.owner[c]!
     if (owner !== 0 && owner !== s.civId) return 0
-    return siteScore(w, c, s.known) - 0.12 * (km / far) - Math.min(0.3, neighboursAt(w, c, 0) / 500) - 0.4 * x.danger(c) + (ruinAt(w, c) ? 0.05 : 0)
+    return siteScore(w, c, s.known) - toll * (distanceKm(p, s.cell, c) / maxKm) - Math.min(0.3, neighboursAt(w, c, 0) / 500) - 0.4 * x.danger(c) + (x.ruin(c) ? 0.05 : 0)
   }, (c) => distanceKm(p, s.cell, c) <= boats || !crossesSea(p, s.cell, c))
+  const near = (): number => look(NEARBY * step, tries, 0.1)
+  const far = (): number => look(Math.max(1.5 * reachKm(w, s), isCoastal(p, s.cell) ? Math.min(boats, 900) : 0), 2 * tries, 0.05)
+  const openness = s.folkways?.[OPENNESS] ?? 0.5
+  if (rng.chance(2 * PIONEERS * openness)) { const c = far(); return c >= 0 ? c : near() }
+  const c = near()
+  return c >= 0 ? c : far()
 }
 
 /** Yearly: a handful of people cannot keep a community going; they join the nearest group they can talk to. */

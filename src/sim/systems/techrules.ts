@@ -5,7 +5,7 @@ import {
 import type { Biome, Occupation, Skill, Tech } from '../constants.ts'
 import { BIOMES } from '../constants.ts'
 import { bitSet } from '../core/bitset.ts'
-import { clamp01, exp } from '../core/dmath.ts'
+import { clamp01, exp, pow } from '../core/dmath.ts'
 import { eachNeighbor } from '../core/grid.ts'
 import { hasFreshWater, isCoastal } from '../core/geo.ts'
 import type { Civ, Deposit, Settlement, SimContext, World } from '../types.ts'
@@ -75,6 +75,10 @@ const I = <T extends string>(names: readonly T[], x: T): number => names.indexOf
 const CURIOSITY = I(PERSONALITY, 'curiosity'), COGNITION = I(TRAITS, 'cognition'), CREATIVITY = I(TRAITS, 'creativity')
 const SCHOLARSHIP = I(SKILLS, 'scholarship'), ENGINEERING = I(SKILLS, 'engineering'), CRAFTING = I(SKILLS, 'crafting')
 const SCHOLAR = I(OCCUPATIONS, 'scholar'), ENGINEER = I(OCCUPATIONS, 'engineer')
+/** People whose days go into getting food. */
+const TIED: ReadonlySet<number> = new Set((['forager', 'hunter', 'fisher', 'farmer', 'herder'] as Occupation[]).map((o) => OCCUPATIONS.indexOf(o)))
+/** Share of a reader's talent left for books when they also have to get food. */
+const SPARE_HOURS = 0.25
 /** People count as adults for technology from this age. */
 export const ADULT = 15
 
@@ -90,7 +94,7 @@ export function talent(w: World, r: number): number {
   const p = w.people
   const x = (p.personality[r * N_PERSONALITY + CURIOSITY] + p.traits[r * N_TRAITS + COGNITION] + p.traits[r * N_TRAITS + CREATIVITY]) / 384
   const job = p.occupation[r]
-  return x * x * x * x * (job === SCHOLAR || job === ENGINEER ? 1.5 + (4 * p.skills[r * N_SKILLS + (job === SCHOLAR ? SCHOLARSHIP : ENGINEERING)]) / 255 : 1)
+  return x * x * x * x * (job === SCHOLAR || job === ENGINEER ? 1.2 + (1.8 * p.skills[r * N_SKILLS + (job === SCHOLAR ? SCHOLARSHIP : ENGINEERING)]) / 255 : 1)
 }
 /** Curiosity, inventiveness and quickness of mind, 0..255 each. */
 export const gifts = (w: World, r: number): [number, number, number] =>
@@ -101,8 +105,12 @@ export interface Survey {
   adults: number
   literate: number
   sick: number
+  /** Adults whose days go into getting food. */
+  tied: number
   /** Sum of adult talent. */
   effort: number
+  /** Talent of those who can read, counted in full only where others grow their food: the people who can work on theory. */
+  readers: number
   /** Highest aptitude present. */
   best: number
   /** Technologies held by at least one, two and three adults. */
@@ -113,15 +121,17 @@ export interface Survey {
 /** One pass over the residents. */
 export function survey(ctx: SimContext, s: Settlement): Survey {
   const { w } = ctx, p = w.people
-  const v: Survey = { rows: ctx.residents(s.id), adults: 0, literate: 0, sick: 0, effort: 0, best: 0, once: new Uint32Array(TECH_WORDS), twice: new Uint32Array(TECH_WORDS), thrice: new Uint32Array(TECH_WORDS) }
+  const v: Survey = { rows: ctx.residents(s.id), adults: 0, literate: 0, sick: 0, tied: 0, effort: 0, readers: 0, best: 0, once: new Uint32Array(TECH_WORDS), twice: new Uint32Array(TECH_WORDS), thrice: new Uint32Array(TECH_WORDS) }
   const { once, twice, thrice } = v
   const grown = ctx.tick - ADULT * 4
   for (const r of v.rows) {
     if (p.infection[r]) v.sick++
     if (p.bornTick[r] > grown) continue
     v.adults++
-    if (p.flags[r] & FLAG.literate) v.literate++
-    v.effort += talent(w, r)
+    const gift = talent(w, r), tied = TIED.has(p.occupation[r])
+    v.effort += gift
+    if (tied) v.tied++
+    if (p.flags[r] & FLAG.literate) { v.literate++; v.readers += tied ? gift * SPARE_HOURS : gift }
     const a = aptitude(w, r)
     if (a > v.best) v.best = a
     for (let i = 0; i < TECH_WORDS; i++) {
@@ -203,7 +213,7 @@ export function offersOf(w: World, s: Settlement): number {
   for (const sp of w.species) {
     if (sp.extinctTick >= 0 || sp.marine || !(sp.pop[region] > 10)) continue
     if (sp.domesticable && sp.guild !== 'predator') m |= resourceBit('herd_animals')
-    if (sp.guild === 'predator') m |= resourceBit('wild_predators')
+    if (sp.domesticable && sp.guild === 'predator') m |= resourceBit('wild_predators')
   }
   return m
 }
@@ -247,15 +257,27 @@ export function strongest(tech: number, level: Float64Array): number {
 }
 
 // ───────── pace
-/** Tuned so that a few hundred foragers take centuries to reach farming and a few thousand literate people centuries to reach industry. */
-export const PACE = { base: 0.00003, ease: 0.068, beyond: 3.6 }
+/**
+ * How fast ideas come. The pool of searchers sets the pace, but with four brakes that keep numbers alone from settling it:
+ * harder ideas are exponentially rarer (ease; less steeply once there is a body of theory to work from), theory needs people who read and are free from field work (THEORY, learned),
+ * people who share what they know also repeat each other's attempts (overlap), and better methods help less than in proportion (method).
+ */
+export const PACE = { base: 0.000048, ease: 0.072, beyond: 1.7, theory: 0.45, learned: 4, overlap: 300, method: 0.75 }
 const GRAVITY_BOUND: ReadonlySet<number> = new Set((['flight', 'rocketry', 'satellites', 'space_flight'] as Tech[]).map((t) => TECH_INDEX[t]))
-/** Harder ideas come exponentially more slowly, with a further step between what daily work can teach (38) and what needs a body of theory (60). */
-const EASE = Float64Array.from(TECH_DEFS, (d) => exp(-PACE.ease * d.difficulty - PACE.beyond * clamp01((d.difficulty - 38) / 22)))
+/** Share of the work on an idea that is done with books rather than by hand: none up to what daily work can teach (38), all of it once a body of theory is needed (60). */
+const THEORY = Float64Array.from(TECH_DEFS, (d) => clamp01((d.difficulty - 38) / 22))
+const EASE = Float64Array.from(TECH_DEFS, (d, t) => exp(-PACE.ease * (Math.min(60, d.difficulty) + PACE.theory * Math.max(0, d.difficulty - 60)) - PACE.beyond * THEORY[t]))
+
+const ON_THE_MOVE: ReadonlySet<Skill> = new Set<Skill>(['foraging', 'hunting', 'fishing', 'herding', 'seafaring', 'healing', 'fighting'])
+/** What a band that moves with the seasons can still do towards an idea: everything for simple gear and the skills of the road, ever less for what needs a hearth, a field or an archive that stays put. */
+const ROVING = Float64Array.from(TECH_DEFS, (d) => (ON_THE_MOVE.has(d.skill) ? 1 : 1 - 0.9 * clamp01((d.difficulty - 24) / 14)))
 
 export interface Search {
+  /** Lives in one place all year. */
+  settled: boolean
   effort: number
-  adults: number
+  /** Survey.readers */
+  readers: number
   /** settlement.mods.research */
   research: number
   /** People who share knowledge with each other here. */
@@ -265,11 +287,15 @@ export interface Search {
   gravity: number
   rate: number
 }
+/** Attempts a year at one technology: those someone means to make, and lucky accidents that someone notices. */
+export function attempts(tech: number, need: number, q: Search): { meant: number; luck: number } {
+  const pool = (q.effort * (1 - THEORY[tech]) + PACE.learned * q.readers * THEORY[tech]) * (q.settled ? 1 : ROVING[tech])
+  return { meant: pool * pow(q.research, PACE.method) * (0.35 + 1.9 * need), luck: (TECH_DEFS[tech].accident ?? 0) * 0.5 * pool }
+}
 /** Expected discoveries of one technology per year. */
 export function discoveryRate(tech: number, need: number, q: Search): number {
-  const d = TECH_DEFS[tech]
-  const tries = q.effort * q.research * (0.35 + 1.9 * need) + (d.accident ?? 0) * 0.5 * q.adults
+  const d = TECH_DEFS[tech], { meant, luck } = attempts(tech, need, q)
   const share = d.scale ? Math.min(1, q.society / d.scale) : 1
   const lift = GRAVITY_BOUND.has(tech) ? Math.min(2, (9.81 / Math.max(1, q.gravity)) ** 2) : 1
-  return PACE.base * EASE[tech] * tries * share * Math.sqrt(share) * lift * (1 + 0.08 * Math.min(8, q.contacts)) * q.rate
+  return (PACE.base * EASE[tech] * (meant + luck) * share * Math.sqrt(share) * lift * (1 + 0.08 * Math.min(8, q.contacts)) * q.rate) / Math.sqrt(1 + q.society / PACE.overlap)
 }

@@ -85,8 +85,7 @@ describe('economy', () => {
     expect(a.hungerSeasons).toBe(0)
     expect(b.foodSecurity).toBeLessThan(0.75)
     expect(large.planet.vegetation[b.cell]).toBeLessThan(small.planet.vegetation[a.cell]! - 0.15)
-    const famine = events(large, 'famine')[0]!
-    expect(famine.settlements).toContain(1)
+    const famine = events(large, 'famine').find((e) => e.settlements[0] === 1)!
     expect(famine.cause).toMatch(/120 people lived off land that fed \d+/)
   })
 
@@ -152,6 +151,15 @@ describe('economy', () => {
     }
     expect(gap(1)).toBeGreaterThan(20)
     expect(gap(0)).toBeCloseTo(0)
+  })
+
+  it('uses stone and clay from the first season, because they lie on the surface', () => {
+    const w = world(60, ['fire', 'stone_tools', 'pottery']), s = w.settlements.must(1)
+    const [stone, clay, iron] = (['stone', 'clay', 'iron'] as const).map((kind) => w.planet.deposits.create((id) => ({ id, cell: s.cell, kind, initial: 5000, remaining: 5000, discovered: false })))
+    run(w, 1, FARMERS)
+    expect([stone!.discovered, clay!.discovered, iron!.discovered]).toEqual([true, true, false])
+    expect(s.produced[good('stone')]).toBeGreaterThan(0)
+    expect(stone!.remaining).toBeLessThan(5000)
   })
 
   it('digs metal only from a real deposit and reports when it runs out', () => {

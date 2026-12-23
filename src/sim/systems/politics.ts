@@ -5,16 +5,18 @@ import { ideologicalAffinity } from './ideology.ts'
 import { an, bestForm, cultureAxis, formOf, governmentFit, newGovernment } from './politics/forms.ts'
 import { tendFactions } from './politics/factions.ts'
 import { tendInstitutions } from './politics/institutions.ts'
-import { characterOf, scheduleContest } from './politics/leaders.ts'
+import { characterOf, scheduleContest, TERM_ENDED } from './politics/leaders.ts'
 import { legislate } from './politics/laws.ts'
 import { count, surveyPolity } from './politics/polity.ts'
 import type { Polity } from './politics/polity.ts'
 import { pressPeople, setTaxRate, spendTreasury, updateStanding } from './politics/rule.ts'
 import { replaceDead, succeed, upheave } from './politics/upheaval.ts'
+import { relieveHunger, spendSurplus } from './politics/works.ts'
 import { hasTech } from './technology.ts'
 
 export { holdElection, installLeader, warAppetite } from './politics/leaders.ts'
 export { changeGovernment } from './politics/upheaval.ts'
+export { grantDemands } from './politics/risings.ts'
 export { hasLaw } from './politics/polity.ts'
 
 /** Starting government for a new civ: what suits its culture, size and the knowledge of its people. */
@@ -72,6 +74,7 @@ function governYear(ctx: SimContext, civ: Civ): void {
   const ruler = characterOf(w, civ.leaderId)
   setTaxRate(p, ruler)
   const paid = spendTreasury(ctx, p, ruler)
+  spendSurplus(ctx, p, ruler)
   const fit = governmentFit(p)
   updateStanding(ctx, p, fit[GOVERNMENTS.indexOf(g.kind)]! - bestForm(fit).fit, paid)
   pressPeople(ctx, p)
@@ -90,6 +93,7 @@ export const politicsSystem: System = {
       if (civ.leaderId && !ctx.w.people.isAlive(civ.leaderId)) replaceDead(ctx, civ)
       if (civ.id % 4 === ctx.tick % 4) governYear(ctx, civ)
     }
+    relieveHunger(ctx)
   },
   handlers: {
     /** End of a term: the leadership is decided again by the rule in force. */
@@ -100,7 +104,7 @@ export const politicsSystem: System = {
       const reign = civ.leaders.at(-1)
       const years = reign ? Math.max(1, Math.round((ctx.tick - reign.fromTick) / 4)) : 0
       if (ctx.tick - g.sinceTick < 4) succeed(ctx, civ, 'gave way under the new government', `${civ.name} had just become ${an(formOf(civ).label)}, and its leader had to be chosen anew`, [])
-      else succeed(ctx, civ, 'left office at the end of a term', reign ? `The term of ${reign.name} ended after ${count(years, 'year')}` : `${civ.name} had no leader`, [])
+      else succeed(ctx, civ, TERM_ENDED, reign ? `The term of ${reign.name} ended after ${count(years, 'year')}` : `${civ.name} had no leader`, [])
       if (civ.government.nextContestTick <= ctx.tick) scheduleContest(ctx, civ)
     },
   },

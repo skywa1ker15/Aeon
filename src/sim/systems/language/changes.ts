@@ -1,7 +1,7 @@
 /** Regular sound change: ordered rules that apply to every word of a language at once. */
 import type { Language } from '../../types.ts'
 import type { Rng } from '../../core/rng.ts'
-import { isConsonant, isFront, isLiquid, isNasal, isVowel, refreshInventory, segments, syllableCount, tidy } from './phonology.ts'
+import { canMeet, isConsonant, isFront, isLiquid, isNasal, isVowel, refreshInventory, segments, syllableCount, tidy } from './phonology.ts'
 import { isUnfit } from './taboo.ts'
 
 type Stress = NonNullable<Language['stress']>
@@ -71,7 +71,7 @@ const RULES: readonly Rule[] = [
   { text: 'unstressed final vowels were dropped', rewrite: (s, stress) => (stress !== 'final' && isVowel(s.at(-1)) && isConsonant(s.at(-2)) && isVowel(s.at(-3)) ? s.slice(0, -1) : s), weight: 1.5 },
   { text: 'unstressed vowels between single consonants dropped out', rewrite: (s, stress) => {
     const k = stressed(s, stress)
-    const at = s.findIndex((x, i) => i !== k && i > 1 && isVowel(x) && isConsonant(s[i - 1]) && isVowel(s[i - 2]) && isConsonant(s[i + 1]) && isVowel(s[i + 2]))
+    const at = s.findIndex((x, i) => i !== k && i > 1 && isVowel(x) && isConsonant(s[i - 1]) && isVowel(s[i - 2]) && isConsonant(s[i + 1]) && isVowel(s[i + 2]) && canMeet(s[i - 1], s[i + 1]))
     return at < 0 ? s : [...s.slice(0, at), ...s.slice(at + 1)]
   } },
   { text: 'a vowel grew before s and another consonant', rewrite: (s) => (s[0] === 's' && isConsonant(s[1]) ? ['e', ...s] : s) },

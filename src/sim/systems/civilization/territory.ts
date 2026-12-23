@@ -12,7 +12,7 @@ const MAX_REACH_KM = 320
 
 /** Travel cost in km over flat open ground that a settlement can still hold. */
 export function reachKm(s: Settlement, civ: Civ | undefined): number {
-  const people = 30 + 3 * Math.sqrt(s.population)
+  const people = 20 + 2.2 * Math.sqrt(s.population)
   const roads = (0.8 + 0.2 * mod(s, 'land_travel')) * (0.9 + 0.1 * mod(s, 'communication'))
   const order = civ ? REACH[civ.kind] * (civ.capitalId === s.id ? 1.2 : 1) : 0.6
   return Math.min(MAX_REACH_KM, people * SIZE[s.kind] * roads * order)

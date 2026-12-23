@@ -144,6 +144,28 @@ describe('causes and consequences', () => {
     expect(hardy).toBeGreaterThan(tender * 1.2)
   })
 
+  it('thin air costs fewer children among people adapted to it', () => {
+    const w = bareWorld({ seed: 'heights', size: 400 })
+    const p = w.people, home = w.settlements.must(1), k = TRAITS.indexOf('altitude_adapt'), rows = living(w)
+    const lost = (altitude: number): [number, number] => {
+      w.planet.elevation[home.cell] = altitude
+      const dead: [number, number] = [0, 0]
+      for (let round = 0; round < 40; round++) {
+        for (const r of rows) { p.settlement[r] = home.id; p.health[r] = 1; p.bornTick[r] = w.tick - 2; p.traits.fill(128, r * N_TRAITS, (r + 1) * N_TRAITS); p.traits[r * N_TRAITS + k] = r % 2 ? 235 : 20 }
+        p.needs.fill(225, 0, p.count * N_NEEDS)
+        w.tick++
+        lifecycleSystem.run!(createContext(w))
+        for (const r of rows) if (p.dead[r]) dead[(r % 2) as 0 | 1]++
+        p.dead.fill(0)
+        w.history.pending.length = w.history.pendingDead.length = 0
+      }
+      return dead
+    }
+    const high = lost(4800), low = lost(200)
+    expect(high[0]).toBeGreaterThan(high[1] * 1.15)
+    expect(high[0] + high[1]).toBeGreaterThan((low[0] + low[1]) * 1.3)
+  })
+
   it('medicine and clean living save infants, and farming brings births closer together', () => {
     const try25 = (medicine: number, sanitation: number, farming: boolean): World => {
       const w = bareWorld({ seed: 'ways', size: 200 })

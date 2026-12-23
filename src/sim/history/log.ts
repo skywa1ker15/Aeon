@@ -3,6 +3,8 @@ import { DEATH_CAUSES, N_MEMORIES, N_PERSONALITY, N_SKILLS, N_TRAITS } from '../
 import type { DeathCause } from '../constants.ts'
 
 export const RECENT_LIMIT = 400
+/** Every dedup key is kept at least this long, whatever its span. */
+export const KEY_YEARS = 50
 
 export function emitEvent(w: World, e: EmitInput): number {
   if (!e.cause) throw new Error(`Event "${e.title}" has no cause`)
@@ -13,6 +15,7 @@ export function emitEvent(w: World, e: EmitInput): number {
       return h.recent.findLast((r) => r.data['key'] === e.key)?.id ?? 0
     }
     h.keys[e.key] = w.tick
+    if ((e.keyYears ?? 1) > KEY_YEARS) (h.keysUntil ??= {})[e.key] = w.tick + e.keyYears! * 4
   }
   const event: HistoricalEvent = {
     id: h.nextEventId++, tick: w.tick, type: e.type, importance: e.importance, title: e.title, description: e.description,
@@ -84,5 +87,15 @@ export function killPerson(ctx: SimContext, row: number, cause: DeathCause, opts
   for (const parent of [p.mother[row]!, p.father[row]!]) {
     const r = p.row(parent)
     if (r >= 0 && !p.dead[r]) { p.remember(r, 'death_of_child', -90, w.tick, id); p.stress[r] = Math.min(1, p.stress[r]! + 0.3) }
+  }
+  if (p.children[row]! > 0) {
+    // A native search through one column finds the children of a parent in a few microseconds.
+    const parents = p.sex[row] === 1 ? p.father : p.mother
+    for (let r = parents.indexOf(id); r >= 0 && r < p.count; r = parents.indexOf(id, r + 1)) {
+      if (p.dead[r]) continue
+      const grown = p.ageYears(r, w.tick) >= 14
+      p.remember(r, 'death_of_parent', grown ? -60 : -85, w.tick, id)
+      p.stress[r] = Math.min(1, p.stress[r]! + (grown ? 0.15 : 0.3))
+    }
   }
 }

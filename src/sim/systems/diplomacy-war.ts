@@ -83,24 +83,34 @@ export function motives(ctx: SimContext, sv: Survey, me: Civ, other: Civ, rel: R
   return out.sort((x, y) => y.weight - x.weight)
 }
 
-/** Fighters each side could count on: its own and those of allies, vassals and overlords. */
-export function backing(w: World, sv: Survey, civ: Civ, against: Civ): number {
+/** Fighters each side could count on: its own and those of allies, vassals and overlords. Partners come to a defence far more readily than to an attack. */
+export function backing(w: World, sv: Survey, civ: Civ, against: Civ, attacking = false): number {
   let total = sv.strength.get(civ.id) ?? 0
   for (const ally of sv.civs) {
     if (ally === civ || ally === against) continue
     const bound = treatyBetween(w, civ.id, ally.id, 'alliance') || ally.overlordId === civ.id || civ.overlordId === ally.id
-    if (bound && !treatyBetween(w, ally.id, against.id, 'alliance')) total += sv.strength.get(ally.id)! * 0.6
+    if (bound && !treatyBetween(w, ally.id, against.id, 'alliance')) total += sv.strength.get(ally.id)! * (attacking ? 0.3 : 0.6)
   }
   return total
+}
+
+/** Years after a war until farms, purses and families have recovered enough for the next one to look as easy as the first. */
+const RECOVERY_YEARS = 30
+/** 0 straight after a war .. 1 once a generation has passed since this civ last fought another state. */
+export function recovery(ctx: SimContext, me: Civ): number {
+  let last = -Infinity
+  for (const x of ctx.w.wars) if (x.kind !== 'raid' && x.endTick > last && (x.attackers.includes(me.id) || x.defenders.includes(me.id))) last = x.endTick
+  return clamp01((ctx.tick - last) / (RECOVERY_YEARS * 4))
 }
 
 /** The leader weighs every neighbour and may attack one. Returns the war, if any. */
 export function considerWar(ctx: SimContext, sv: Survey, me: Civ): War | null {
   const { w } = ctx
   const will = warAppetite(ctx, me)
-  if (will < 0.2 || me.warWeariness > 0.5 || (sv.strength.get(me.id) ?? 0) < 3) return null
+  if (will < 0.14 || me.warWeariness > 0.5 || (sv.strength.get(me.id) ?? 0) < 3) return null
   const rels = dealings(sv, w, me.id)
   if (rels.some((r) => r.atWar)) return null
+  const rested = recovery(ctx, me)
   let best: { score: number; other: Civ; rel: Relation; why: Motive[]; ratio: number } | null = null
   for (const rel of rels) {
     if (rel.tension < 45) continue
@@ -109,7 +119,7 @@ export function considerWar(ctx: SimContext, sv: Survey, me: Civ): War | null {
     const why = motives(ctx, sv, me, other, rel, f)
     if (!why.length) continue
     const drive = 1 - why.reduce((calm, m) => calm * (1 - m.weight), 1)
-    const ratio = backing(w, sv, me, other) / Math.max(1, backing(w, sv, other, me))
+    const ratio = backing(w, sv, me, other, true) / Math.max(1, backing(w, sv, other, me))
     const odds = clamp01((ratio - 1 + 0.5 * sv.minds.get(me.id)!.risk) / 0.9)
     const pacts = treatiesBetween(w, me.id, other.id)
     const oath = pacts.some((t) => t.kind === 'peace') ? 0.12 : pacts.some((t) => t.kind === 'non_aggression') ? 0.25 : pacts.some((t) => t.kind === 'border') ? 0.6 : 1
@@ -117,7 +127,7 @@ export function considerWar(ctx: SimContext, sv: Survey, me: Civ): War | null {
     if (score > (best?.score ?? 0)) best = { score, other, rel, why, ratio }
   }
   if (!best) return null
-  const yearly = 1.4 * best.score * clamp01((will - 0.12) / 0.45) * w.config.rates.conflict
+  const yearly = 1.1 * best.score * clamp01((will - 0.12) / 0.45) * rested * rested * w.config.rates.conflict
   if (!ctx.rng(`diplomacy:war:${me.id}`).chance(yearly)) return null
   const top = best.why.slice(0, 3)
   const grudges = eventsBehind(best.rel)

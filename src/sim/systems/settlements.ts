@@ -45,7 +45,7 @@ export const settlementsSystem: System = {
       if (yearly && review(ctx, x, s, ctx.rng(`settlements:year:${s.id}`))) continue
       if (s.mobile) roam(ctx, x, s)
       else construct(ctx, s)
-      flee(ctx, x, s, measure(ctx, s))
+      flee(ctx, x, s, measure(ctx, x, s))
     }
   },
 }
@@ -79,6 +79,8 @@ export function rank(ctx: SimContext, s: Settlement): void {
   if (next < now || next < 2) return
   const { w } = ctx
   const first = !w.settlements.find((o) => o.id !== s.id && SETTLEMENT_KINDS.indexOf(o.kind) >= next)
+  // Villages come by the dozen: only the first of its people or of the world is told.
+  if (next === 2 && !first && w.settlements.find((o) => o.id !== s.id && o.endedTick < 0 && SETTLEMENT_KINDS.indexOf(o.kind) >= next && (s.civId ? o.civId === s.civId : o.cultureId === s.cultureId))) return
   const parent = w.settlements.get(s.parentId)
   const importance = Math.min(5, next - 1 + (first ? 1 : 0)) as 1 | 2 | 3 | 4 | 5
   ctx.emit({
@@ -90,11 +92,11 @@ export function rank(ctx: SimContext, s: Settlement): void {
 }
 
 /** Homes, water and temper, every season. Returns what drives people away. */
-function measure(ctx: SimContext, s: Settlement): Push {
+function measure(ctx: SimContext, x: Scratch, s: Settlement): Push {
   const { w } = ctx
   s.housing = s.mobile ? campShelter(s) : clamp01(capacity(s) / Math.max(1, s.population))
   s.waterSecurity = waterSecurity(w, s)
-  const push = pushOf(ctx, s)
+  const push = pushOf(ctx, x, s)
   if (push.crowding > 0.1) {
     // Later systems read crowding as a reason for friction.
     const f = ctx.signals.pushFactors.get(s.id)
@@ -108,7 +110,7 @@ function measure(ctx: SimContext, s: Settlement): Push {
 }
 
 /** Level of unrest the present conditions would lead to in the long run, 0..1. */
-export function grievance(ctx: SimContext, s: Settlement, push = pushOf(ctx, s)): number {
+export function grievance(ctx: SimContext, s: Settlement, push: Push): number {
   const { w } = ctx
   const civ = w.civs.get(s.civId)
   let g = 0.5 * push.hunger + 0.14 * push.crowding + 0.55 * Math.max(0, s.inequality - 0.3) * (s.mobile ? 0.4 : 1) + 0.1 * push.danger

@@ -30,7 +30,6 @@ function packNormal(n: V3): number {
   return Math.round((x * 0.5 + 0.5) * 4095) * 4096 + Math.round((y * 0.5 + 0.5) * 4095)
 }
 
-export interface Shade { ao: number; sway: number; rand: number }
 export class QuadMesh {
   readonly data: Float32Array
   readonly budget: number

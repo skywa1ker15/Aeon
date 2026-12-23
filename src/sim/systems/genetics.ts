@@ -7,9 +7,10 @@ import { inheritedValues, watchBottlenecks, watchDivergence, watchEvolution } fr
 import type { Group, PairMeasure } from './genetics-events.ts'
 
 export {
-  areCloseKin, coldTolerance, conceive, express, famineResistance, founderGenome, founderProfile, heatTolerance,
-  hereditaryConditions, hereditaryRisk, infectionResistance, kinship, nextLineage,
+  adaptProfile, altitudeTolerance, areCloseKin, coldTolerance, conceive, express, famineResistance, founderGenome, founderProfile, gravityTolerance, heatTolerance,
+  hereditaryConditions, hereditaryRisk, HOME_GRAVITY, homelandOf, infectionResistance, kinship, nextLineage, suitedSkin, sunMismatch,
 } from './genetics-genome.ts'
+export type { Homeland } from './genetics-genome.ts'
 
 /** Alleles are told apart in 8 classes of 32 byte values. */
 const CLASSES = 8, CLASS_SHIFT = 5

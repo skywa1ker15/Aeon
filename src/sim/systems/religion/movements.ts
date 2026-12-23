@@ -325,7 +325,7 @@ export function sendMissionary(ctx: SimContext, r: Religion, clergy: readonly nu
   const byTrade = partners.has(to.id)
   const km = Math.round(distanceKm(w.planet, from.cell, to.cell))
   const id = ctx.emit({
-    type: 'religion_spread', importance: 1, cell: to.cell, people: [p.id[who]], settlements: [from.id, to.id], civs: [from.civId, to.civId], key: `faith:mission:${r.id}:${to.id}`, keyYears: 60,
+    type: 'religion_spread', importance: 1, cell: to.cell, people: [p.id[who]], settlements: [from.id, to.id], civs: [from.civId, to.civId], key: `faith:mission:${r.id}:${to.civId ? `civ${to.civId}` : to.id}`, keyYears: 60,
     title: `${p.fullName(who)} carried ${faith(r)} to ${to.name}`,
     description: `${introduce(ctx, who, from.name)}, travelled ${km} km to ${to.name}${byTrade ? ' along the trade road' : ''} and stayed to teach ${faith(r)}${local ? ` among followers of ${faith(local)}` : ''}.`,
     cause: `${cap(faith(r))} had ${r.adherents} followers and wanted more, and ${to.name} was ${byTrade ? `a trading partner of ${from.name}` : `within reach of ${from.name}`}`, causes: [r.eventId ?? 0],

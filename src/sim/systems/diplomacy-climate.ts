@@ -1,4 +1,5 @@
 /** How relations change on their own: meetings, yearly drift of opinion, tension and trust, wars beginning and ending. */
+import { CULTURE_AXES } from '../constants.ts'
 import { clamp, clamp01 } from '../core/dmath.ts'
 import { distanceKm } from '../core/geo.ts'
 import type { Civ, Relation, Settlement, SimContext, War, World } from '../types.ts'
@@ -37,6 +38,10 @@ export function meetNeighbours(ctx: SimContext, sv: Survey): void {
   }
 }
 
+const MARTIAL = CULTURE_AXES.indexOf('martial')
+/** A state goes on claiming a province that broke away for about three generations. */
+const LOST_PROVINCE_TICKS = 320
+
 /** Something pulling the relation one way, with the words for it. */
 interface Pull { opinion: number; tension: number; text: string }
 
@@ -48,18 +53,19 @@ export function pulls(ctx: SimContext, sv: Survey, rel: Relation, f: PairFacts):
   const out: Pull[] = []
   const add = (opinion: number, tension: number, text: string): void => { out.push({ opinion, tension, text }) }
 
-  const kinship = 0.45 - cultureDistance(w, a.cultureId, b.cultureId)
-  add(kinship * 28, -kinship * 6, kinship > 0 ? 'their customs are alike' : 'their customs are foreign to each other')
+  // Being alike makes talk easy, but it never kept neighbours from wanting the same land.
+  const apart = cultureDistance(w, a.cultureId, b.cultureId), kinship = 0.45 - apart
+  add(kinship * (kinship > 0 ? 18 : 28), -kinship * 5, kinship > 0 ? 'their customs are alike' : 'their customs are foreign to each other')
   const speech = 0.4 - languageDistance(w, a.languageId, b.languageId)
-  add(speech * 14, 0, speech > 0 ? 'they understand each other\'s speech' : 'they share no language')
+  add(speech * 10, 0, speech > 0 ? 'they understand each other\'s speech' : 'they share no language')
   if (a.religionId && b.religionId) {
     const zeal = Math.max(w.religions.get(a.religionId)?.zeal ?? 0, w.religions.get(b.religionId)?.zeal ?? 0)
     const faith = religiousAffinity(w, a.religionId, b.religionId)
-    add(faith * (8 + 16 * zeal), faith < 0 ? -faith * 16 * zeal : 0, faith > 0 ? 'they share a faith' : 'their faiths are opposed')
+    add(faith * ((faith > 0 ? 5 : 8) + 16 * zeal), faith < 0 ? -faith * 16 * zeal : 0, faith > 0 ? 'they share a faith' : 'their faiths are opposed')
   }
   if (a.ideologyId && b.ideologyId) {
     const creed = ideologicalAffinity(w, a.ideologyId, b.ideologyId)
-    add(creed * 14, creed < 0 ? -creed * 10 : 0, creed > 0 ? 'they agree on how people should be ruled' : 'they disagree on how people should be ruled')
+    add(creed * (creed > 0 ? 8 : 14), creed < 0 ? -creed * 10 : 0, creed > 0 ? 'they agree on how people should be ruled' : 'they disagree on how people should be ruled')
   }
   if (rel.trade > 0) add(rel.trade * 0.22, -rel.trade * 0.12, 'trade enriches both')
 
@@ -68,6 +74,8 @@ export function pulls(ctx: SimContext, sv: Survey, rel: Relation, f: PairFacts):
   if (f.border > 0) {
     const greed = (ma.expansion + mb.expansion) / 2
     add(-3, Math.min(30, 6 + f.border * 0.8) * (0.5 + greed) * eased, `they share a border about ${borderKm(w, f)} km long`)
+    const full = Math.max(sv.crowding.get(a.id)!, sv.crowding.get(b.id)!)
+    if (full > 0.4) add(-6 * (full - 0.4), 26 * (full - 0.4) * eased, `most good land around ${(sv.crowding.get(a.id)! >= sv.crowding.get(b.id)! ? a : b).name} is already in use`)
   }
   const need = Math.max(0, 1 - Math.min(sv.food.get(a.id)!, sv.food.get(b.id)!))
   if (need > 0.05 && f.reach > 0.4) add(-10 * need, 45 * need * f.reach * Math.max(0.5, eased), 'hunger drives people onto the land between them')
@@ -80,6 +88,16 @@ export function pulls(ctx: SimContext, sv: Survey, rel: Relation, f: PairFacts):
   const tilt = sa + sb > 0 ? Math.abs(sa - sb) / (sa + sb) : 0
   if (tilt > 0.3 && f.reach > 0.3) add(-10 * tilt * f.reach, 12 * tilt * f.reach * eased, `${(sa > sb ? a : b).name} is far stronger than ${(sa > sb ? b : a).name}`)
 
+  // Near equals of one people each see themselves as its rightful head.
+  const likeness = clamp01(1 - 2.5 * apart), peers = clamp01(1 - 2 * tilt)
+  if (likeness * peers > 0 && f.reach > 0.3 && a.kind !== 'tribe' && b.kind !== 'tribe') {
+    const pride = (ma.ambition + mb.ambition + ma.expansion + mb.expansion) / 4, claim = likeness * peers * f.reach * pride
+    add(-14 * claim, 24 * claim * eased, `both claim to lead the ${w.cultures.get(a.cultureId)?.name ?? 'same'} people`)
+  }
+  const [parent, child] = b.parentId === a.id ? [a, b] : a.parentId === b.id ? [b, a] : [undefined, undefined]
+  const sore = child ? clamp01(1 - (ctx.tick - child.foundedTick) / LOST_PROVINCE_TICKS) : 0
+  if (parent && child && sore > 0) add(-12 * sore, 16 * sore * eased, `${parent.name} has not accepted that ${child.name} broke away`)
+
   const guests = f.settled[0] + f.settled[1], smaller = Math.max(1, Math.min(a.population, b.population))
   if (guests > 0) add(Math.min(8, (guests / smaller) * 120), 0, 'families are settled on both sides')
   for (const [side, host] of [[0, a], [1, b]] as const) {
@@ -87,7 +105,7 @@ export function pulls(ctx: SimContext, sv: Survey, rel: Relation, f: PairFacts):
     if (load > 0.02 && sv.food.get(host.id)! < 1) add(-Math.min(14, load * 120), Math.min(14, load * 140), `${f.displaced[side]} displaced people from ${(side === 0 ? b : a).name} are a burden on ${host.name}`)
   }
   for (const t of pacts) {
-    if (t.kind === 'alliance') add(22, -10, `the ${t.name} binds them`)
+    if (t.kind === 'alliance') add(14, -10, `the ${t.name} binds them`)
     else if (t.kind === 'embargo') add(-14, 12, `the ${t.name} stands between them`)
     else if (t.kind === 'vassalage') add(-12 * mb.ambition, 14 * mb.ambition, `the ${t.name} weighs on ${w.civs.must(t.members[1]!).name}`)
     else add(5, -4, `they keep the ${t.name}`)
@@ -115,7 +133,7 @@ export function drift(ctx: SimContext, sv: Survey, rel: Relation): void {
   recordHunger(ctx, sv, rel, f)
 
   const forces = pulls(ctx, sv, rel, f)
-  let opinion = 0, tension = 8
+  let opinion = 0, tension = 10
   let strongest: Pull | undefined
   for (const p of forces) {
     opinion += p.opinion
@@ -149,7 +167,7 @@ export function borderIncident(ctx: SimContext, sv: Survey, rel: Relation): void
   if (f.border === 0 || rel.atWar) return
   const settled = treatiesBetween(w, rel.a, rel.b).some((t) => t.kind === 'border' || t.kind === 'alliance') ? 0.4 : 1
   const rng = ctx.rng(`diplomacy:incident:${rel.id}`)
-  if (!rng.chance(Math.min(0.12, f.border / 200) * (0.2 + rel.tension / 50) * settled * w.config.rates.conflict)) return
+  if (!rng.chance(Math.min(0.12, f.border / 110) * (0.2 + rel.tension / 50) * settled * w.config.rates.conflict)) return
   const nearest = [rel.a, rel.b].map((id) => sv.towns.get(id)!.filter((s) => s.population > 0).reduce<Settlement | undefined>((x, s) => (!x || distanceKm(w.planet, s.cell, f.borderCell) < distanceKm(w.planet, x.cell, f.borderCell) ? s : x), undefined))
   const [s, t] = nearest
   if (!s || !t) return
@@ -167,11 +185,18 @@ export function borderIncident(ctx: SimContext, sv: Survey, rel: Relation): void
     type: 'territory', importance: 1, title: `${a} and ${b} quarrelled at their border`, description: `${reason}. Each side blamed the other.`,
     cause: hungry ? `Food was short in ${s.foodSecurity < t.foodSecurity ? s.name : t.name}, and both peoples used the same ground` : `Both peoples used the same ground along about ${borderKm(w, f)} km of border`,
     causes: plight ? [plight] : [], cell: f.borderCell, people: [p.id[q]!, p.id[r]!], settlements: [s.id, t.id], civs: [rel.a, rel.b],
+    // Quarrels on the same border within a few years are one story; each still adds to the bad blood.
+    key: `diplomacy:quarrel:${rel.id}`, keyYears: 20,
     consequences: [`Tension between ${a} and ${b} rose from ${Math.round(rel.tension)} to ${Math.round(Math.min(100, rel.tension + 14))}`],
   })
   shift(rel, -5, 14, -3)
   rel.lastReason = reason
   rememberBetween(ctx, rel, { kind: 'incident', opinion: -8, reason, eventId, against: 0 })
+  // Friends of the one who came off worse may go to settle the score, sooner where fighters are honoured and peace is already thin.
+  const martial = w.cultures.get(t.cultureId)?.axes[MARTIAL] ?? 0.5
+  if (settled === 1 && rng.chance((0.1 + 0.5 * martial) * clamp01(rel.tension / 60) * w.config.rates.conflict)) {
+    ctx.schedule(ctx.tick + rng.int(1, 3), 'warfare:reprisal', { from: t.id, to: s.id, eventId, why: `${p.fullName(r)} of ${t.name} had been beaten in a quarrel over ${what}, and friends wanted it paid back` })
+  }
 }
 
 /** Links a famine or hazard on one side to the strain it puts on a neighbour, so a later war can point back to it. */

@@ -222,16 +222,19 @@ export function rememberEvents(ctx: SimContext, c: Culture, homes: readonly Sett
   const rng = ctx.rng(`culture:memory:${c.id}`)
   if (!homes.length || !rng.chance(rateToChance(0.14 * (0.4 + c.axes[AXIS.spirituality]!) * (6 / (6 + cultures)), 1))) return
   const known = new Set(c.celebrations.map((f) => f.eventId ?? 0))
-  const ids = homes.map((s) => s.id)
+  const ids = homes.map((s) => s.id), named = new Set(c.celebrations.map((f) => f.name))
   const isHero = (e: HistoricalEvent): boolean => e.type === 'death' && e.importance >= 2
-  const e = findRecent(w, 30, ids, (x) => !known.has(x.id) && (isHero(x) || (x.importance >= 2 && THEMES[x.type] !== undefined)))
+  // A people is founded once, and no two days carry the same name.
+  const dayOf = (x: HistoricalEvent): string => {
+    const plain = isHero(x) ? `Day of ${nameOf(w, x.people[0]!) || x.title.replace(/ died$/, '')}` : THEMES[x.type]!.feast
+    return !named.has(plain) ? plain : x.type === 'civ_founded' ? '' : `${plain} of Year ${yearOf(x.tick)}`
+  }
+  const e = findRecent(w, 30, ids, (x) => !known.has(x.id) && (isHero(x) || (x.importance >= 2 && THEMES[x.type] !== undefined)) && dayOf(x) !== '' && !named.has(dayOf(x)))
   if (!e) return
   const s = homes.find((h) => e.settlements.includes(h.id))!
   const row = organiser(ctx, s, rng)
   if (row < 0) return
-  const season = e.tick % 4, year = yearOf(e.tick), hero = isHero(e)
-  const wanted = hero ? `Day of ${nameOf(w, e.people[0]!) || e.title.replace(/ died$/, '')}` : THEMES[e.type]!.feast
-  const name = c.celebrations.some((f) => f.name === wanted) ? `${wanted} of Year ${year}` : wanted
+  const season = e.tick % 4, year = yearOf(e.tick), name = dayOf(e)
   const by = w.people.fullName(row)
   const eventId = ctx.emit({
     type: 'festival', importance: 1, title: `The ${c.name} set aside the ${name}`, description: `${by} of ${s.name} asked people to keep the ${name} every ${SEASONS[season]!}, in memory of year ${year}: ${e.title}.`,

@@ -13,6 +13,10 @@ const AIMS: Record<WarGoal, (d: Civ) => string> = {
   revolution: (d) => `the overthrow of the government of ${d.name}`, liberation: (d) => `the release of people held by ${d.name}`, trade: () => 'open trade routes',
 }
 
+/** What is fought for, in words. Rebels ask their rulers for something; a feud is about what raiders took. */
+const aimIn = (kind: War['kind'], goal: WarGoal, d: Civ): string =>
+  kind === 'rebellion' && goal === 'resources' ? `lower dues and a share of the stores of ${d.name}` : kind === 'rebellion' && goal === 'liberation' ? `an end to bondage in ${d.name}` : kind === 'raid' ? `to pay back the raiders of ${d.name} in kind` : AIMS[goal](d)
+
 function nameWar(t: Theatre, a: Civ, d: Civ, goal: WarGoal, kind: War['kind']): string {
   const base = kind === 'civil' ? `${d.demonym} Civil War` : kind === 'revolution' ? `${d.demonym} Revolution` : kind === 'separatist' || goal === 'independence' ? `${a.demonym} War of Independence`
     : kind === 'rebellion' ? `${a.demonym} Rebellion` : goal === 'succession' ? `War of the ${d.demonym} Succession` : `${a.demonym}\u2013${d.demonym} ${kind === 'raid' ? 'Raids' : 'War'}`
@@ -31,7 +35,9 @@ function allies(t: Theatre, war: War, lead: Civ, enemy: Civ, defending: boolean)
     if (atWar(w, c.id, lead.id) || c.overlordId === enemy.id || enemy.overlordId === c.id || treatyBetween(w, c.id, enemy.id, 'alliance')) continue
     const trust = relationOf(w, c.id, lead.id)?.trust ?? 30
     const burden = w.wars.all().reduce((n, x) => n + (isActive(x) && x.id !== war.id && sideOf(x, c.id) >= 0 ? 1 : 0), 0)
-    const willing = clamp((defending ? 0.55 : 0.35) + trust / 250 + (vassal ? 0.15 : 0) - c.warWeariness * 0.7 - burden * 0.35 - (followedByDiplomacy(war) && war.kind !== 'interstate' ? 0.4 : 0), 0, 0.95)
+    // An alliance binds its members to defend each other. For an attack they need a quarrel of their own.
+    const quarrel = (relationOf(w, c.id, enemy.id)?.tension ?? 0) / 100
+    const willing = clamp((defending ? 0.55 : 0.6 * quarrel - 0.1) + trust / 250 + (vassal ? 0.15 : 0) - c.warWeariness * 0.7 - burden * 0.35 - (followedByDiplomacy(war) && war.kind !== 'interstate' ? 0.4 : 0), 0, 0.95)
     if (ctx.rng(`war:ally:${war.id}:${c.id}`).chance(willing)) joined.push(c)
     else if (pact && defending) adjustOpinion(ctx, lead.id, c.id, -12, 4, `${c.name} did not come to the aid of ${lead.name}`)
   }
@@ -66,7 +72,7 @@ export function declareWar(ctx: SimContext, attackerId: number, defenderId: numb
   war.eventId = ctx.emit({
     type: 'war_declared', importance: kind === 'raid' ? 2 : Math.min(sideA, sideD) > Math.max(150, world * 0.15) ? 4 : 3,
     title: kind === 'interstate' || kind === 'raid' ? `${a.name} went to war with ${d.name}` : `${a.name} took up arms against ${d.name}`,
-    description: `The ${war.name} began. ${a.name}, ${count(peopleIn(homeA), 'person', 'people')} in ${count(homeA.length, 'settlement')}, wants ${AIMS[goal](d)}; ${d.name} has ${count(peopleIn(homeD), 'person', 'people')} in ${count(homeD.length, 'settlement')}.`
+    description: `The ${war.name} began. ${a.name}, ${count(peopleIn(homeA), 'person', 'people')} in ${count(homeA.length, 'settlement')}, wants ${aimIn(kind, goal, d)}; ${d.name} has ${count(peopleIn(homeD), 'person', 'people')} in ${count(homeD.length, 'settlement')}.`
       + (withA.length ? ` ${listNames(withA.map((c) => c.name))} joined ${a.name}.` : '') + (withD.length ? ` ${listNames(withD.map((c) => c.name))} came to the side of ${d.name}.` : ''),
     cause, causes: hunger ? [...causes, hunger] : causes, cell: w.settlements.get(d.capitalId)?.cell ?? homeD[0]!.cell, civs: [...war.attackers, ...war.defenders], people: [a.leaderId, d.leaderId], settlements: [a.capitalId, d.capitalId],
     data: { warId: war.id, goal, kind, attackers: sideA, defenders: sideD },

@@ -1,7 +1,7 @@
 /** What places and bodies do to infection: sanitation, crowding, climate, healers, medicine and personal resistance. */
 import { BUILDINGS, GENOME_BYTES, GOODS, MODS, N_IMMUNITIES, N_NEEDS, NEEDS, OCCUPATIONS } from '../../constants.ts'
 import type { Law } from '../../constants.ts'
-import { clamp, clamp01 } from '../../core/dmath.ts'
+import { clamp, clamp01, exp } from '../../core/dmath.ts'
 import { hasFreshWater } from '../../core/geo.ts'
 import type { Disease, Settlement, SimContext, World } from '../../types.ts'
 import { takeStock } from '../economy.ts'
@@ -17,20 +17,25 @@ export const LIVESTOCK = GOODS.indexOf('livestock')
 
 export const hasLaw = (w: World, s: Settlement, law: Law): boolean => !!s.civId && !!w.civs.get(s.civId)?.laws.some((l) => l.law === law)
 
-/** 0 foul .. 1 clean. Crowding and heat foul a place; running water, wells, drains and public health clean it. */
+/** How far works and habits clean a place, before and after people know what they are fighting. */
+const BLIND = 1.15, INFORMED = 2.2
+/**
+ * 0 foul .. 1 clean. Crowding, heat and floods foul a place; running water, wells, drains and public health remove part of
+ * what is left, so each further work does less. Without germ theory even the best drained city stays well short of clean.
+ */
 export function sanitationTarget(w: World, s: Settlement): number {
   const pl = w.planet, pop = Math.max(1, s.population), crowd = pop / (pop + 250)
   let v = s.mobile ? 0.62 : 0.52
   v -= 0.42 * crowd + 0.12 * (0.5 - s.housing)
-  if (hasFreshWater(pl, s.cell)) v += 0.08
   v -= 0.15 * (1 - clamp01(s.waterSecurity)) + 0.15 * clamp01(pl.pollution[s.cell]!)
-  v += 0.12 * Math.min(1, (s.buildings[WELL]! * 80) / pop) + 0.16 * Math.min(1, (s.buildings[AQUEDUCT]! * 600) / pop) + 0.06 * Math.min(1, (s.buildings[HOSPITAL]! * 500) / pop)
-  v += 0.2 * clamp(s.mods[M_SANITATION]! - 1, -1, 2)
-  if (hasTech(s, 'sanitation')) v += 0.1
-  if (hasTech(s, 'germ_theory')) v += 0.1
-  if (hasLaw(w, s, 'public_health')) v += 0.08
   if (floodAt(w, s)) v -= 0.2
-  return clamp(v, 0.02, 1)
+  let works = 0.12 * Math.min(1, (s.buildings[WELL]! * 80) / pop) + 0.16 * Math.min(1, (s.buildings[AQUEDUCT]! * 600) / pop) + 0.06 * Math.min(1, (s.buildings[HOSPITAL]! * 500) / pop)
+  works += 0.16 * clamp(s.mods[M_SANITATION]! - 1, -1, 2.5)
+  if (hasFreshWater(pl, s.cell)) works += 0.1
+  if (hasTech(s, 'sanitation')) works += 0.1
+  if (hasLaw(w, s, 'public_health')) works += 0.08
+  v = clamp(v, 0.02, 1)
+  return clamp(v + (1 - v) * (1 - exp(-(hasTech(s, 'germ_theory') ? INFORMED : BLIND) * works)), 0.02, 1)
 }
 /** Event id of a flood or tsunami now covering the settlement, else 0. */
 export function floodAt(w: World, s: Settlement): number {

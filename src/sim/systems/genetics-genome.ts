@@ -3,7 +3,8 @@ import {
   GENOME_BYTES, GOODS, LOCI, N_PERSONALITY, N_TRAITS, PERSONALITY, TRAITS,
 } from '../constants.ts'
 import type { PersonalityTrait, Trait } from '../constants.ts'
-import { clamp, clamp01 } from '../core/dmath.ts'
+import { clamp, clamp01, lerp, smoothstep } from '../core/dmath.ts'
+import { altitude } from '../core/geo.ts'
 import type { PeopleStore } from '../core/people.ts'
 import { Rng } from '../core/rng.ts'
 import type { Settlement, World } from '../types.ts'
@@ -94,6 +95,51 @@ export function founderProfile(rng: Rng, parent?: Uint8Array): Uint8Array {
   return out
 }
 
+/** Where a people has lived for thousands of years: latitude in radians, normal temperatures in C, metres above the sea. */
+export interface Homeland { latitude: number; mean: number; winter: number; altitude: number }
+export const homelandOf = (w: World, cell: number): Homeland => {
+  const p = w.planet, mean = p.tempMean[cell]! / 100
+  return { latitude: p.grid.lat[cell]!, mean, winter: mean - Math.abs(p.tempSwing[cell]!) / 100, altitude: altitude(p, cell) }
+}
+/** 1 under the tropical sun .. 0 where winters are dark. */
+const sunlight = (latitude: number): number => 1 - smoothstep(0.17, 1.05, Math.abs(latitude))
+/** Skin tone that suits a latitude: dark enough against the sun, light enough to make vitamin D. */
+export const suitedSkin = (latitude: number): number => 50 + 165 * sunlight(latitude)
+
+/**
+ * What a homeland has made of a people before history begins. Skin, hair, eyes, build and tolerance of cold, heat and thin
+ * air move by `share` (0..1) toward what suits the place. The allele means change as little as possible and every trait the
+ * climate has no say in, the mind above all, keeps the value it had.
+ */
+export function adaptProfile(rng: Rng, profile: Uint8Array, home: Homeland, share: number): Uint8Array {
+  const out = profile.slice(), at = Float64Array.from(profile)
+  const sun = sunlight(home.latitude), cold = 1 - smoothstep(-12, 10, home.winter), heat = smoothstep(16, 29, home.mean)
+  const frequency = (l: number, wanted: number): void => { out[l] = byte(lerp(profile[l]!, 255 * wanted, share)) }
+  frequency(EYE, lerp(profile[EYE]! / 255, 0.97, sun))
+  frequency(HAIR, lerp(profile[HAIR]! / 255, 0.9, sun * heat))
+  at[EYE] = 64 + (128 * out[EYE]!) / 255
+  const value = (k: number): number => { let v = 128; for (let i = MAP.start[k]!; i < MAP.start[k + 1]!; i++) v += 2 * MAP.weight[i]! * (at[MAP.locus[i]!]! - 128); return v }
+  const goal = Float64Array.from({ length: N_OUTPUTS }, (_, k) => value(k))
+  const toward = (trait: Trait, wanted: number): void => { goal[T[trait]] = lerp(goal[T[trait]]!, wanted, share) }
+  toward('skin_tone', suitedSkin(home.latitude))
+  // Without a strong sun nothing keeps hair dark, and some peoples lose the colour.
+  toward('hair_color', lerp(goal[T.hair_color]! - 60 * rng.next(), 195, sun))
+  toward('cold_adapt', 128 + 45 * cold - 10 * heat)
+  toward('heat_adapt', 128 + 45 * heat - 10 * cold)
+  toward('altitude_adapt', 128 + 50 * smoothstep(1500, 4000, home.altitude))
+  toward('build', 128 + 18 * cold - 14 * heat)
+  toward('nose_shape', 128 + 32 * heat - 20 * cold)
+  // Repeated projection onto one trait after another settles on the nearest allele means that meet all goals.
+  for (let sweep = 0; sweep < 60; sweep++) for (let k = 0; k < N_OUTPUTS; k++) {
+    let norm = 0
+    for (let i = MAP.start[k]!; i < MAP.start[k + 1]!; i++) if (MAP.locus[i] !== EYE) norm += 4 * MAP.weight[i]! * MAP.weight[i]!
+    const step = (goal[k]! - value(k)) / norm
+    for (let i = MAP.start[k]!; i < MAP.start[k + 1]!; i++) { const l = MAP.locus[i]!; if (l !== EYE) at[l] = clamp(at[l]! + 2 * MAP.weight[i]! * step, 25, 230) }
+  }
+  for (let l = 0; l < LOCI; l++) if (LOCUS_KIND[l] === POLYGENIC) out[l] = byte(at[l]!)
+  return out
+}
+
 const BROKEN_FREQUENCY = 0.08
 /** Draws a diploid genome from a profile: both alleles independently, so genotypes are in Hardy-Weinberg proportions. */
 export function founderGenome(rng: Rng, profile: Uint8Array): Uint8Array {
@@ -181,6 +227,8 @@ export function geneticValues(genome: Uint8Array, offset: number, out: Float32Ar
   out[T.dairy_digestion]! += copies(DAIRY) > 0 ? 75 : -85
 }
 
+/** Pull that human bodies are made for, m/s2. */
+export const HOME_GRAVITY = 9.81
 /** 0 = well fed, 1 = starving; how hard this season is on growing bodies here. */
 export const deprivation = (s: Settlement | undefined): number =>
   s ? Math.max(clamp01((0.9 - s.foodSecurity) / 0.7), Math.min(0.6, s.hungerSeasons / 10)) : 0
@@ -190,6 +238,9 @@ const SEX_HEIGHT = 23, SEX_STRENGTH = 22
 /** Height lost by a child carried and born in complete famine. */
 const FAMINE_BIRTH_HEIGHT = 12
 
+/** Height gained and strength lost by a child that grows up almost weightless, and height lost per doubling of the pull people evolved under. */
+const LIGHT_HEIGHT = 22, LIGHT_STRENGTH = 45, HEAVY_HEIGHT = 14
+
 /** Fills traits and genetic personality for a row from its genome, sex, birthplace and chance. Set those columns first. */
 export function express(w: World, row: number, rng: Rng): void {
   const p = w.people
@@ -198,6 +249,9 @@ export function express(w: World, row: number, rng: Rng): void {
   const sign = p.sex[row] === 1 ? 1 : -1
   v[T.height]! += sign * SEX_HEIGHT - FAMINE_BIRTH_HEIGHT * deprivation(w.settlements.get(p.settlement[row]!))
   v[T.strength]! += sign * SEX_STRENGTH
+  // Bones and muscles grow to the load they carry.
+  const pull = w.rules.gravity / HOME_GRAVITY - 1
+  if (pull < 0) { v[T.height]! -= LIGHT_HEIGHT * pull; v[T.strength]! += LIGHT_STRENGTH * pull } else if (pull > 0) v[T.height]! -= HEAVY_HEIGHT * Math.min(2, pull)
   for (let k = 0; k < N_TRAITS; k++) p.traits[row * N_TRAITS + k] = byte(v[k]! + rng.normal(0, MAP.noise[k]))
   for (let k = 0; k < N_PERSONALITY; k++) p.personality[row * N_PERSONALITY + k] = byte(v[N_TRAITS + k]! + rng.normal(0, MAP.noise[N_TRAITS + k]))
 }
@@ -240,6 +294,15 @@ export const coldTolerance = (w: World, row: number): number =>
 /** Heat-adapted, slender bodies shed heat; dark skin guards against the sun. */
 export const heatTolerance = (w: World, row: number): number =>
   tolerance(0.75 * z(w, row, T.heat_adapt) - 0.25 * z(w, row, T.build) + 0.15 * z(w, row, T.skin_tone))
+/** Blood and lungs for thin air. */
+export const altitudeTolerance = (w: World, row: number): number =>
+  tolerance(0.8 * z(w, row, T.altitude_adapt) + 0.2 * z(w, row, T.endurance))
+/** Short, strong bodies carry a heavy pull best. */
+export const gravityTolerance = (w: World, row: number): number =>
+  tolerance(0.5 * z(w, row, T.strength) - 0.5 * z(w, row, T.height))
+/** 0..1 how badly a skin tone fits the sun of a place: burns and lost folate when too light, weak bones when too dark. */
+export const sunMismatch = (w: World, row: number, suited: number): number =>
+  clamp01((Math.abs(w.people.traits[row * N_TRAITS + T.skin_tone]! - suited) - 30) / 130)
 /** Immune strength, plus the protection that a single sickle gene gives. */
 export const infectionResistance = (w: World, row: number): number => {
   const at = row * GENOME_BYTES + SICKLE

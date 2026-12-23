@@ -30,7 +30,7 @@ export function createCiv(ctx: SimContext, joining: Settlement[], opts: CivOptio
 /** Ends a civ; member settlements pass to `absorbedBy` or become independent unless already transferred. */
 export function endCiv(ctx: SimContext, civ: Civ, cause: string, causes: number[] = [], absorbedBy = 0): void { dissolve(ctx, civ, cause, causes, absorbedBy) }
 /** Moves a settlement between civs (0 = independent) with all bookkeeping: capital, leader, territory flag, maps, caches. A civ that loses its last settlement ends. */
-export function transferSettlement(ctx: SimContext, s: Settlement, toCivId: number, cause: string, causes: number[] = []): void { moveSettlement(ctx, s, toCivId, cause, causes) }
+export function transferSettlement(ctx: SimContext, s: Settlement, toCivId: number, cause: string, causes: number[] = [], told = false): void { moveSettlement(ctx, s, toCivId, cause, causes, told) }
 
 /** Every tick: no civ keeps a dead settlement, a dead or foreign capital, or no settlement at all. Returns members by civ. */
 function tidy(ctx: SimContext): Groups {
@@ -98,8 +98,8 @@ export const civilizationSystem: System = {
     else if (ctx.season === UNION_SEASON) {
       attractNeighbours(ctx, groups)
       formPolities(ctx)
-      runVassals(ctx)
-      mergePolities(ctx)
+      runVassals(ctx, groups)
+      mergePolities(ctx, groups)
     }
     if (ctx.w.planet.ownerStale) recomputeTerritory(ctx)
   },

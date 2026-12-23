@@ -2,7 +2,7 @@
  * Workbench for surfaceFlora. Every view is one tile; options after ? apply to all, `views` overrides them per tile:
  *   src/web/dev/surfaceFlora.html?cols=2&quality=high&views=biome:6,season:2.5,dist:40|biome:10,forest:0.3
  * Options: biome, forest, veg, moist, temp, mean, snow, farmed, farms, river, wild (1 = no settlement), burn (0..1), season, hour, wind, fog,
- *   x, z, up (target), dist, az, el, fov, line (1 near, 2 simplified: species `from`.. in a row, `gap` apart), with=surfaceTerrain,surfaceSky
+ *   x, z, up (target), dist, az, el, fov, cost (1 = time a frame with and without plants), line (1 near, 2 simplified: species `from`.. in a row, `gap` apart), with=surfaceTerrain,surfaceSky
  */
 import * as THREE from 'three'
 import { bareWorld } from '../../../tests/helpers.ts'
@@ -123,10 +123,22 @@ async function main(): Promise<void> {
     renderer.setScissorTest(true)
     film.render(scene, camera)
     renderer.setScissorTest(false)
+    // Cost of the plants alone: the same picture again with and without them, waiting for the card each time.
+    const flora = scene.getObjectByName('surfaceFlora')!, cost = [0, 0], pixel = new Uint8Array(4), gl = renderer.getContext()
+    if (num('cost', 0) > 0) for (const on of [0, 1, 0, 1]) {
+      flora.visible = on === 1
+      const t = performance.now()
+      film.render(scene, camera)
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+      cost[on] = Math.round(performance.now() - t)
+    }
     const list: Record<string, number> = {}
     scene.getObjectByName('surfaceFlora')?.traverse((o) => { const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry | undefined; if (g?.isInstancedBufferGeometry) list[o.name.replace('flora ', '')] = g.instanceCount })
-    info.push({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, work: Math.round(work), longest: Math.round(longest), ...list })
+    info.push({ without: cost[0], with: cost[1], calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, work: Math.round(work), longest: Math.round(longest), ...list })
   }
+  // Ready means drawn: wait for the graphics card.
+  const gl = renderer.getContext()
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
   global['__INFO__'] = info
   global['__READY__'] = true
 }

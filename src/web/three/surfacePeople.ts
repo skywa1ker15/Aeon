@@ -91,6 +91,8 @@ class SurfacePeople implements SurfaceLayer {
       mesh.customDepthMaterial = depth
       mesh.frustumCulled = false
       mesh.receiveShadow = true
+      // The worn ground of a settlement is painted over the terrain at order 1; people stand on top of it.
+      mesh.renderOrder = 3
       // Picking is done per person below; the shared mesh has no meaningful surface of its own.
       mesh.raycast = () => {}
       this.meshes.push(mesh)
@@ -245,6 +247,7 @@ function markers(): THREE.InstancedMesh<THREE.BufferGeometry, THREE.ShaderMateri
   })
   const out = new THREE.InstancedMesh(g, m, 2)
   out.name = 'people-marks'
+  out.renderOrder = 4
   out.frustumCulled = false
   out.count = 0
   out.visible = false

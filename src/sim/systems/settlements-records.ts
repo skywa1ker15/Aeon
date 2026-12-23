@@ -5,10 +5,11 @@ import { bitUnion } from '../core/bitset.ts'
 import { distanceKm } from '../core/geo.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Settlement, SimContext, World } from '../types.ts'
+import { adminReachKm } from './civilization.ts'
 import { addStock, takeStock } from './economy.ts'
 import { createMap, reveal, shareMap } from './exploration.ts'
 import { placeName } from './language.ts'
-import { crossesSea, has, isFree, nearestFree, reachKm } from './settlements-sites.ts'
+import { crossesSea, has, isFree, nearestFree } from './settlements-sites.ts'
 import { refreshMods } from './technology.ts'
 
 const HEARTH = BUILDINGS.indexOf('hearth')
@@ -80,7 +81,7 @@ export function shareStock(ctx: SimContext, from: Settlement, to: Settlement, sh
   }
 }
 
-/** Moves people, keeps the cached populations right within the tick and lets them remember it. */
+/** Moves people, keeps the cached populations right within the tick and lets them remember it. `ref` = id of the event behind the move, 0 = none on record. */
 export function relocate(ctx: SimContext, rows: readonly number[], from: Settlement, to: Settlement, memory: MemoryKind = 'migration', valence = -15, ref = 0): number {
   const p = ctx.w.people
   let moved = 0
@@ -148,7 +149,9 @@ export function foundSettlement(ctx: SimContext, from: Settlement, rows: number[
   const rng = ctx.rng(`settlements:found:${from.id}:${spot}`)
   const km = distanceKm(w.planet, from.cell, spot)
   const parentCiv = w.civs.get(from.civId)
-  const wanted = opts.civId ?? (parentCiv && parentCiv.endedTick < 0 && km <= reachKm(w, from) * 1.5 ? from.civId : 0)
+  // Those who settle beyond the reach of the capital govern themselves.
+  const seat = parentCiv && parentCiv.endedTick < 0 ? w.settlements.get(parentCiv.capitalId) : undefined
+  const wanted = opts.civId ?? (parentCiv && seat && distanceKm(w.planet, seat.cell, spot) <= adminReachKm(w, parentCiv, seat) * 1.1 ? from.civId : 0)
   const civ = w.civs.get(wanted)
   const languageId = majority(p.language, group, from.languageId)
   const ruin = opts.mobile ? undefined : ruinAt(w, spot)

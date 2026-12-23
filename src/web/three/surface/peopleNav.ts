@@ -4,6 +4,9 @@ import type { SettlementLayout, TerrainField } from '../types.ts'
 /** Small things people walk around at arm's length rather than avoid like a house. */
 const LOW = new Set(['hearth', 'well', 'market', 'monument'].map((b) => BUILDINGS.indexOf(b as (typeof BUILDINGS)[number])))
 
+/** Radius in metres of the small fixtures a layout may carry beside its buildings. Others can be stepped over. */
+const SOLID: Record<string, number> = { tent: 2.2, campfire: 1, stall: 1.3, cart: 1.3, haystack: 1.4, woodpile: 1, rack: 0.8, train: 3, plane: 5 }
+
 /** Walking grid over a settlement: houses, walls and water block, streets are preferred. Ground checks and heights are filled in as needed. */
 export class NavGrid {
   readonly half: number
@@ -43,6 +46,7 @@ export class NavGrid {
       this.stroke(layout.walls.points, 1.1, 3)
       for (const g of layout.walls.gates) this.disc(g.x, g.z, 4.5, 2)
     }
+    for (const f of (layout as { fixtures?: { type: string; x: number; z: number; size: number }[] }).fixtures ?? []) if (SOLID[f.type]) this.disc(f.x, f.z, SOLID[f.type]! * (f.type === 'tent' ? f.size || 1 : 1), 3)
     for (const b of layout.buildings) {
       const pad = LOW.has(b.kind) ? -0.1 : 0.45, hw = b.w / 2 + pad, hd = b.d / 2 + pad, c = Math.cos(b.rot), s = Math.sin(b.rot), step = this.cell * 0.7
       if (LOW.has(b.kind) && b.w > 8) continue

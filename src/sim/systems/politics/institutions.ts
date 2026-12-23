@@ -42,6 +42,8 @@ const BUILDING = Object.fromEntries(BUILDINGS.map((b, i) => [b, i])) as Record<B
 const SCHOLAR = OCCUPATIONS.indexOf('scholar'), PRIEST = OCCUPATIONS.indexOf('priest'), OFFICIAL = OCCUPATIONS.indexOf('official'), HEALER = OCCUPATIONS.indexOf('healer'), TRADER = OCCUPATIONS.indexOf('trader')
 const TRADE: Partial<Record<Kind, number>> = { school: SCHOLAR, university: SCHOLAR, academy: SCHOLAR, hospital: HEALER, space_agency: SCHOLAR, church: PRIEST, court: OFFICIAL, bureaucracy: OFFICIAL, bank: TRADER, guild: TRADER }
 
+const NATIONAL: ReadonlySet<Kind> = new Set<Kind>(['council', 'army', 'parliament', 'space_agency', 'bureaucracy'])
+
 /** Founds what technology, money and the right people allow; keeps, weakens or closes what exists. */
 export function tendInstitutions(ctx: SimContext, p: Polity, paid: number): void {
   const { civ } = p
@@ -61,6 +63,7 @@ export function tendInstitutions(ctx: SimContext, p: Polity, paid: number): void
       const place = ctx.w.settlements.get(i.settlementId)
       const gone = !place || place.endedTick >= 0 || place.civId !== civ.id
       const rule = RULES.find((r) => r.kind === i.kind)!
+      if (!NATIONAL.has(i.kind) && ctx.tick - i.foundedTick < 200) continue
       ctx.emit({
         type: 'reform', importance: 1, title: `${i.name} closed`, description: `${i.name} closed after ${Math.round((ctx.tick - i.foundedTick) / 4)} years.`,
         cause: gone ? `${civ.name} lost ${place?.name ?? 'its home'}` : `Only ${rule.staff(p)} ${rule.staffWord} were left to keep it going, and the government was unstable`, causes: p.hardship, cell: place?.cell ?? p.capital.cell, settlements: [i.settlementId], civs: [civ.id], data: { kind: i.kind },
@@ -81,12 +84,14 @@ function found(ctx: SimContext, p: Polity, r: InstitutionRule, site: Settlement)
   const { civ } = p
   const people = ctx.w.people
   civ.treasury -= r.cost
-  const national = r.kind === 'council' || r.kind === 'army' || r.kind === 'parliament' || r.kind === 'space_agency' || r.kind === 'bureaucracy'
+  const national = NATIONAL.has(r.kind)
   const name = `${r.label} of ${national ? civ.name : site.name}`
   civ.institutions.push({ kind: r.kind, name, foundedTick: ctx.tick, settlementId: site.id, strength: 0.35 })
   const trade = TRADE[r.kind]
   const head = trade === undefined ? undefined : topRows(p.adults, 1, (row) => (people.occupation[row] === trade && people.settlement[row] === site.id ? 0.1 + people.status[row]! + (people.flags[row]! & FLAG.literate ? 0.3 : 0) : 0))[0]?.row
   if (head !== undefined) { people.fame[head]! += 1.5; people.remember(head, 'honour', 60, ctx.tick) }
+  // Schools, courts and guild halls open everywhere sooner or later. History keeps the first of each kind and those a whole state rests on.
+  if (!(national && p.population >= 200) && ctx.civs().some((c) => c !== civ && c.institutions.some((i) => i.kind === r.kind))) return
   ctx.emit({
     type: 'reform', importance: p.population > 400 ? 2 : 1, title: `The ${name} was founded`,
     description: `The ${name} opened in ${site.name}${r.cost ? ` at a cost of ${r.cost} from the treasury` : ''}.${head === undefined ? '' : ` ${people.fullName(head)} was put in charge.`}`,

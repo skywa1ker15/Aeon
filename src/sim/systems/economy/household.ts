@@ -1,4 +1,4 @@
-import { CULTURE_AXES, N_GOODS, N_NEEDS, NEEDS } from '../../constants.ts'
+import { CULTURE_AXES, N_GOODS, N_NEEDS, N_OCCUPATIONS, NEEDS } from '../../constants.ts'
 import { clamp, clamp01 } from '../../core/dmath.ts'
 import { WEAR } from './craft.ts'
 import { DECAY, G, M, O } from './goods.ts'
@@ -99,8 +99,12 @@ export function closeAccounts(t: Turn, ration: number, home: { warmth: number; t
   const books = (s.accounts ??= { yields: [1, 1, 1, 1].map((x) => x * Math.max(made, 0.9)), output: 4 * Math.max(t.output, t.people), lastOutput: 4 * Math.max(t.output, t.people), famineId: 0 })
   books.yields[ctx.season] = made
   books.output += 0.25 * (4 * Math.max(0, t.output) - books.output)
+  // Work that pays in autumn keeps a family through the winter, so wages are reckoned over the whole year.
+  const year = (books.earned ??= Float32Array.from(t.earned, (x) => 4 * Math.max(0, x)))
+  for (let k = 0; k < N_OCCUPATIONS; k++) year[k] += 0.25 * (4 * Math.max(0, t.earned[k]) - year[k])
   const expected = (books.yields[0] + books.yields[1] + books.yields[2] + books.yields[3]) / 4
-  const herd = (s.stock[G.livestock] * MEAT * 0.5) / need
+  // Part of the herd can be eaten in need, but a herd is no granary: most of it has to live on.
+  const herd = Math.min(0.6, (s.stock[G.livestock] * MEAT * 0.3) / need)
   s.foodSecurity = clamp((s.stock[G.food] / need + herd) / 4 + expected, 0, 4)
   // Careful rationing (0.88 and up) is not hunger.
   s.hungerSeasons = ration < 0.86 ? s.hungerSeasons + 1 : 0

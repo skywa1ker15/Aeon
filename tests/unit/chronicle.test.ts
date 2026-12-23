@@ -127,8 +127,20 @@ describe('upkeep', () => {
   it('forgets old keys and thins landmarks but keeps every world-changing one', () => {
     const w = bareWorld({ size: 6 })
     w.history.keys = { old: w.tick - 220, fresh: w.tick - 100 }
+    const feast = (keyYears: number, key: string): number => emitEvent(w, { type: 'festival', importance: 1, title: key, description: key, cause: 'plenty', key, keyYears })
+    feast(80, 'long'); feast(12, 'short')
     years(w, 1)
-    expect(Object.keys(w.history.keys)).toEqual(['fresh'])
+    expect(Object.keys(w.history.keys).sort()).toEqual(['fresh', 'long', 'short'])
+    // A key outlives the general limit when its own span is longer, and only then.
+    years(w, 60)
+    expect(Object.keys(w.history.keys)).toEqual(['long'])
+    const events = w.history.nextEventId
+    feast(80, 'long')
+    expect(w.history.nextEventId).toBe(events)
+    years(w, 21)
+    expect(w.history.keys).toEqual({})
+    expect(w.history.keysUntil).toEqual({})
+    w.history.recent.length = 0
     for (let i = 0; i < 3300; i++) w.history.landmarks.push({ id: i + 1, tick: i, type: 'battle', importance: i % 10 === 0 ? 5 : 4, title: `Battle ${i}`, cell: 0, civs: [] })
     thinLandmarks(w.history)
     const kept = w.history.landmarks

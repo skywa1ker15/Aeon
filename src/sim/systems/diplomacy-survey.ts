@@ -12,6 +12,8 @@ const ATTACK = MODS.indexOf('attack'), DEFENSE = MODS.indexOf('defense'), LAND_T
 const LEADERSHIP = SKILLS.indexOf('leadership')
 /** Share of a population that answers a call to arms, for a civ whose fighters have not been counted yet. */
 const LEVY_SHARE = 0.1
+/** Share of a cell that farmers can put under the plough. */
+const FIELD_LIMIT = 0.85
 
 /** Fighting power in "ready fighters": warfare's yearly count of who could serve and how well armed, scaled by food and cohesion. */
 export function strengthOf(ctx: SimContext, civ: Civ, towns: Settlement[] = members(ctx, civ)): number {
@@ -75,6 +77,8 @@ export interface Survey {
   /** Population-weighted food security, and the worst-fed town. */
   food: Map<number, number>
   hungriest: Map<number, Settlement>
+  /** 0 plenty of open land .. 1 every field in use or food already short, weighted by population. */
+  crowding: Map<number, number>
   /** Event behind the hunger of that town, when one is known. */
   plight: Map<number, number>
   minds: Map<number, Mind>
@@ -121,19 +125,21 @@ const LOSS = new Set(['lost_home', 'exile', 'war', 'famine', 'disaster'].map((k)
 export function survey(ctx: SimContext): Survey {
   const { w } = ctx
   const civs = ctx.civs()
-  const sv: Survey = { civs, towns: new Map(), strength: new Map(), food: new Map(), hungriest: new Map(), plight: new Map(), minds: new Map(), ores: new Map(), pairs: new Map() }
+  const sv: Survey = { civs, towns: new Map(), strength: new Map(), food: new Map(), hungriest: new Map(), crowding: new Map(), plight: new Map(), minds: new Map(), ores: new Map(), pairs: new Map() }
   for (const c of civs) sv.towns.set(c.id, [])
   for (const s of ctx.settlements()) sv.towns.get(s.civId)?.push(s)
   for (const c of civs) {
     const towns = sv.towns.get(c.id)!
-    let fed = 0, people = 0, worst: Settlement | undefined
+    let fed = 0, people = 0, full = 0, worst: Settlement | undefined
     for (const s of towns) {
       fed += Math.min(2, s.foodSecurity) * s.population
       people += s.population
+      full += Math.max(w.planet.farmed[s.cell]! / FIELD_LIMIT, clamp01((1.1 - s.foodSecurity) * 2)) * s.population
       if (s.population > 0 && (!worst || s.foodSecurity < worst.foodSecurity)) worst = s
     }
     sv.strength.set(c.id, strengthOf(ctx, c, towns))
     sv.food.set(c.id, people > 0 ? fed / people : 1)
+    sv.crowding.set(c.id, people > 0 ? clamp01(full / people) : 0)
     if (worst) {
       sv.hungriest.set(c.id, worst)
       const eventId = worst.foodSecurity < 0.85 ? hardshipOf(ctx, worst) : 0

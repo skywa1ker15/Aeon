@@ -28,13 +28,13 @@ export interface Ore {
   /** Any one of these; empty = anybody can use it. */
   tech: readonly Tech[]
   perWorker: number
-  /** Finds per year when ten people work nearby. */
+  /** Finds per year when ten people work nearby. Infinity = it lies open on the ground and is used from the first day. */
   notice: number
 }
 const ORES: Record<DepositKind, Ore> = {
-  stone: { good: G.stone, tech: [], perWorker: 8, notice: 2 },
-  flint: { good: G.stone, tech: [], perWorker: 10, notice: 1.2 },
-  clay: { good: G.clay, tech: ['pottery', 'kiln', 'brickmaking'], perWorker: 8, notice: 1.8 },
+  stone: { good: G.stone, tech: [], perWorker: 8, notice: Infinity },
+  flint: { good: G.stone, tech: [], perWorker: 10, notice: Infinity },
+  clay: { good: G.clay, tech: ['pottery', 'kiln', 'brickmaking'], perWorker: 8, notice: Infinity },
   salt: { good: G.salt, tech: [], perWorker: 3, notice: 0.5 },
   copper: { good: G.copper, tech: ['copper_working'], perWorker: 1.3, notice: 0.16 },
   gold: { good: G.gold, tech: ['copper_working', 'mining'], perWorker: 0.13, notice: 0.12 },

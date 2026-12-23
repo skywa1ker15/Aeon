@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { BUILDINGS, DEATH_CAUSES, FLAG, GOODS } from '../../src/sim/constants.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import { createCiv, endCiv } from '../../src/sim/systems/civilization.ts'
-import { relationOf, signTreaty } from '../../src/sim/systems/diplomacy.ts'
+import { relationOf, signTreaty, treatyBetween } from '../../src/sim/systems/diplomacy.ts'
 import { foundSettlement } from '../../src/sim/systems/settlements.ts'
 import { declareWar, endWar, warfareSystem } from '../../src/sim/systems/warfare.ts'
 import { raid } from '../../src/sim/systems/warfare/raids.ts'
@@ -179,6 +179,33 @@ describe('ending a war', () => {
   })
 })
 
+describe('a rebellion', () => {
+  it('brings its demands and a pardon when it wins, and returns the province', () => {
+    const { w, a, d, home, war } = twoCivs({ goal: 'resources', kind: 'rebellion', parent: true })
+    d.government.taxRate = 0.2
+    d.treasury = 400
+    war.score = 60
+    endWar(createContext(w), war, 'The government gave in')
+    expect(home.civId).toBe(d.id)
+    expect(a.endedTick).toBe(w.tick)
+    expect(d.government.taxRate).toBeCloseTo(0.1, 5)
+    expect(home.treasury).toBeGreaterThan(10)
+    expect(d.treasury + home.treasury).toBeCloseTo(400, 5)
+  })
+  it('hands many places back in one line of history', () => {
+    const { w, a, d, home, target, war } = twoCivs({ goal: 'resources', kind: 'rebellion', parent: true, moved: 0 })
+    const third = foundSettlement(createContext(w), home, createContext(w).residents(home.id).slice(0, 20), w.planet.grid.neighbors[home.cell * 6]!, { mobile: false, cause: 'test' })
+    recount(w)
+    expect(third.civId).toBe(a.id)
+    war.score = -60
+    endWar(createContext(w), war, 'The rebels gave up')
+    expect([home.civId, third.civId, target.civId]).toEqual([d.id, d.id, d.id])
+    const moves = w.history.pending.filter((e) => e.type === 'territory' && e.title.includes('passed'))
+    expect(moves).toHaveLength(1)
+    expect(moves[0]!.settlements).toEqual(expect.arrayContaining([home.id, third.id]))
+  })
+})
+
 describe('raids', () => {
   it('move real food and herds, and name the hunger behind them', () => {
     const w = bareWorld({ seed: 'raid', size: 80 })
@@ -194,6 +221,25 @@ describe('raids', () => {
     expect(taken).toBeGreaterThan(0)
     expect(s.stock[FOOD]!).toBeCloseTo(taken, 2)
     expect(s.stock[LIVESTOCK]!).toBeCloseTo(60 - x.stock[LIVESTOCK]!, 2)
+  })
+  it('that keep coming between two states end in a declared raiding war with a truce at its end', () => {
+    const w = bareWorld({ seed: 'feud', size: 120, techs: ['fire', 'stone_tools', 'hafting', 'bow'] })
+    const [s, x] = [...w.settlements] as [Settlement, Settlement]
+    const ctx = createContext(w)
+    recount(w)
+    const a = createCiv(ctx, [s], { cause: 'test' }), b = createCiv(ctx, [x], { cause: 'test' })
+    for (let i = 0; i < 40 && w.wars.size === 0; i++) {
+      w.tick++
+      for (const o of [s, x]) o.stock[FOOD] = 400
+      raid(openTheatre(createContext(w)), s, x, 'Food ran out', [], 0.6)
+    }
+    const war = w.wars.all()[0]!
+    expect([war.kind, war.goal, war.attackers[0], war.defenders[0]]).toEqual(['raid', 'raid', b.id, a.id])
+    const declared = w.history.pending.find((e) => e.id === war.eventId)!
+    expect(declared.causes.length).toBeGreaterThanOrEqual(3)
+    for (let i = 0; i < 16 && war.endTick < 0; i++) season(w)
+    expect(war.endTick).toBeGreaterThan(0)
+    expect(treatyBetween(w, a.id, b.id, 'peace')).toBeDefined()
   })
   it('are common in hungry years and rare in good ones', () => {
     const raidsWhen = (foodSecurity: number): number => {

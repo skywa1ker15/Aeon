@@ -102,9 +102,9 @@ export function createDisease(ctx: SimContext, rng: Rng, opts: DiseaseOptions = 
   const form = (kin && forms.find((f) => kin.name.endsWith(f.noun))) || (rng.chance(0.85) ? rng.pick(forms.filter((f) => !f.slow)) : rng.pick(forms))
   const prof = PROFILE[route]
 
-  // Most infections are mild; the skewed roll leaves about one in nine that kills more than a tenth of its cases.
+  // Most infections are mild; the skewed roll leaves about one in six that kills more than a tenth of its cases.
   const u = rng.next()
-  let lethality = 0.004 * pow(prof.deadliest / 0.004, pow(u, 2.6))
+  let lethality = 0.004 * pow(prof.deadliest / 0.004, pow(u, 1.7))
   let contagion = rng.range(...prof.contagion)
   let duration = rng.chance(0.75) ? 1 : 2
   let immunity = rng.chance(prof.lifelong) ? LIFELONG : rng.int(...prof.immunity)

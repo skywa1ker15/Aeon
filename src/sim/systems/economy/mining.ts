@@ -32,6 +32,7 @@ export function dig(t: Turn, spare: number): void {
   const near = depositsNear(w.planet, s.cell)
   if (near.length === 0) return
   const miners = s.labor[O.miner]
+  for (const d of near) if (!d.discovered && ORE_OF[d.kind].notice === Infinity && t.know.ores[d.kind]) d.discovered = true
   if (((t.ctx.tick + s.id) & 3) === 0) prospect(t, near, miners + 0.1 * t.effort)
   const hands = (miners + 0.5 * spare) * s.mods[M.mine] * t.tool
   if (hands <= 0) return
@@ -64,7 +65,6 @@ function prospect(t: Turn, near: readonly Deposit[], eyes: number): void {
     if (d.discovered || d.remaining <= 0 || !t.know.ores[d.kind]) continue
     if (!rng.chance(rateToChance(ORE_OF[d.kind].notice * Math.min(1.5, eyes / 10) * w.config.rates.discovery, 1))) continue
     d.discovered = true
-    if (d.kind === 'stone' || d.kind === 'flint' || d.kind === 'clay') continue
     const rows = ctx.residents(s.id).filter((r) => w.people.ageYears(r, ctx.tick) >= 14)
     const finders = rows.filter((r) => w.people.occupation[r] === O.miner)
     const finder = rows.length ? rng.pick(finders.length ? finders : rows) : -1
@@ -85,7 +85,7 @@ function exhaust(t: Turn, d: Deposit): void {
   d.remaining = 0
   const left = depositsNear(w.planet, s.cell).filter((o) => o !== d && o.discovered && o.remaining > 0 && ORE_OF[o.kind].good === good).length
   ctx.emit({
-    type: 'resource_depleted', importance: d.kind === 'stone' || d.kind === 'clay' || d.kind === 'flint' ? 1 : 2, title: `The ${name} near ${s.name} is worked out`,
+    type: 'resource_depleted', importance: ORE_OF[d.kind].notice === Infinity ? 1 : 2, title: `The ${name} near ${s.name} is worked out`,
     description: `Miners from ${s.name} took the last of a ${name} deposit that once held ${Math.round(d.initial)} units.`,
     cause: `${s.name} and its neighbours dug out all ${Math.round(d.initial)} units faster than new finds replaced them`, cell: d.cell, settlements: [s.id], civs: [s.civId],
     consequences: [left > 0 ? `${left} other known ${name} ${left === 1 ? 'source remains' : 'sources remain'} within reach` : `${s.name} must now trade for ${name} or do without`],

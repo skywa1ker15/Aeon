@@ -1,4 +1,4 @@
-import { ACTIONS, FLAG, HAZARD_KINDS, MEMORY_KINDS, N_MEMORIES, N_PERSONALITY, PERSONALITY } from '../../../sim/constants.ts'
+import { ACTIONS, FLAG, MEMORY_KINDS, N_MEMORIES, N_PERSONALITY, PERSONALITY } from '../../../sim/constants.ts'
 import type { Action, HazardKind } from '../../../sim/constants.ts'
 import type { Settlement, World } from '../../../sim/types.ts'
 import type { Place, ViewContext } from '../types.ts'

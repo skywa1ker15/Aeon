@@ -104,7 +104,7 @@ describe('founding', () => {
 describe('territory', () => {
   it('spreads from settlements over land, stops at water and never outlives its civ', () => {
     const { w, ctx, civ } = mixedCiv(300)
-    for (const s of w.settlements) s.kind = 'town'
+    for (const s of w.settlements) s.kind = 'metropolis'
     recomputeTerritory(ctx)
     const p = w.planet
     let cells = 0
@@ -197,6 +197,8 @@ describe('transfers and endings', () => {
 describe('holding together', () => {
   it('hunger and unrest in a foreign province lead to secession that names them', () => {
     const { w, civ, village } = mixedCiv(200)
+    // Good roads and mail, so that distance alone does not decide.
+    for (const m of ['land_travel', 'communication'] as const) oru(w).mods[MODS.indexOf(m)] = 14
     const loyal = cohesion(createContext(w), civ, village, 3).value
     const t = teva(w)
     const calm = cohesion(createContext(w), civ, t, 3).value

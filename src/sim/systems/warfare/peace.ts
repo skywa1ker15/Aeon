@@ -5,9 +5,9 @@ import type { Civ, Settlement, War } from '../../types.ts'
 import { endCiv, setOverlord, transferSettlement } from '../civilization.ts'
 import { adjustOpinion, relationOf, signTreaty } from '../diplomacy.ts'
 import { addStock, takeStock } from '../economy.ts'
-import { changeGovernment, installLeader } from '../politics.ts'
+import { changeGovernment, grantDemands, installLeader } from '../politics.ts'
 import {
-  aliveCiv, armiesOf, axis, count, foe, followedByDiplomacy, GOOD, isInternal, km, lastBattleEvent, leaderTrait, listNames, living, placesOf, seatOf, sideIds, sideOf, The, the,
+  aliveCiv, armiesOf, axis, biggest, count, foe, followedByDiplomacy, GOOD, isInternal, km, lastBattleEvent, leaderTrait, listNames, living, peopleIn, placesOf, seatOf, sideIds, sideOf, The, the,
 } from './common.ts'
 import type { Side, Theatre } from './common.ts'
 import { disband, orderTo, homeOf, setState } from './armies.ts'
@@ -19,7 +19,9 @@ const ENOUGH: Record<War['goal'], number> = {
   territory: 35, resources: 35, conquest: 70, independence: 30, succession: 55, religion: 45, ideology: 50, revenge: 25, raid: 12, revolution: 55, liberation: 35, trade: 30,
 }
 /** Years after which exhaustion ends any war, by kind. */
-const LONGEST: Record<War['kind'], number> = { interstate: 11, civil: 9, rebellion: 10, revolution: 6, separatist: 13, raid: 2 }
+const LONGEST: Record<War['kind'], number> = { interstate: 11, civil: 9, rebellion: 5, revolution: 6, separatist: 13, raid: 2 }
+/** Years of truce sworn at the end: longer when somebody won, short after a feud over herds. */
+const truceYears = (war: War, result: WarResult): number => (war.kind === 'raid' ? 6 : result === 'stalemate' ? 8 : 15)
 
 /** Checks whether the war is over: a side has vanished or lost everything, or both leaders would rather stop. */
 export function negotiate(t: Theatre, war: War): void {
@@ -39,7 +41,8 @@ export function negotiate(t: Theatre, war: War): void {
   else if (war.score <= -30 && wantA < 0.5 && rng.chance(0.4)) finish(t, war, `${The(a)} gave up the war`, 'defenders')
   else if (years >= 3 && war.battles.length === 0 && Math.abs(war.score) < 5) finish(t, war, `No army had reached the enemy in ${Math.floor(years)} years`, war.goal === 'independence' ? 'attackers' : 'stalemate')
   else if (years >= LONGEST[war.kind] || (years > 1 && wantA < 0.42 && wantD < 0.42 && rng.chance(0.4))) {
-    const held = war.goal === 'independence' && war.score > -25
+    // Rebels who are still in the field after all that time have made their point.
+    const held = (war.goal === 'independence' || war.kind === 'rebellion') && war.score > -25
     finish(t, war, `Both sides were worn out after ${count(Math.max(1, Math.round(years)), 'year')}`, held ? 'attackers' : resultByScore(war))
   }
 }
@@ -80,8 +83,8 @@ export function finish(t: Theatre, war: War, why: string, result: WarResult): vo
   const toll = `It lasted ${count(years, 'year')} and killed ${count(c.attackers + c.defenders, 'fighter')} and ${count(c.civilians, 'townsperson', 'townspeople')}${sick[0] + sick[1] ? `; ${sick[0] + sick[1]} more soldiers died of hunger, cold and sickness` : ''}`
   const causes = [war.eventId, lastBattleEvent(war)]
   let eventId = 0
-  if (a && d && a.endedTick < 0 && d.endedTick < 0 && !terms.some((x) => x.final) && war.kind !== 'raid') {
-    const treaty = signTreaty(ctx, 'peace', [a.id, d.id], result === 'stalemate' ? 8 : 15, terms.length ? terms.map((x) => x.text) : ['each side keeps what it held before the war'], `${capital(why)}. ${verdict}. ${toll}`, causes)
+  if (a && d && a.endedTick < 0 && d.endedTick < 0 && !terms.some((x) => x.final)) {
+    const treaty = signTreaty(ctx, 'peace', [a.id, d.id], truceYears(war, result), terms.length ? terms.map((x) => x.text) : [war.kind === 'raid' ? 'neither side raids the other' : 'each side keeps what it held before the war'], `${capital(why)}. ${verdict}. ${toll}`, causes)
     eventId = treaty.eventId
   }
   eventId ||= ctx.emit({
@@ -109,7 +112,7 @@ export function finish(t: Theatre, war: War, why: string, result: WarResult): vo
     const civ = aliveCiv(w, id)
     if (!civ) continue
     const won = outlasted === (side === 0 ? 'attackers' : 'defenders'), lost = outlasted === (side === 0 ? 'defenders' : 'attackers')
-    civ.warWeariness = clamp01(civ.warWeariness + (lost ? 0.12 : won ? -0.12 : 0))
+    civ.warWeariness = clamp01(civ.warWeariness + (lost ? 0.12 : won ? -0.05 : 0))
     const r = w.people.row(civ.leaderId)
     if (r >= 0 && !w.people.dead[r] && (won || lost)) {
       w.people.remember(r, won ? 'victory' : 'defeat', won ? 75 : -75, ctx.tick, eventId)
@@ -128,11 +131,11 @@ export function feelingOf(war: War, civId: number): 'victory' | 'defeat' | 'war'
 function drawTerms(t: Theatre, war: War, a: Civ, d: Civ, result: WarResult): Term[] {
   const { ctx, w } = t
   const reason = `The ${war.name}`
-  const cede = (s: Settlement, to: Civ): Term => ({ text: `${s.name} goes to ${to.name}`, apply: (id) => { s.occupierId = 0; transferSettlement(ctx, s, to.id, `${reason} gave ${s.name} to ${to.name}`, [id]) } })
+  const cede = (list: Settlement[], to: Civ): Term => ({ text: `${listNames(list.map((s) => s.name))} ${list.length === 1 ? 'goes' : 'go'} to ${to.name}`, apply: (id) => passOver(t, list, to, `${reason} gave ${list.length === 1 ? list[0]!.name : 'them'} to ${to.name}`, id) })
   const heldBy = (side: Side): Settlement[] => t.places.filter((s) => living(s) && s.occupierId > 0 && s.civId !== s.occupierId && sideIds(war, side).includes(s.occupierId) && aliveCiv(w, s.occupierId) !== undefined && sideOf(war, s.civId) === foe(side))
   if (result === 'collapse') {
     // The survivors keep what they were holding when the other state fell apart.
-    return t.places.filter((s) => living(s) && s.occupierId > 0 && s.civId !== s.occupierId && sideOf(war, s.occupierId) >= 0 && aliveCiv(w, s.occupierId) && (s.civId === 0 || !aliveCiv(w, s.civId) || sideOf(war, s.civId) >= 0)).map((s) => cede(s, w.civs.must(s.occupierId)))
+    return byHolder(t.places.filter((s) => living(s) && s.occupierId > 0 && s.civId !== s.occupierId && sideOf(war, s.occupierId) >= 0 && aliveCiv(w, s.occupierId) && (s.civId === 0 || !aliveCiv(w, s.civId) || sideOf(war, s.civId) >= 0)), 0).map(([to, list]) => cede(list, w.civs.must(to)))
   }
   if (a.endedTick >= 0 || d.endedTick >= 0) return []
   if (result === 'stalemate') return []
@@ -144,9 +147,9 @@ function drawTerms(t: Theatre, war: War, a: Civ, d: Civ, result: WarResult): Ter
   const theirs = placesOf(t, loser.id)
   const terms: Term[] = []
   const goal = attackersWon ? war.goal : 'territory'
-  const annex = (list: Settlement[]): void => { for (const s of list) terms.push(cede(s, aliveCiv(w, s.occupierId) ?? winner)) }
+  const annex = (list: Settlement[]): void => { for (const [to, places] of byHolder(list, winner.id)) terms.push(cede(places, aliveCiv(w, to) ?? winner)) }
   const total = theirs.length > 0 && theirs.every((s) => held.includes(s))
-  if (goal === 'conquest' && (total || Math.abs(war.score) >= 85)) {
+  if (goal === 'conquest' && total) {
     annex(seatLast(theirs, loser))
     terms.push(dissolve(t, loser, winner, reason))
     return terms
@@ -165,12 +168,35 @@ function drawTerms(t: Theatre, war: War, a: Civ, d: Civ, result: WarResult): Ter
     annex(take.slice(0, goal === 'conquest' ? 99 : 3).filter((s) => theirs.length > 1 || s.civId !== loser.id))
   }
   const free = !loser.overlordId && winner.overlordId !== loser.id && goal !== 'independence'
+  // What the armies could not hold keeps its own rulers and pays tribute instead.
   const weak = attackersWon && loser.population < winner.population * 0.6 && (goal === 'conquest' || goal === 'religion' || goal === 'succession')
   // A people whose every home is held has nothing left to bargain with.
   if (free && (weak || total)) terms.push({ text: `${loser.name} accepts ${winner.name} as overlord`, apply: (id) => setOverlord(ctx, loser, winner.id, `${reason} ended in defeat for ${loser.name}`, [id]) })
   const payment = goal === 'independence' ? null : reparations(t, winner, loser, clamp(Math.abs(war.score) / 250, 0.08, 0.35))
   if (payment) terms.push(payment)
   return terms
+}
+/** Places grouped by the civ whose troops hold them, or by `other` when nobody's do. */
+function byHolder(list: Settlement[], other: number): [number, Settlement[]][] {
+  const groups = new Map<number, Settlement[]>()
+  for (const s of list) { const to = s.occupierId || other, g = groups.get(to); if (g) g.push(s); else groups.set(to, [s]) }
+  return [...groups]
+}
+/** Places that change hands under one treaty do so together and are recorded once. */
+function passOver(t: Theatre, list: Settlement[], to: Civ, cause: string, eventId: number): void {
+  const { ctx, w } = t
+  const moving = list.filter((s) => living(s) && s.civId !== to.id)
+  if (moving.length === 0) return
+  let causes = [eventId]
+  if (moving.length > 1) {
+    const from = [...new Set(moving.map((s) => s.civId))].filter((id) => id > 0), old = listNames(from.map((id) => w.civs.must(id).name))
+    causes = [ctx.emit({
+      type: 'territory', importance: 2, title: `${moving.length} settlements passed ${old ? `from ${old} ` : ''}to ${to.name}`,
+      description: `${listNames(moving.map((s) => s.name))}, ${count(peopleIn(moving), 'person', 'people')} in all, are now governed by ${to.name}.`,
+      cause, causes, cell: biggest(moving).cell, settlements: moving.map((s) => s.id), civs: [to.id, ...from],
+    })]
+  }
+  for (const s of moving) { s.occupierId = 0; transferSettlement(ctx, s, to.id, cause, causes, moving.length > 1) }
 }
 const nearness = (t: Theatre, s: Settlement, to: Civ): number => { const seat = t.w.settlements.get(to.capitalId); return seat ? km(t.w, seat.cell, s.cell) : 0 }
 
@@ -211,16 +237,24 @@ function reparations(t: Theatre, winner: Civ, loser: Civ, share: number): Term |
 /** All of a state's settlements pass to another, the seat of government last. */
 const handOver = (t: Theatre, list: Settlement[], from: Civ, to: Civ, cause: string): Term => ({
   text: `${listNames(list.map((s) => s.name))} ${list.length === 1 ? 'returns' : 'return'} to ${to.name}`,
-  apply: (id) => { for (const s of seatLast(list, from)) { s.occupierId = 0; transferSettlement(t.ctx, s, to.id, cause, [id]) } },
+  apply: (id) => passOver(t, seatLast(list, from), to, cause, id),
 })
 const seatLast = (list: Settlement[], civ: Civ): Settlement[] => [...list.filter((s) => s.id !== civ.capitalId), ...list.filter((s) => s.id === civ.capitalId)]
 
 /** A breakaway keeps its own state; rivals for the throne take over the old one. */
-function rebelsWin(t: Theatre, war: War, a: Civ, d: Civ, cede: (s: Settlement, to: Civ) => Term): Term[] {
+function rebelsWin(t: Theatre, war: War, a: Civ, d: Civ, cede: (list: Settlement[], to: Civ) => Term): Term[] {
   const { ctx } = t, reason = `The ${war.name}`
+  if (war.kind === 'rebellion' && war.goal !== 'independence') {
+    const risen = placesOf(t, a.id)
+    return [
+      { text: `${d.name} grants what the rebels asked for and pardons them`, apply: (id) => { for (const x of grantDemands(ctx, d, risen)) ctx.consequence(id, `In ${d.name}, ${x}`) } },
+      handOver(t, risen, a, d, `${reason} ended with their demands granted`),
+      dissolve(t, a, d, reason),
+    ]
+  }
   if (war.goal !== 'succession' && war.goal !== 'revolution' && war.goal !== 'ideology' && war.goal !== 'conquest') {
     const kin = t.places.filter((s) => living(s) && s.civId === d.id && s.occupierId === a.id && s.id !== d.capitalId).slice(0, 4)
-    return [freed(t, a, d, reason), ...kin.map((s) => cede(s, a))]
+    return [freed(t, a, d, reason), ...(kin.length ? [cede(kin, a)] : [])]
   }
   const kind = a.government.kind, leader = a.leaderId
   return [

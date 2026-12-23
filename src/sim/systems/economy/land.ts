@@ -23,6 +23,9 @@ const FIELD_PER_FARMER = 0.0085
 const FARMABLE = 0.85
 /** Fertility that long farming without manure or fallow settles at. */
 export const POOR_SOIL = 0.3
+/** How much better dunged fields stay, and the animals it takes for a whole cell of them. */
+const MANURE = 0.18
+const HERD_PER_FIELD = 400
 /** Animals a cell of open grass can feed, and that one herder can mind. */
 const PASTURE = 900
 const HERD_PER_HERDER = 30
@@ -53,6 +56,18 @@ const effortToTake = (pool: number, reachable: number): number => (pool > 1e-6 ?
  */
 const withinReach = (animals: number): number => Math.min(0.5 * animals, 11 * log(1 + animals / 40))
 
+/** What `hands` hunters or fishers bring home together from `animals` within a season, at `rate` each in untouched country. */
+const haul = (animals: number, hands: number, rate: number, room = 1): number => effortToTake(withinReach(animals) * room, hands * rate)
+const huntRate = (skill: number): number => HUNT_RATE * Math.sqrt(skill)
+const fishRate = (skill: number, gear: boolean): number => FISH_RATE * Math.sqrt(skill) * (gear ? 1 : 0.5)
+/**
+ * What one more ordinary hunter can count on in a season where `hunters` already work, from the same rule that decides the real
+ * catch. `game` is ecology's gameAt, `skill` the settlement's hunt modifier. People choose their work by this.
+ */
+export const expectedGame = (game: number, hunters: number, skill: number): number => haul(game, 0.85 * (hunters + 1), huntRate(skill)) / (hunters + 1)
+/** The same for fishers; `gear` is knowledge of nets and hooks. */
+export const expectedFish = (fish: number, fishers: number, skill: number, gear: boolean): number => haul(fish, 0.85 * (fishers + 1), fishRate(skill, gear), Math.max(1, skill)) / (fishers + 1)
+
 /** Game and fish belong to real animal populations, so ecology decides what can be taken. Returns the effort that found nothing to catch. */
 export function huntAndFish(t: Turn): number {
   const { s, w, ctx } = t
@@ -65,40 +80,59 @@ export function huntAndFish(t: Turn): number {
     return caught
   }
   const hunters = s.labor[O.hunter] * t.tool * t.zeal
-  if (hunters > 0) make(t, O.hunter, G.hides, 0.25 * go(hunters, HUNT_RATE * Math.sqrt(s.mods[M.hunt]), false, O.hunter, withinReach(gameAt(w, s.cell, false))))
+  if (hunters > 0) make(t, O.hunter, G.hides, 0.25 * go(hunters, huntRate(s.mods[M.hunt]), false, O.hunter, withinReach(gameAt(w, s.cell, false))))
   const fishers = (s.labor[O.fisher] + 0.3 * s.labor[O.sailor]) * t.tool * t.zeal
   if (fishers > 0) {
     const water = w.planet.river[s.cell] > 0.5 || t.near.some((c) => !isDry(w, c))
     // Boats and nets open up more water; hooks and spears are slow work.
-    if (water) go(fishers, FISH_RATE * Math.sqrt(s.mods[M.fish]) * (t.know.fishing_gear ? 1 : 0.5), true, O.fisher, withinReach(gameAt(w, s.cell, true)) * Math.max(1, s.mods[M.fish]))
+    if (water) go(fishers, fishRate(s.mods[M.fish], t.know.fishing_gear), true, O.fisher, withinReach(gameAt(w, s.cell, true)) * Math.max(1, s.mods[M.fish]))
     else idle += fishers
   }
   return idle
 }
 
-/** Gathers wild plants with the foragers and with hunters who had no more game to follow. */
-export function gatherPlants(t: Turn, spare: number): void {
-  const { s, w, near, season } = t, p = w.planet, share = season.share
-  const effort = s.labor[O.forager] * t.tool * t.zeal * s.mods[M.forage] + 0.8 * spare
-  if (effort <= 0) return
-  // Better methods (cooking, leaching, grinding) also make more of what grows edible.
-  const methods = Math.sqrt(Math.max(1, s.mods[M.forage]))
+/** Picks wild plants around the settlement. `variety` widens what counts as food. Taking more than regrows thins the land. */
+function pick(t: Turn, effort: number, variety: number): number {
+  const { w, near, season } = t, p = w.planet, share = season.share
   let pool = 0
   for (let i = 0; i < near.length; i++) {
     const c = near[i]
-    share[i] = isDry(w, c) ? Math.max(0, wildFood(p, c) * methods - (season.gathered.get(c) ?? 0)) * (i ? WALK : 1) : 0
+    share[i] = isDry(w, c) ? Math.max(0, wildFood(p, c) * variety - (season.gathered.get(c) ?? 0)) * (i ? WALK : 1) : 0
     pool += share[i]
   }
   const taken = effortToTake(pool, effort * GATHER_RATE)
-  if (taken <= 0) return
+  if (taken <= 0) return 0
   for (let i = 0; i < near.length; i++) {
     if (share[i] <= 0) continue
-    const c = near[i], cut = (taken * share[i]) / pool, all = wildFood(p, c) * methods, before = season.gathered.get(c) ?? 0
+    const c = near[i], cut = (taken * share[i]) / pool, all = wildFood(p, c) * variety, before = season.gathered.get(c) ?? 0
     season.gathered.set(c, before + cut)
     const excess = Math.min(cut, before + cut - RENEWABLE * all) / all
     if (excess > 0) p.vegetation[c] *= 1 - 0.45 * excess
   }
-  make(t, O.forager, G.food, taken)
+  return make(t, O.forager, G.food, taken)
+}
+/** Better methods (cooking, leaching, grinding) make more of what grows edible. */
+const methods = (t: Turn): number => Math.sqrt(Math.max(1, t.s.mods[M.forage]))
+
+/** Gathers wild plants with the foragers and with hunters who had no more game to follow. */
+export function gatherPlants(t: Turn, spare: number): void {
+  const effort = t.s.labor[O.forager] * t.tool * t.zeal * t.s.mods[M.forage] + 0.8 * spare
+  if (effort > 0) pick(t, effort, methods(t))
+}
+
+/** Ration below which people stop being choosy. */
+const DESPERATE = 0.75
+/** Bark, bitter roots, seaweed, snails and rodents: how much more there is to eat for people who cannot be choosy. */
+const FAMINE_FOOD = 1.7
+/** Worker-seasons that every person, weak, old or very young, puts into the search when there is nothing else. */
+const SEARCH = 0.3
+/**
+ * When the stores will not see people through the season, everybody goes out to look for something to eat. This does not depend
+ * on the strength of the workers, so hunger cannot starve the very labour that would end it.
+ */
+export function scrounge(t: Turn): void {
+  const missing = 1 - t.s.stock[G.food] / (DESPERATE * t.foodNeed)
+  if (missing > 0) pick(t, SEARCH * t.people * missing * (t.s.besiegedBy ? 0.2 : 1), FAMINE_FOOD * methods(t))
 }
 
 /** 0..1 how well crops do in a cell this season. A river waters irrigated fields through a dry spell. */
@@ -126,6 +160,8 @@ export function farm(t: Turn, spare: number): void {
   const wanted = farmers * fieldPerFarmer(t)
   // Each harvest wears the soil toward a poor but stable state.
   const wear = 0.0018 * (t.know.fertilizer ? 0.15 : t.know.crop_rotation ? 0.35 : 1)
+  // Dung from the herds keeps old fields in better heart.
+  const worn = POOR_SOIL + MANURE * clamp01(s.stock[G.livestock] / (HERD_PER_FIELD * (wanted + 0.02)))
   let hands = wanted, food = 0
   for (let i = 0; i < near.length && hands > 0; i++) {
     const c = near[i], used = season.worked.get(c) ?? 0, free = p.farmed[c] - used
@@ -136,7 +172,7 @@ export function farm(t: Turn, spare: number): void {
     season.worked.set(c, used + worked)
     food += worked * FIELD_YIELD * cropGrowth(season, c, irrigated)
     // River silt brings nutrients back.
-    if (p.soil[c] > POOR_SOIL) p.soil[c] -= (wear * (p.soil[c] - POOR_SOIL) * worked * (p.river[c] > 20 ? 0.3 : 1)) / p.farmed[c]
+    if (p.soil[c] > worn) p.soil[c] -= (wear * (p.soil[c] - worn) * worked * (p.river[c] > 20 ? 0.3 : 1)) / p.farmed[c]
   }
   food *= pow(Math.max(0.2, s.mods[M.farm]), 0.62)
   make(t, O.farmer, G.food, food)
@@ -144,14 +180,18 @@ export function farm(t: Turn, spare: number): void {
   if (hands > 0.15 * wanted && ((t.ctx.tick + s.id) & 1) === 0) clearLand(t, hands, farmers, irrigated)
 }
 
+/** Where the law protects the woods, fields may only take open ground and households burn less, unless people are hungry. */
+const woodsProtected = (t: Turn): boolean => t.s.foodSecurity >= 0.9 && !!t.s.civId && !!t.w.civs.get(t.s.civId)?.laws.some((l) => l.law === 'forest_protection')
+
 /** Twice a year idle farmers break new ground, best and nearest first; forest is felled for it. */
 function clearLand(t: Turn, missing: number, farmers: number, irrigated: boolean): void {
   const { w, s, near, season } = t, p = w.planet
   let best = -1, most = 0.04, room = 0
+  const spared = woodsProtected(t)
   for (let i = 0; i < near.length; i++) {
     const c = near[i]
     if (!isDry(w, c) || p.farmed[c] >= FARMABLE) continue
-    const space = FARMABLE * (1 - ruggedness(p, c) * 0.8) - p.farmed[c]
+    const space = Math.min(FARMABLE * (1 - ruggedness(p, c) * 0.8), spared ? 1 - p.forest[c] : 1) - p.farmed[c]
     if (space <= 0.002) continue
     const wet = p.moisture[c] + (irrigated && p.river[c] > 0.5 ? 0.35 : 0)
     // Judged by the normal warm season, not by today's weather.
@@ -221,7 +261,7 @@ export function chores(t: Turn): number {
   }
   const standing = trees + 0.08 * scrub
   const rate = CUT_RATE * t.tool * (standing / (standing + 0.2))
-  const cut = Math.min(Math.max(0, t.goal[G.wood] - s.stock[G.wood]), 0.7 * hands * rate, standing * TIMBER * 0.04)
+  const cut = (woodsProtected(t) ? 0.6 : 1) * Math.min(Math.max(0, t.goal[G.wood] - s.stock[G.wood]), 0.7 * hands * rate, standing * TIMBER * 0.04)
   if (cut > 0) {
     make(t, O.none, G.wood, cut)
     hands -= cut / rate

@@ -2,14 +2,16 @@
  * The human life course: birth, growth, courtship, parenthood, ageing and death.
  * People are born in lifecycle-spawn.ts and form ties in lifecycle-bonds.ts; this file runs their bodies.
  */
-import { ACTIONS, FLAG, MODS, N_NEEDS, N_PERSONALITY, N_SKILLS, N_TRAITS, NEEDS, OCCUPATIONS, PERSONALITY, TECH_INDEX, TRAITS } from '../constants.ts'
+import { ACTIONS, FLAG, MODS, N_NEEDS, N_PERSONALITY, N_SKILLS, N_TRAITS, NEEDS, OCCUPATIONS, PERSONALITY, TECH_INDEX, TRAITS, WATER_NONE } from '../constants.ts'
 import type { DeathCause } from '../constants.ts'
 import { bitHas } from '../core/bitset.ts'
 import { clamp, clamp01, exp, lerp, rateToChance, smoothstep } from '../core/dmath.ts'
+import { altitude } from '../core/geo.ts'
 import type { Rng } from '../core/rng.ts'
-import type { SimContext, System } from '../types.ts'
-import { dangerAt } from './ecology.ts'
-import { coldTolerance, famineResistance, heatTolerance, infectionResistance } from './genetics.ts'
+import type { Settlement, SimContext, System, World } from '../types.ts'
+import { dangerAt, gameAt } from './ecology.ts'
+import { reach } from './economy/turn.ts'
+import { altitudeTolerance, coldTolerance, famineResistance, gravityTolerance, heatTolerance, HOME_GRAVITY, infectionResistance, suitedSkin, sunMismatch } from './genetics.ts'
 import { courtship, feud, findGuardian, guardianOf, loverOf, reviewMarriage } from './lifecycle-bonds.ts'
 import type { Singles } from './lifecycle-bonds.ts'
 import { spawnPerson } from './lifecycle-spawn.ts'
@@ -20,16 +22,26 @@ export type { Descent, SpawnOptions } from './lifecycle-spawn.ts'
 
 /**
  * Calibration. Rates are yearly hazards for an average, well-fed person without medicine; specific diseases, hunger,
- * war and disasters come on top. This system alone gives about 35 percent child mortality, a life expectancy at birth
- * near 38, 4.0 to 4.6 births per forager woman 3.5 years apart and 5 per farmer woman 2.75 years apart. In the whole
- * engine foragers then grow by 0.2 to 0.5 percent a year while they spread, early farmers by up to 0.9.
+ * war and disasters come on top. What decides growth:
+ *  - Death: about two in five children die before 15 until real medicine arrives; clean water helps, crowding harms.
+ *  - Foragers bear 4 to 5 children: nursing lasts long, longer still on the trail, and a woman conceives less easily
+ *    where many people live off the same wild land. Alone in rich country they grow, in full country they do not.
+ *  - Farmers wean on porridge and bear 5 to 6, and pay part of that back in dirtier, more crowded homes.
+ *  - The transition: child deaths fall first, then schooled, prosperous couples who trust their children to live have fewer.
  */
 export const TUNE = {
   // Death
   /** First year of life, by season. */
   infancy: [0.52, 0.21, 0.15, 0.12],
   /** Common childhood illness from age 1: start, decline per year, floor. */
-  childhood: 0.058, childhoodDecline: 0.33, childhoodFloor: 0.0025,
+  childhood: 0.052, childhoodDecline: 0.33, childhoodFloor: 0.0025,
+  /** Risk of infants, children and mothers in a place without any sanitation, and how much of it clean living removes. */
+  filth: 1.4, cleanliness: 0.65,
+  /**
+   * How much medicine prevents early deaths, by the cube of what the `medicine` modifier adds to folk care, and deaths of old age, by the square.
+   * Herbs, surgery and inoculation (up to 1.9) save about one child in ten, germ theory (2.9) more than half, vaccines and antibiotics (4 to 7) nearly all.
+   */
+  cure: 0.2, longLife: 0.08,
   /** Everyday illness of adults that is not one of the named diseases. */
   background: 0.007,
   /** Gompertz ageing: hazard at age 0 and its growth per year of age. */
@@ -47,6 +59,12 @@ export const TUNE = {
   starvation: 6, thirst: 6, exposure: 2.4, heat: 0.6,
   /** Season mean temperatures (C) at which cold and heat matter. */
   coldBelow: 14, heatAbove: 33,
+  /** Height (m) at which thin air begins to tell and at which it is at its worst, and what it adds there to illness and infancy. */
+  thinAirFrom: 2500, thinAirFull: 5000, thinAir: 0.8,
+  /** Added to illness, infancy and ageing by twice the pull bodies are made for. */
+  heavy: 0.5,
+  /** Added to child mortality by a skin wholly unsuited to the sun of the place. */
+  sun: 0.06,
   /** Health lost per season at complete deprivation: hunger, thirst, cold, heat. */
   harm: [0.13, 0.3, 0.16, 0.12],
   /** Share of lost health regained per season. */
@@ -58,28 +76,36 @@ export const TUNE = {
   /** Fertility rises from the first age to 20, falls from the second and ends at the third. */
   menarche: 15, decline: 21, menopause: 42,
   /** Chance per season that a healthy woman of 21 with a partner conceives a child she will carry to term. */
-  conception: 0.28,
-  /** Share of that chance in a place whose food will not last the year, and with plenty in reach: empty land and good years bring more children. */
-  scarce: 0.68, plenty: 0.92,
-  /** Seasons for which breastfeeding holds back conception: foragers, and farmers with porridge and milk for weaning. */
-  nursingForager: 9.5, nursingFarmer: 4.5,
+  conception: 0.268,
+  /** Share of that chance in a place whose food will not last the year; the rest comes with food for a year and a half. */
+  scarce: 0.7,
+  /** People that a cell of lush, warm country feeds for long from the wild, and that a season's worth of fish in the water nearby adds. */
+  wildLand: 36, wildWater: 0.1,
+  /** Foragers for whom the land within a few days' walk holds just enough conceive this many times less than those with it to themselves (minus one). */
+  shared: 0.7,
+  /** Seasons for which breastfeeding holds back conception: foragers in camp, what carrying a child on the trail adds, and farmers with porridge and milk for weaning. */
+  nursingForager: 9.5, nursingTrail: 1.5, nursingFarmer: 6,
   gestation: 3,
   /** Fecundity falls between these food need values. */
   leanFood: 60, fullFood: 190,
-  /** Largest cut in births by couples who plan their family, reached between these numbers of children. Keeps modern births a little above replacement. */
-  planning: 0.97, planFrom: 0.5, planTo: 3,
+  /** Children wanted by couples who leave it to nature and by those who plan all they can, and the largest cut in conceptions once they have them. Modern families end up near two. */
+  wantedMost: 7, wantedLeast: 1.8, planning: 0.985,
   /**
-   * Workload governor. Above `crowdStart` x config.maxPopulation births fall, by `crowdCut` at `crowdFull` and beyond.
-   * Nobody is removed: a crowded world simply has fewer children than deaths. Behaviour raises stress over the same range.
+   * Workload governor. Above `crowdStart` x config.maxPopulation homes and land for new families run short: births fall by
+   * the factor exp(-crowdSteep x excess), somewhat more where people already live close together and less in empty country.
+   * Nobody is removed. The slope is gentle on purpose, because births answer today's numbers but change them for a lifetime:
+   * a steep one makes the population swing. For the same reason births in a crowded world follow the homes there are and
+   * not the number of young women (`settled` is that number, weighted by fertility, per head of a population at rest), so a
+   * large generation is not followed by another. Behaviour raises stress over the same range.
    */
-  crowdStart: 0.8, crowdFull: 1.1, crowdCut: 0.96,
+  crowdStart: 0.75, crowdSteep: 3.5, settled: 0.1,
 }
 
 const YEAR = 4, MAX_AGE = 130, CHILD_END = 14 * YEAR
 const FOOD = NEEDS.indexOf('food'), WATER = NEEDS.indexOf('water'), WARMTH = NEEDS.indexOf('warmth')
 const T_COGNITION = TRAITS.indexOf('cognition'), T_FERTILITY = TRAITS.indexOf('fertility'), T_LONGEVITY = TRAITS.indexOf('longevity'), T_IMMUNITY = TRAITS.indexOf('immunity')
 const RISK_TOLERANCE = PERSONALITY.indexOf('risk_tolerance')
-const M_MEDICINE = MODS.indexOf('medicine')
+const M_MEDICINE = MODS.indexOf('medicine'), M_LITERACY = MODS.indexOf('literacy')
 const [FORAGER, HUNTER, FISHER, FARMER, HERDER] = (['forager', 'hunter', 'fisher', 'farmer', 'herder'] as const).map((o) => OCCUPATIONS.indexOf(o)) as [number, number, number, number, number]
 
 // ───────── tables by age, built once from the constants above
@@ -113,37 +139,62 @@ interface Place {
   /** Multipliers on infant, child and maternal risk, on ageing, and on dying of an injury. */
   care: number; ageing: number; injury: number
   healing: number
-  /** Seasons of nursing before a woman conceives again, and the effect of the year's food prospects on conception. */
+  /** Seasons of nursing before a woman conceives again, and the effect of stores, harvest and shared land on conception. */
   nursing: number; prospects: number
+  /** 0.6 in empty country .. 1.4 in the thick of a city: how strongly a full world is felt here. */
+  closeness: number
   /** 0..1 how far medicine, city life and comfort make small families the choice. */
   planning: number
   /** Degrees C this season. */
   temperature: number
   /** 0..1 danger from wild animals. */
   wildlife: number
+  /** What thin air and a heavy pull add to the risks of an unadapted body, and the skin tone that suits the sun here. */
+  thinAir: number; heavy: number; skin: number
   hardship: number[]
 }
+const NOWHERE: Place = { care: 1, ageing: 1, injury: 1, healing: 1, nursing: TUNE.nursingForager, prospects: 1, closeness: 1, planning: 0, temperature: 18, wildlife: 0, thinAir: 0, heavy: 0, skin: 128, hardship: [] }
+
+/** Everyone living within about two days' walk of a settlement, and how many foragers the same land and water feed for long. */
+function countryside(w: World, s: Settlement): { people: number; feeds: number } {
+  const p = w.planet
+  let people = 0, feeds = TUNE.wildWater * gameAt(w, s.cell, true)
+  for (const c of reach(p.grid, s.cell, 2)) {
+    const id = p.settlementAt[c]!
+    if (id) people += w.settlements.get(id)?.population ?? 0
+    if (p.water[c] === WATER_NONE) feeds += TUNE.wildLand * p.vegetation[c]! * clamp(0.35 + p.tempMean[c]! / 2200, 0.2, 1) * (1 - p.farmed[c]!)
+  }
+  return { people: Math.max(people, s.population), feeds: Math.max(1, feeds) }
+}
+
 function placeOf(ctx: SimContext, id: number): Place {
   const { w } = ctx
   const s = w.settlements.get(id)
-  if (!s) return { care: 1, ageing: 1, injury: 1, healing: 1, nursing: TUNE.nursingForager, prospects: 1, planning: 0, temperature: 18, wildlife: 0, hardship: [] }
-  const medicine = Math.max(0.5, s.mods[M_MEDICINE]!)
-  const saved = clamp01((1 - 1 / medicine) / 0.75)
+  if (!s) return NOWHERE
+  const medicine = Math.max(0.5, s.mods[M_MEDICINE]!), skill = Math.max(0, medicine - 1)
+  const saved = 1 - 1 / (1 + TUNE.cure * skill * skill * skill)
   const fromLand = s.labor[FARMER]! + s.labor[HERDER]!
   const fed = fromLand + s.labor[FORAGER]! + s.labor[HUNTER]! + s.labor[FISHER]!
-  const weaning = clamp01((fed > 0 ? 0.8 * (fromLand / fed) : 0) + (s.mobile ? 0 : 0.15) + (bitHas(s.known, TECH_INDEX.pottery) ? 0.15 : 0))
+  const tilled = fed > 0 ? fromLand / fed : 0
+  const weaning = clamp01(0.8 * tilled + (s.mobile ? 0 : 0.15) + (bitHas(s.known, TECH_INDEX.pottery) ? 0.15 : 0))
+  const trail = !s.mobile ? 0 : s.destCell >= 0 ? 1 : clamp01(1 - (ctx.tick - (s.arrivedTick ?? s.foundedTick)) / 6)
   const city = s.kind === 'metropolis' || s.kind === 'city' ? 1 : s.kind === 'town' ? 0.5 : 0
+  const land = countryside(w, s)
+  // Raising children costs more where they go to school, live in towns and are expected to do well.
+  const upbringing = 0.45 * clamp01(s.mods[M_LITERACY]!) + 0.3 * clamp01(s.prosperity) + 0.25 * city
   const hardship = ctx.signals.hardship.get(id)
   return {
-    care: (1.65 - clamp01(s.sanitation)) / (medicine * Math.sqrt(medicine)),
-    ageing: 1 / (1 + 0.9 * Math.max(0, medicine - 1)),
+    care: ((TUNE.filth - TUNE.cleanliness * clamp01(s.sanitation)) * (1 - saved)) / Math.min(1, medicine),
+    ageing: 1 / (1 + TUNE.longLife * skill * skill),
     injury: 1 / (0.5 + 0.5 * medicine),
     healing: Math.min(2, 0.7 + 0.3 * medicine),
-    nursing: lerp(TUNE.nursingForager, TUNE.nursingFarmer, weaning),
-    prospects: lerp(TUNE.scarce, TUNE.plenty, smoothstep(0.8, 1.8, s.foodSecurity)),
-    planning: (0.2 + 0.8 * saved) * clamp01(0.4 * saved + 0.2 * city + 0.3 * clamp01(s.prosperity)),
+    nursing: lerp(TUNE.nursingForager + TUNE.nursingTrail * trail, TUNE.nursingFarmer, weaning),
+    prospects: lerp(TUNE.scarce, 1, smoothstep(0.7, 1.6, s.foodSecurity)) / (1 + TUNE.shared * (1 - tilled) * (land.people / land.feeds)),
+    closeness: 0.6 + (0.8 * land.people) / (land.people + 400),
+    planning: (0.25 + 0.75 * saved) * clamp01(0.5 * saved + 0.5 * upbringing),
     temperature: w.planet.temp[s.cell]! / 100,
     wildlife: dangerAt(w, s.cell),
+    thinAir: TUNE.thinAir * smoothstep(TUNE.thinAirFrom, TUNE.thinAirFull, altitude(w.planet, s.cell)), heavy: TUNE.heavy * Math.max(0, w.rules.gravity / HOME_GRAVITY - 1), skin: suitedSkin(w.planet.grid.lat[s.cell]!),
     hardship: hardship ? [hardship] : [],
   }
 }
@@ -187,19 +238,22 @@ function live(ctx: SimContext, place: Place, row: number, age: number, germs: nu
   p.health[row] = health
 
   const frail = 1 + 2.5 * Math.max(0, 0.75 - health)
-  const care = place.care * frail
+  let load = 1
+  if (place.thinAir > 0) load += place.thinAir / altitudeTolerance(w, row)
+  if (place.heavy > 0) load += place.heavy / gravityTolerance(w, row)
+  const care = place.care * frail * load
   risk[STARVATION] = TUNE.starvation * hunger * hunger * (1.05 - health) * weak
   risk[THIRST] = TUNE.thirst * thirst * thirst * thirst * weak * frail
   risk[EXPOSURE] = TUNE.exposure * cold * cold * weak * frail
   risk[HEAT] = TUNE.heat * heat * heat * (1 + 2 * thirst) * weak * frail
   risk[INFANCY] = 0
   if (years < 15) {
-    const upkeep = (care * germs * (years < 8 ? careOf(ctx, row) : 1)) / infectionResistance(w, row)
+    const upkeep = (care * germs * (years < 8 ? careOf(ctx, row) : 1)) / infectionResistance(w, row) * (1 + TUNE.sun * sunMismatch(w, row, place.skin))
     // Babies are born after this check, so the first season of life is the one that ends at age 1.
     if (age <= YEAR) risk[INFANCY] = TUNE.infancy[Math.max(0, age - 1)]! * upkeep
     risk[ILLNESS] = CHILD_RISK[years]! * upkeep
   } else risk[ILLNESS] = TUNE.background * care
-  risk[OLD_AGE] = AGE_RISK[years]! * LONGEVITY[p.traits[row * N_TRAITS + T_LONGEVITY]!]! * place.ageing * frail
+  risk[OLD_AGE] = AGE_RISK[years]! * LONGEVITY[p.traits[row * N_TRAITS + T_LONGEVITY]!]! * place.ageing * frail * (1 + 0.5 * (load - 1))
   const work = WORK[p.action[row]!] ?? EVERYDAY
   const recklessness = 0.5 + p.personality[row * N_PERSONALITY + RISK_TOLERANCE]! / 255
   const animals = TUNE.wildlife * work.outdoors * place.wildlife * recklessness * place.injury
@@ -240,17 +294,27 @@ function learnFromParent(ctx: SimContext, row: number): void {
 
 // ───────── parenthood
 const NOT_NURSING = 255
-/** Age in seasons of each woman's youngest living child, or NOT_NURSING. A baby's death ends nursing, so the next comes sooner. */
-function nursingAges(ctx: SimContext): Uint8Array {
+interface Mothers {
+  /** Age in seasons of each woman's youngest living child, or NOT_NURSING. A baby's death ends nursing, so the next comes sooner. */
+  nursed: Uint8Array
+  /** Women of childbearing age, each counted by her fertility. */
+  fertile: number
+}
+function countMothers(ctx: SimContext): Mothers {
   const p = ctx.w.people
-  const out = new Uint8Array(p.count).fill(NOT_NURSING)
+  const nursed = new Uint8Array(p.count).fill(NOT_NURSING)
+  let fertile = 0
   for (let r = 0; r < p.count; r++) {
+    if (p.dead[r]) continue
     const age = ctx.tick - p.bornTick[r]!
-    if (age > 16 || p.dead[r]) continue
+    if (age > 16) {
+      if (p.sex[r] === 0 && age < TUNE.menopause * YEAR) fertile += FECUNDITY[age >> 2]!
+      continue
+    }
     const mother = p.row(p.mother[r]!)
-    if (mother >= 0 && age < out[mother]!) out[mother] = age
+    if (mother >= 0 && age < nursed[mother]!) nursed[mother] = age
   }
-  return out
+  return { nursed, fertile }
 }
 
 /** Chance that this woman conceives this season with this man. */
@@ -264,8 +328,11 @@ function conceptionChance(ctx: SimContext, place: Place, row: number, years: num
   chance *= smoothstep(TUNE.leanFood, TUNE.fullFood, p.needs[row * N_NEEDS + FOOD]!) * smoothstep(0.2, 0.7, p.health[row]!) * (1 - 0.3 * p.stress[row]!)
   chance *= 0.75 + p.traits[row * N_TRAITS + T_FERTILITY]! / 512
   // Couples who plan stop once they have the children they want.
-  const planning = clamp01(place.planning * (p.flags[row]! & FLAG.literate ? 1.3 : 0.9))
-  chance *= 1 - TUNE.planning * planning * smoothstep(TUNE.planFrom, TUNE.planTo, p.children[row]!)
+  const planning = clamp01(place.planning * (p.flags[row]! & FLAG.literate ? 1.15 : 0.8))
+  if (planning > 0) {
+    const wanted = lerp(TUNE.wantedMost, TUNE.wantedLeast, planning)
+    chance *= 1 - TUNE.planning * Math.min(1, 2 * planning) * smoothstep(wanted - 1, wanted + 0.3, p.children[row]!)
+  }
 
   const his = Math.min(MAX_AGE, (ctx.tick - p.bornTick[father]!) >> 2)
   chance *= clamp01(1 - (his - 50) / 40) * smoothstep(0.1, 0.5, p.health[father]!)
@@ -334,8 +401,12 @@ function deliver(ctx: SimContext, place: Place, mother: number, rng: Rng): void 
 }
 
 // ───────── the season
-/** 0 while the world has room .. 1 when it holds as many people as the engine can carry. */
-const crowding = (ctx: SimContext): number => smoothstep(TUNE.crowdStart, TUNE.crowdFull, ctx.w.people.count / Math.max(1, ctx.w.config.maxPopulation))
+/** The workload governor: how far the world is past the point where room runs short, and births per fertile woman against a population at rest. */
+function crowding(ctx: SimContext, fertile: number): { excess: number; turn: number } {
+  const n = ctx.w.people.count
+  const excess = Math.max(0, n / Math.max(1, ctx.w.config.maxPopulation) - TUNE.crowdStart)
+  return { excess, turn: lerp(1, clamp((TUNE.settled * n) / Math.max(1, fertile), 0.5, 2), Math.min(1, excess / 0.15)) }
+}
 
 /** Everyday germs keep pace with their hosts, so inherited immunity helps a child only as far as it beats what is usual. */
 const commonGerms = (ctx: SimContext): number => clamp(1 + (0.7 * ((ctx.w.genetics.traitMeans[T_IMMUNITY] || 128) - 128)) / 127, 0.7, 1.4)
@@ -346,8 +417,8 @@ function run(ctx: SimContext): void {
   const rng = ctx.rng('lifecycle')
   const places: Place[] = []
   const singles: Singles = { women: [], men: [] }
-  const nursed = nursingAges(ctx)
-  const crowded = crowding(ctx)
+  const { nursed, fertile } = countMothers(ctx)
+  const { excess, turn } = crowding(ctx, fertile)
   const germs = commonGerms(ctx)
   const risk = new Float64Array(DANGERS.length)
   const due: number[] = []
@@ -367,7 +438,7 @@ function run(ctx: SimContext): void {
     }
     const years = age >> 2
     if (p.sex[row] === 0) {
-      if (years < 50) motherhood(ctx, place, row, years, nursed[row]!, 1 - TUNE.crowdCut * crowded, rng, due)
+      if (years < 50) motherhood(ctx, place, row, years, nursed[row]!, excess > 0 ? turn * exp(-TUNE.crowdSteep * place.closeness * excess) : 1, rng, due)
       if (birthday && p.spouse[row] !== 0) reviewMarriage(ctx, rng, row)
     }
     if (birthday) feud(ctx, rng, row)

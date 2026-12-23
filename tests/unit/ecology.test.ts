@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { BIOMES, type Biome } from '../../src/sim/constants.ts'
+import { BIOMES, TECH_INDEX, type Biome } from '../../src/sim/constants.ts'
+import { bitSet } from '../../src/sim/core/bitset.ts'
 import { hashInts, hashString, Rng } from '../../src/sim/core/rng.ts'
 import { EntityTable } from '../../src/sim/core/table.ts'
 import { emitEvent, addConsequence } from '../../src/sim/history/log.ts'
@@ -63,6 +64,7 @@ function context(w: World): SimContext {
     emit: (e: Parameters<typeof emitEvent>[1]) => emitEvent(w, e),
     consequence: (id: number, text: string) => addConsequence(w, id, text),
     settlements: () => w.settlements.filter((s) => s.endedTick < 0),
+    residents: (id: number) => Array.from({ length: w.people.count }, (_, r) => r).filter((r) => w.people.settlement[r] === id),
     signals: { hardship: new Map(), pushFactors: new Map() },
   } as unknown as SimContext
 }
@@ -82,6 +84,29 @@ const richest = (w: World): number => w.planet.regions.filter((r) => !r.marine &
   .reduce((a, b) => (biomass(w, ['grazer', 'browser'], b) > biomass(w, ['grazer', 'browser'], a) ? b : a))
 
 describe('ecology', () => {
+  it('lets people tame the kinds that live around them once they know how, and says who did it', () => {
+    const w = wildWorld('tame')
+    const region = richest(w), cell = w.planet.regions[region]!.cells[0]!
+    const s = w.settlements.must(1)
+    w.planet.settlementAt[s.cell] = 0
+    s.cell = cell
+    w.planet.settlementAt[cell] = s.id
+    const herds = w.species.filter((x) => x.domesticable && x.guild !== 'predator' && x.pop[region]! > 10)
+    expect(herds.length).toBeGreaterThan(0)
+    const tamed = (): Species[] => w.species.filter((x) => x.domesticatedTick >= 0)
+    run(w, 3)
+    expect(tamed()).toEqual([])
+    bitSet(s.known, TECH_INDEX.animal_husbandry)
+    run(w, 2)
+    expect(tamed()).toHaveLength(1)
+    const [x] = tamed(), e = w.history.pending.find((o) => o.type === 'domestication')!
+    expect(herds.map((o) => o.id)).toContain(x!.id)
+    expect(e.data['species']).toBe(x!.id)
+    expect(e.title).toContain(w.people.fullName(w.people.row(e.people[0]!)))
+    expect(e.settlements).toEqual([s.id])
+    // Further kinds take generations, and wolves are not herd animals.
+    expect(x!.guild).not.toBe('predator')
+  })
   it('starts with a complete, named and linked food web on every seed', () => {
     for (const seed of ['one', 'two', 'three']) {
       const w = wildWorld(seed), all = w.species.all()

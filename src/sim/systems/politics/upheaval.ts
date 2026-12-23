@@ -3,8 +3,7 @@ import type { GovernmentKind } from '../../constants.ts'
 import { clamp, clamp01, rateToChance } from '../../core/dmath.ts'
 import type { Rng } from '../../core/rng.ts'
 import type { Civ, Faction, Settlement, SimContext, World } from '../../types.ts'
-import { createCiv, endCiv, transferSettlement } from '../civilization.ts'
-import { declareWar } from '../warfare.ts'
+import { endCiv, transferSettlement } from '../civilization.ts'
 import { aimOf, governmentOf, isClaim, rallyClaimant } from './factions.ts'
 import { FORMS, an, bestForm, newGovernment } from './forms.ts'
 import { characterOf, chooseLeader, claimants, endReign, installLeader, scheduleContest } from './leaders.ts'
@@ -12,6 +11,7 @@ import type { Claim } from './leaders.ts'
 import { passLaw } from './laws.ts'
 import { count, deathOf, grievances, hasLaw, pct, reasonFor, topRows } from './polity.ts'
 import type { Polity } from './polity.ts'
+import { provincialRising, rebellion } from './risings.ts'
 
 const PE = (t: (typeof PERSONALITY)[number]): number => PERSONALITY.indexOf(t)
 const AGGRESSION = PE('aggression'), AMBITION = PE('ambition'), RISK = PE('risk_tolerance')
@@ -210,7 +210,7 @@ function revolution(ctx: SimContext, p: Polity, paid: number, fit: Float64Array,
   if (!rng.chance(rateToChance(rate, 1))) return false
   const leaderRow = store.row(f.leaderId), name = store.fullName(leaderRow)
   const homeId = store.settlement[leaderRow]!
-  if (isClaim(f) && homeId !== p.capital.id && p.members.length > 1) return civilWar(ctx, p, f, rng)
+  if (homeId !== p.capital.id && p.members.length > 1) return provincialRising(ctx, p, f, isClaim(f) ? g.kind : governmentOf(ctx, p, f, fit), rng)
 
   const old = civ.leaderId, oldName = civ.leaders.at(-1)?.name ?? 'the government'
   const why = reasonFor(grievances(ctx, p), `${f.name} wanted to ${f.aim}`)
@@ -244,34 +244,6 @@ function revolution(ctx: SimContext, p: Polity, paid: number, fit: Float64Array,
   const first = aimOf(f).laws.find((l) => !hasLaw(civ, l) && (l !== 'abolition' || hasLaw(civ, 'serfdom') || hasLaw(civ, 'slavery')) && (l !== 'land_reform' || p.has('agriculture')) && (l !== 'written_law' || p.has('law_codes')))
   if (first && ['land_reform', 'abolition', 'state_religion', 'written_law', 'religious_freedom', 'conscription'].includes(first)) passLaw(ctx, p, first, `${f.name} had promised to ${f.aim}`, [event])
   return true
-}
-
-/** Settlements that side with a claimant against the capital: the claimant's home and the angriest places. */
-function civilWar(ctx: SimContext, p: Polity, f: Faction, rng: Rng): boolean {
-  const { w } = ctx
-  const { civ } = p
-  const store = w.people
-  const row = store.row(f.leaderId), name = store.fullName(row), home = store.settlement[row]!
-  const side = p.members.filter((s) => s.id !== p.capital.id && !s.occupierId && (s.id === home || rng.chance(clamp01(0.15 + 0.6 * s.unrest + 0.3 * f.support))))
-  const old = civ.government
-  const why = reasonFor(grievances(ctx, p), `${name} claimed the right to rule`)
-  const oldName = civ.leaders.at(-1)?.name ?? 'the government'
-  const event = ctx.emit({
-    type: 'rebellion', importance: weight(p, 3), title: `Civil war began in ${civ.name}`,
-    description: `${side.map((s) => s.name).join(', ')} declared for ${name} against ${oldName}. ${people(side.reduce((n, s) => n + s.population, 0))} now live under the rival government.`,
-    cause: `${name} had never accepted the rule of ${oldName}. ${why.cause}`, causes: why.causes, cell: w.settlements.get(home)?.cell ?? p.capital.cell, people: [f.leaderId, civ.leaderId], settlements: side.map((s) => s.id), civs: [civ.id],
-  })
-  civ.factions = civ.factions.filter((x) => x !== f)
-  const rival = createCiv(ctx, side, { parentId: civ.id, leaderId: f.leaderId, cause: `${name} set up a rival government against ${oldName}`, causes: [event] })
-  inheritState(ctx, rival, old.kind)
-  declareWar(ctx, rival.id, civ.id, 'succession', 'civil', `${name} and ${oldName} both claimed to rule ${civ.name}`, [event])
-  return true
-}
-/** A breakaway state keeps the institutions it grew up with. */
-function inheritState(ctx: SimContext, civ: Civ, kind: GovernmentKind): void {
-  if (kind === 'anarchy' || civ.government.kind === kind) return
-  civ.government = newGovernment(kind, ctx.tick, 0.55, hasLaw(civ, 'taxation'))
-  if (civ.government.term > 0) scheduleContest(ctx, civ)
 }
 
 // ───────── quiet change
@@ -354,7 +326,7 @@ export function upheave(ctx: SimContext, p: Polity, fit: Float64Array, paid: num
     if (!ctx.w.people.isAlive(civ.leaderId)) replaceDead(ctx, civ)
     return
   }
-  void (coup(ctx, p, paid, rng) || revolution(ctx, p, paid, fit, rng) || collapse(ctx, p, rng) || reform(ctx, p, fit, rng))
+  void (coup(ctx, p, paid, rng) || revolution(ctx, p, paid, fit, rng) || rebellion(ctx, p, rng) || collapse(ctx, p, rng) || reform(ctx, p, fit, rng))
 }
 
 /** Succession after the ruler died, linked to the death. */

@@ -72,15 +72,15 @@ function settleLoss(ctx: SimContext, civ: Civ, cause: string, causes: number[], 
   if (row >= 0 && !list.some((s) => s.id === p.settlement[row])) installLeader(ctx, civ, 0, '', causes)
 }
 
-/** Moves a settlement between civs (0 = independent) with all bookkeeping and an event, which is returned. */
-export function moveSettlement(ctx: SimContext, s: Settlement, toCivId: number, cause: string, causes: number[] = []): number {
+/** Moves a settlement between civs (0 = independent) with all bookkeeping and an event, which is returned. `told`: the caller has recorded the move already, in the last of `causes`. */
+export function moveSettlement(ctx: SimContext, s: Settlement, toCivId: number, cause: string, causes: number[] = [], told = false): number {
   const from = livingCiv(ctx.w, s.civId), to = livingCiv(ctx.w, toCivId)
   if (s.civId === (to?.id ?? 0)) return 0
   const wasCapital = from?.capitalId === s.id
   assign(ctx, s, to)
   if (to) refreshCiv(to, members(ctx, to))
   let event = 0
-  if (s.endedTick < 0 && (from || to)) {
+  if (!told && s.endedTick < 0 && (from || to)) {
     event = ctx.emit({
       type: 'territory', importance: wasCapital || s.population >= 150 ? 2 : 1,
       title: from && to ? `${s.name} passed from ${from.name} to ${to.name}` : to ? `${s.name} joined ${to.name}` : `${s.name} left ${from!.name}`,

@@ -199,6 +199,28 @@ describe('religionSystem', () => {
     expect(templesWanted(w, at(w, 1))).toBeGreaterThan(0)
   })
 
+  it('a ban on a minority faith gives people reasons to leave that settlements still see next season', () => {
+    const w = bareWorld({ size: 60 })
+    const s = at(w, 1), c = civOf(w, s, 'Oruland', ['state_religion'])
+    c.religionId = 1
+    const state = w.religions.must(1), other = w.religions.must(2)
+    state.zeal = 0.9; state.tolerance = 0.05; state.kind = 'monotheism'; other.kind = 'animism'; other.parentId = 0; state.parentId = 0
+    residents(w, 1).forEach((r, i) => { w.people.religion[r] = i % 3 === 0 ? 2 : 1 })
+    w.config.rates.culturalDrift = 0
+    w.config.rates.conflict = 60
+    let law = 0
+    years(w, 3, (ctx) => { law ||= ctx.w.history.recent.find((e) => e.title.startsWith('Oruland restricted'))?.id ?? 0 })
+    expect(law).toBeGreaterThan(0)
+    const due = w.queue.peek()!
+    expect(due.kind).toBe('religion:oppression')
+    w.tick = due.tick
+    const ctx = createContext(w)
+    religionSystem.handlers!['religion:oppression']!(ctx, due.payload)
+    const push = ctx.signals.pushFactors.get(1)!
+    expect(push.oppression).toBeGreaterThan(0.2)
+    expect(push.eventId).toBe(law)
+  })
+
   it('records the end of a faith nobody holds any more', () => {
     const w = bareWorld()
     years(w, 1)

@@ -155,8 +155,8 @@ if (kind == 0) {
   else a = smoothstep(1., .35, r + soft * .75 + fine * .1) * .88;
 } else if (kind == 9) {
   // The pool of light under a street lamp.
-  float r = length(vMark.yz), pool = exp(-r * r * 4.5) * smoothstep(1., .8, r);
-  a = pool * .42 * uNight; totalEmissiveRadiance += vec3(.75, .5, .26);
+  float r = length(vMark.yz), pool = exp(-r * r * 3.2) * smoothstep(1., .75, r);
+  a = pool * .46 * uNight; totalEmissiveRadiance += vec3(.8, .5, .24);
   if (a < .01) discard;
 } else {
   float edge = min(vHalf.x - abs(p.x), vHalf.y - abs(p.y));
@@ -227,7 +227,7 @@ export function createGround(shared: SharedUniforms): Ground {
         need(`s${k}:${r.width.toFixed(1)}:${r.points[0]!.toFixed(0)},${r.points[1]!.toFixed(0)}:${r.points.length}:${r.points.at(-1)!.toFixed(0)}`, (b) => b.ribbon(r.points, r.width, k, (i * 0.173) % 1))
       })
       plan.rails.forEach((r, i) => need(`l${i}`, (b) => b.ribbon(r, 4.4, KIND.rail, 0.5)))
-      for (const q of plan.fixtures) if (q.type === 'lamp') need(`e${at(q)}`, (b) => b.patch(q.x + Math.sin(q.rot) * 0.95, q.z + Math.cos(q.rot) * 0.95, 11, 11, q.rot, KIND.lamplight, 0.5, 2.8))
+      for (const q of plan.fixtures) if (q.type === 'lamp') need(`e${at(q)}`, (b) => b.patch(q.x + Math.sin(q.rot) * 0.95, q.z + Math.cos(q.rot) * 0.95, 17, 17, q.rot, KIND.lamplight, 0.5, 2.8))
       for (const [k, q] of pieces) if (q.seen !== stamp) pieces.delete(k)
 
       let nv = 0, ni = 0

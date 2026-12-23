@@ -165,6 +165,8 @@ export function passLaw(ctx: SimContext, p: Polity, law: Law, cause: string, cau
   if (law === 'abolition') for (const r of p.adults) ctx.w.people.flags[r]! &= ~FLAG.captive
   for (const s of p.members) refreshMods(ctx, s, civ)
   const leader = civ.leaders.at(-1)
+  // What many states already have is no longer remarkable when a small one follows; the law stands in its books either way.
+  if (p.population < 400 && !rule.importance && ctx.civs().some((c) => c !== civ && hasLaw(c, law))) return 0
   return ctx.emit({
     type: 'law', importance: p.population < 200 ? 1 : (rule.importance ?? 2), title: `${civ.name} adopted ${LABEL(law)}`,
     description: `${rule.text}. ${leader && leader.toTick < 0 ? `The law was passed under ${leader.name}.` : 'The settlements agreed on it without a ruler.'}`,
@@ -176,6 +178,7 @@ function repealLaw(ctx: SimContext, p: Polity, law: Law, cause: string): void {
   const since = civ.laws.find((l) => l.law === law)!.sinceTick
   civ.laws = civ.laws.filter((l) => l.law !== law)
   for (const s of p.members) refreshMods(ctx, s, civ)
+  if (p.population < 400 || ctx.tick - since < 160) return
   ctx.emit({
     type: 'law', importance: 1, title: `${civ.name} ended ${LABEL(law)}`, description: `${civ.name} gave up ${LABEL(law)} after ${Math.round((ctx.tick - since) / 4)} years.`,
     cause, cell: p.capital.cell, people: [civ.leaderId], settlements: [p.capital.id], civs: [civ.id], data: { law },

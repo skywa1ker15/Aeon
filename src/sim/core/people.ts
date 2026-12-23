@@ -70,7 +70,11 @@ const SPEC = {
   /** Emotional weight -100..100 */
   memValence: [Int8Array, N_MEMORIES],
   memTick: [Int32Array, N_MEMORIES],
-  /** Person id, event id, or tech index depending on the kind. */
+  /**
+   * What the memory is about, 0 = not known. A person id for birth_of_child, death_of_*, marriage, parting, friendship,
+   * betrayal and mentor; a TECHS index for discovery; for every other kind (migration, journey, lost_home, war, famine ...)
+   * the id of the event that happened then or stood behind it, never a settlement id.
+   */
   memRef: [Uint32Array, N_MEMORIES],
 } as const
 

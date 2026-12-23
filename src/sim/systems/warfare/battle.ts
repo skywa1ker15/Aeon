@@ -85,7 +85,7 @@ export function fight(t: Theatre, war: War, cell: number, strikers: Force, holde
   const loser = won ? holders : strikers, winner = won ? strikers : holders
   const sharp = Math.min(1.5, Math.abs(edge))
   const lossesOf = (f: Force, enemy: Force, beaten: boolean): number[] => {
-    const rate = (beaten ? 0.1 + 0.1 * sharp : 0.025 + 0.06 * exp(-sharp)) * deadliness(enemy.base) * rng.range(0.7, 1.3)
+    const rate = (beaten ? 0.08 + 0.09 * sharp : 0.02 + 0.05 * exp(-sharp)) * deadliness(enemy.base) * rng.range(0.7, 1.3)
     // A handful of defenders can only kill so many.
     const limit = Math.ceil((enemy.rows.length + enemy.militia.length) * 0.35)
     const soldiers = Math.min(f.rows.length, limit, roundRandom(rng, f.rows.length * clamp(rate, 0, 0.45)))

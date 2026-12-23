@@ -2,12 +2,18 @@
 import type { Language, World } from '../../types.ts'
 import { hashInts, type Rng } from '../../core/rng.ts'
 import { ancestry, compound, word } from './lexicon.ts'
-import { buildWord, capitalise, clip, isConsonant, isVowel, joinRoots, segments, syllableCount, tidy } from './phonology.ts'
+import { buildWord, canClose, capitalise, clip, isConsonant, isVowel, joinRoots, segments, stub, stutters, syllableCount, tidy } from './phonology.ts'
 import { isUnfitName } from './taboo.ts'
 
 /** Remembered meanings per language; beyond this the oldest are forgotten. */
 const MAX_MEANINGS = 400
-const MAX_LENGTH = 12
+const MAX_LENGTH = 10
+
+/** Joins a describing word and the word it describes in the order of the grammar. The described word is worn to a stub, so names of one language share their endings, or beginnings. */
+function worn(l: Language, modifier: string, head: string): string {
+  const m = clip(modifier, 2), h = syllableCount(m) < 2 && syllableCount(head) > 1 ? clip(head, 2) : stub(l, head)
+  return l.grammar.adjective === 'before' ? joinRoots(l, m, h) : joinRoots(l, h, m)
+}
 
 // ───────── people
 const VIRTUES = ['sun', 'moon', 'star', 'river', 'stone', 'bird', 'flower', 'strong', 'bright', 'white', 'wind', 'fire', 'good', 'holy', 'sky', 'tree', 'rain', 'spear', 'spring', 'horn', 'snow', 'new', 'sea', 'heart', 'many', 'high', 'friend', 'beast', 'spirit', 'hill', 'red', 'child', 'deep', 'storm', 'seed'] as const
@@ -31,11 +37,11 @@ function gendered(w: World, l: Language, stem: string, sex: 0 | 1): string {
     if (isVowel(segs.at(-1)) && segs.length > 2) segs.pop()
     return tidy([...segs, vowels[(f + 1 + (custom(w, l, 3) % (vowels.length - 1))) % vowels.length]!]).join('')
   }
-  if (style === 1 && segs.length > 3 && isVowel(segs.at(-1)) && isConsonant(segs.at(-2)) && isVowel(segs.at(-3))) return segs.slice(0, -1).join('')
+  if (style === 1 && segs.length > 3 && isVowel(segs.at(-1)) && canClose(segs.at(-2)) && isVowel(segs.at(-3))) return segs.slice(0, -1).join('')
   const closers = l.consonants.filter((c) => 'nrskmtl'.includes(c))
   const closer = closers[custom(w, l, 4) % Math.max(1, closers.length)] ?? 'n'
-  if (isConsonant(segs.at(-1))) return segs.join('')
-  return tidy([...segs, closer]).join('')
+  if (canClose(segs.at(-1))) return segs.join('')
+  return tidy([...(isConsonant(segs.at(-1)) ? segs.slice(0, -1) : segs), closer]).join('')
 }
 
 const themed = (w: World, l: Language, rng: Rng, themes: readonly string[]): string => word(w, l.id, themes[Math.floor(rng.next() * rng.next() * themes.length)]!)
@@ -50,7 +56,7 @@ export function personName(w: World, languageId: number, rng: Rng, sex: 0 | 1): 
     const pair = syllableCount(first) < 2 || rng.chance(0.55)
     const stem = pair ? joinRoots(l, clip(first, rng.chance(0.4) ? 2 : 1), clip(themed(w, l, rng, rng.chance(0.5) ? DEEDS : VIRTUES), 1)) : clip(first, 2)
     name = gendered(w, l, stem, sex)
-    if (segments(name).length >= 3 && name.length <= 10 && !isUnfitName(name)) break
+    if (segments(name).length >= 3 && name.length <= 8 && !stutters(name) && !isUnfitName(name)) break
   }
   return capitalise(name)
 }
@@ -66,12 +72,12 @@ export function familyName(w: World, languageId: number, rng: Rng, father?: stri
   const kind = familyCustom(w, l)
   let name = ''
   for (let i = 0; i < 8; i++) {
-    if (kind === 'patronymic') name = compound(l, clip((father && i === 0 ? father : personName(w, languageId, rng, 1)).toLowerCase(), 2), word(w, l.id, 'son'), 1 + (i % 2))
+    if (kind === 'patronymic') name = worn(l, clip((father && i === 0 ? father : personName(w, languageId, rng, 1)).toLowerCase(), 2 - (i % 2)), word(w, l.id, 'son'))
     else {
       const [mods, heads] = kind === 'clan' ? [QUALITIES, TOTEMS] : [QUALITIES, GROUND]
-      name = compound(l, word(w, l.id, rng.pick(mods)), word(w, l.id, rng.pick(heads)), 1 + (i % 2))
+      name = worn(l, clip(word(w, l.id, rng.pick(mods)), 1 + (i % 2)), word(w, l.id, rng.pick(heads)))
     }
-    if (segments(name).length >= 4 && name.length <= MAX_LENGTH && !isUnfitName(name)) break
+    if (segments(name).length >= 4 && name.length <= MAX_LENGTH && !stutters(name) && !isUnfitName(name)) break
   }
   return capitalise(name)
 }
@@ -120,7 +126,7 @@ export function placeName(w: World, languageId: number, rng: Rng, kind: string):
   const l = w.languages.get(languageId)
   if (!l) return ''
   const p = PATTERNS[Object.hasOwn(ALIASES, kind) ? ALIASES[kind]! : kind] ?? PATTERNS['settlement']!
-  const good = (name: string): boolean => segments(name).length >= 3 && name.length <= MAX_LENGTH && !isUnfitName(name) && !inUse(w, name)
+  const good = (name: string): boolean => segments(name).length >= 3 && name.length <= MAX_LENGTH && !stutters(name) && !isUnfitName(name) && !inUse(w, name)
   let name = ''
   for (let i = 0; i < 48; i++) {
     const head = rng.pick(p.heads)
@@ -128,7 +134,8 @@ export function placeName(w: World, languageId: number, rng: Rng, kind: string):
     const parts = i > 0 || !rng.chance(p.bare) ? [rng.pick(p.mods), head] : [head]
     if (i > 24) parts.unshift(rng.pick(COLOURS))
     if (new Set(parts).size < parts.length) continue
-    name = capitalise(parts.map((c) => word(w, l.id, c)).reduce((a, b) => compound(l, a, b, parts.length === 3 ? 1 : 2)))
+    const words = parts.map((c) => word(w, l.id, c))
+    name = capitalise(words.length === 2 ? worn(l, words[0]!, words[1]!) : words.length === 1 ? words[0]! : worn(l, compound(l, words[0]!, words[1]!, 1), words[2]!))
     if (good(name)) { recordMeaning(l, name, parts.join(' ')); return name }
   }
   // Every description is taken: coin a name that means nothing but itself.

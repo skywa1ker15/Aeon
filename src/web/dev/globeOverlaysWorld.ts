@@ -3,6 +3,7 @@ import { bitSet } from '../../sim/core/bitset.ts'
 import { cellsWithin, findPath } from '../../sim/core/grid.ts'
 import { Rng } from '../../sim/core/rng.ts'
 import type { HazardKind, SettlementKind } from '../../sim/constants.ts'
+import { advance } from '../../sim/engine.ts'
 import { newSettlement } from '../../sim/systems/settlements.ts'
 import type { Civ, HistoricalEvent, Settlement, World } from '../../sim/types.ts'
 import { createWorld } from '../../sim/world.ts'
@@ -10,6 +11,12 @@ import { createWorld } from '../../sim/world.ts'
 const NAMES = ['Tarvi', 'Oshen', 'Kelmar', 'Ibru', 'Sennat', 'Vol', 'Marrow', 'Aduin', 'Pelis', 'Hathe', 'Ruun', 'Cael']
 const COLORS = [0xc9824a, 0x5f8fb0, 0x8fa35a, 0xa8617a, 0x7d72b3, 0xc4ad55, 0x4f9d8d, 0xb5584c, 0x86a9c9, 0x9b7b54, 0x6d9f6a, 0xb58ac0]
 const TOWNS = ['Oru', 'Tevan', 'Sel', 'Imra', 'Koth', 'Nahal', 'Burin', 'Ashe', 'Veld', 'Corim', 'Dosa', 'Yent', 'Halu', 'Merrin', 'Pasq', 'Lodar']
+
+export function realWorld(level: number, seed: string, years: number): World {
+  const w = createWorld({ id: 'real', name: 'Real', seed, config: { gridLevel: level } })
+  advance(w, years * 4)
+  return w
+}
 
 export function demoWorld(level: number, seed: string): World {
   const w = createWorld({ id: 'demo', name: 'Demo', seed, config: { gridLevel: level } })

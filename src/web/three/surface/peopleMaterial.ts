@@ -59,11 +59,11 @@ vec2 seatOf(vec4 a, float blend) {
   vec4 r = mix(texture(uAnim, vec2(a.y * span + half_, (a.x * ${num(CLIP_ROWS)} + 1.5) * one)), texture(uAnim, vec2(a.w * span + half_, (a.z * ${num(CLIP_ROWS)} + 1.5) * one)), blend);
   return vec2(r.y * .96 + r.w, r.y);
 }
-/** A point of a robe spread over crossed legs: `a` around the body, `len` down the cloth from the waist. */
+/** A point of a robe spread over crossed legs: a around the body, len down the cloth from the waist. */
 vec3 lapAt(float a, float len, float waist, float hem) {
-  float ahead = smoothstep(-.35, .5, cos(a)), far = mix(.22, .425, max(ahead, abs(sin(a)) * .97)), raw = .145 + len * .6, spill = max(0., raw - far);
-  float fold = sin(a * 9. + 1.) + .5 * sin(a * 14.), r = min(raw, far) + spill * .16 + .014 * fold * smoothstep(.25, .45, len);
-  float y = mix(waist, .195, smoothstep(0., .13, len)) - .065 * smoothstep(.25, .43, r) - .035 * exp(-a * a * 5.) * smoothstep(.2, .38, r) - spill * 1.15 + .008 * fold * smoothstep(.15, .4, len) - .05 * smoothstep(hem - .1, hem, len);
+  float ahead = smoothstep(-.35, .5, cos(a)), far = mix(.21, .39, max(ahead, abs(sin(a)) * .97)), raw = .145 + len * .6, spill = max(0., raw - far);
+  float fold = sin(a * 9. + 1.) + .5 * sin(a * 14.), r = min(raw, far) + spill * .32 + .014 * fold * smoothstep(.25, .45, len);
+  float y = mix(waist, .195, smoothstep(0., .13, len)) - .065 * smoothstep(.25, .43, r) - .035 * exp(-a * a * 5.) * smoothstep(.2, .36, r) - spill * .85 + .008 * fold * smoothstep(.15, .4, len) - .05 * smoothstep(hem - .1, hem, len);
   return vec3(sin(a) * r, max(y, .012), cos(a) * r + .03);
 }
 void lap(vec3 b, vec2 seat, float hem, float lift, inout vec3 p, inout vec3 n) {

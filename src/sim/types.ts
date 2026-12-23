@@ -348,7 +348,7 @@ export interface Settlement {
   /** Construction in progress: BUILDINGS index and worker-seasons already put in. */
   works?: { building: number; labor: number } | null
   /** Economy's running accounts: food gathered in each of the last four seasons as a share of need, smoothed yearly output in units of food now and at the last yearly reckoning, and the event id of a famine still going on (0 = none). */
-  accounts?: { yields: number[]; output: number; lastOutput: number; famineId: number }
+  accounts?: { yields: number[]; output: number; lastOutput: number; famineId: number; /** What each occupation earned over the last year, smoothed. */ earned?: Float32Array }
   /** Main second language and the 0..1 share of residents who can use it. Written by language. */
   secondLanguage?: { languageId: number; share: number }
 }
@@ -618,8 +618,10 @@ export interface HistoryState {
   /** Dead people not yet written to registry blocks. */
   pendingDead: PersonRecord[]
   eras: { name: string; fromTick: number; toTick: number; why: string }[]
-  /** Dedup keys -> tick, pruned yearly. */
+  /** Dedup keys -> tick of the event, forgotten once their span is over (checked yearly). */
   keys: Record<string, number>
+  /** Tick until which a key must be kept, for keys whose `keyYears` is longer than the 50 years every key gets. */
+  keysUntil?: Record<string, number>
   /** Chronicle's notes: deaths and person-years by age band over roughly the last twelve years (for life expectancy), world readings every five years for sixty years and the subject of the open era (for era detection). */
   watch?: {
     ageDeaths: number[]; ageYears: number[]
@@ -711,7 +713,7 @@ export interface SimContext {
   /** Adds a consequence line to a recent event, optionally linking the resulting event. */
   consequence(eventId: number, text: string): void
   schedule(tick: number, kind: string, payload?: Record<string, unknown>, priority?: number): void
-  /** Rows of living residents. Index is built at tick start; people who moved or died since are filtered out. */
+  /** Rows of living residents right now: children born and people who arrived this tick are included, those who died or left are not. */
   residents(settlementId: number): number[]
   /** Marks a person dead, updates the ledger and archives them. Safe to call twice. */
   kill(row: number, cause: DeathCause, opts?: KillOptions): void

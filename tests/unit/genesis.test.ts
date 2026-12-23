@@ -18,6 +18,7 @@ import { bareWorld } from '../helpers.ts'
 vi.mock('../../src/sim/systems/culture.ts', async (original) => ({
   ...(await original<object>()),
   createCulture: (w: World, _rng: Rng, o: { name: string; parentId?: number }) => w.cultures.create((id) => ({ id, name: o.name, parentId: o.parentId ?? 0, adherents: 0 }) as Culture),
+  refreshCulture: () => [],
 }))
 vi.mock('../../src/sim/systems/language.ts', async (original) => {
   const say = (rng: Rng): string => ['Ta', 'Ore', 'Ki', 'Sul', 'Mera', 'Vo'][rng.int(0, 5)]! + ['ri', 'n', 'ka', 'lo', 'sh', 'dun', 'mel'][rng.int(0, 6)]! + ['', 'a', 'en', 'i', 'o'][rng.int(0, 4)]!

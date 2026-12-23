@@ -127,7 +127,7 @@ function conifer(o: Conifer): (near: QuadMesh, mid: QuadMesh) => void {
       const out = polar(az, 0), sw = polar(az + Math.PI / 2, 0)
       for (let s = 0; s < segs; s++) {
         const d = polar(az, e), q = add(p, d, l / segs), up = cross(sw, d), side = norm(add(mul3(sw, Math.cos(roll)), up, Math.sin(roll)))
-        const w0 = w * (segs === 1 ? 1 : 1), a: V3 = add(p, side, -w0 / 2), b = add(p, side, w0 / 2), c1 = add(q, side, w0 / 2), d1 = add(q, side, -w0 / 2)
+        const a = add(p, side, -w / 2), b = add(p, side, w / 2), c1 = add(q, side, w / 2), d1 = add(q, side, -w / 2)
         const sh = [a, b, c1, d1].map(crown), v0 = 0.01 + (s / segs) * 0.97, v1 = 0.01 + ((s + 1) / segs) * 0.97, f0 = s / segs, f1 = (s + 1) / segs
         const nn = sh.map((x) => norm(add(add(x.n, out, 0.15), [0, 0.35, 0]))) as [V3, V3, V3, V3]
         m.quad([a, b, c1, d1], nn, [0.01, v0, 0.99, v1], o.layer, rand, [sh[0]!.ao, sh[1]!.ao, sh[2]!.ao, sh[3]!.ao], [0.15 + f0 * 0.6, 0.15 + f0 * 0.6, 0.15 + f1 * 0.6, 0.15 + f1 * 0.6])

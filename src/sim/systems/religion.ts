@@ -34,13 +34,27 @@ export const religionSystem: System = {
     census(ctx.w)
     if (phase === 3) endForgotten(ctx)
   },
+  handlers: { 'religion:oppression': oppress },
+}
+
+/** Seasons for which forbidden rites go on driving people out. */
+const BAN_LASTS = 8
+/** Reasons to leave are cleared every season and settlements acts on them before faiths do, so a ban makes itself felt at the start of each coming season. */
+function oppress(ctx: SimContext, payload: Record<string, unknown>): void {
+  const s = ctx.w.settlements.get(Number(payload['settlementId'])), left = Number(payload['seasons'])
+  if (!s || s.endedTick >= 0 || s.civId !== payload['civId']) return
+  const push = ctx.signals.pushFactors.get(s.id) ?? { hunger: 0, danger: 0, crowding: 0, oppression: 0, eventId: 0 }
+  push.oppression += Number(payload['oppression'])
+  push.eventId ||= Number(payload['eventId'])
+  ctx.signals.pushFactors.set(s.id, push)
+  if (left > 1) ctx.schedule(ctx.tick + 1, 'religion:oppression', { ...payload, seasons: left - 1 }, 10)
 }
 
 const living = (w: World): Religion[] => w.religions.filter((r) => r.endedTick < 0)
 const official = (c: Civ): boolean => c.government.kind === 'theocracy' || c.laws.some((l) => l.law === 'state_religion')
 const guaranteed = (c: Civ): boolean => c.laws.some((l) => l.law === 'religious_freedom')
 
-/** Places of worship a settlement still lacks for its leading faith. Settlements builds them. */
+/** Places of worship a settlement still lacks for its leading faith. Settlements weighs it when builders choose what to raise. */
 export function templesWanted(w: World, s: Settlement): number {
   const r = w.religions.get(s.religionId)
   if (!r || r.endedTick >= 0 || s.population < 20) return 0
@@ -207,7 +221,9 @@ function rank(ctx: SimContext, s: Settlement, rows: number[], ids: number[], hea
   if (best === was || (was >= 0 && heads[best] < heads[was] * 1.1 + 1)) return
   s.religionId = ids[best]
   const now = w.religions.must(ids[best])
-  if (rows.length < 20 || !before || heads[best] < rows.length * 0.45) return
+  // The turn of a village shows in its own record; that of a town, or the first in its realm, is news.
+  const alone = !ctx.settlements().some((o) => o !== s && o.civId === s.civId && o.religionId === now.id)
+  if (rows.length < (alone ? 40 : 250) || !before || heads[best] < rows.length * 0.45) return
   const reason = influences.filter((f) => f.id === now.id).sort((a, b) => b.pull - a.pull)[0]
   ctx.emit({
     type: 'religion_spread', importance: rows.length >= 250 ? 2 : 1, cell: s.cell, settlements: [s.id], civs: [s.civId], key: `faith:lead:${s.id}`, keyYears: 60,
@@ -262,7 +278,8 @@ function worship(ctx: SimContext, s: Settlement, rows: number[], ids: number[], 
       p.stress[row] = Math.min(1, p.stress[row] + 0.12 * harsh)
     }
   }
-  if (feast && heads[lead] >= 80) {
+  // One feast at a time makes news: culture records its own festivals too.
+  if (feast && heads[lead] >= 80 && !w.history.recent.some((e) => e.type === 'festival' && ctx.tick - e.tick <= 8 && e.settlements.includes(s.id))) {
     const god = r.deities.length ? rng.pick(r.deities) : undefined
     ctx.emit({
       type: 'festival', importance: 1, cell: s.cell, settlements: [s.id], civs: [s.civId], key: `faith:feast:${r.id}`, keyYears: 80,
@@ -446,18 +463,21 @@ function restrict(ctx: SimContext, c: Civ, r: Religion, shares: { id: number; sh
   const minority = w.religions.get(other?.id ?? 0)
   if (!other || !minority || !ctx.rng(`religion:restrict:${c.id}`).chance(rateToChance(0.05 * w.config.rates.conflict, 1))) return
   let n = 0, where: Settlement | undefined, most = 0
+  const hit: { s: Settlement; share: number }[] = []
   for (const s of w.settlements) {
     if (s.endedTick >= 0 || s.civId !== c.id) continue
     let k = 0
     for (const row of ctx.residents(s.id)) if (p.religion[row] === minority.id) { p.stress[row] = Math.min(1, p.stress[row] + 0.15); k++ }
     n += k
+    if (k > 0) hit.push({ s, share: k / Math.max(1, s.population) })
     if (k > most) { most = k; where = s }
   }
   const trouble = where ? troubleOf(ctx, where) : undefined
-  ctx.emit({
+  const eventId = ctx.emit({
     type: 'law', importance: 2, civs: [c.id], settlements: [where?.id ?? 0], people: [c.leaderId, r.leaderId], cell: where?.cell ?? -1, key: `faith:restrict:${c.id}`, keyYears: 40,
     title: `${c.name} restricted ${faith(minority)}`, description: `Public rites of ${faith(minority)} were forbidden in ${c.name}. It affected ${people(n)}, ${most} of them in ${where?.name}.`,
     cause: `${cap(faith(r))} was the state religion, and ${Math.round(other.share * 100)}% of the people followed ${faith(minority)} instead${trouble ? `; “${trouble.title}” was blamed on them` : ''}`,
     causes: [r.eventId ?? 0, minority.eventId ?? 0, trouble?.id ?? 0], consequences: [`${cap(people(n))} came under pressure to give up their rites.`], data: { religionId: minority.id, stateReligionId: r.id, affected: n },
   })
+  for (const { s, share } of hit) if (share >= 0.05) ctx.schedule(ctx.tick + 1, 'religion:oppression', { settlementId: s.id, civId: c.id, oppression: r.zeal * (0.2 + 0.8 * share), eventId, seasons: BAN_LASTS }, 10)
 }

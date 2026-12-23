@@ -45,7 +45,7 @@ export class Sites {
       if (b.kind === BUILDINGS.indexOf('hearth')) this.fires.push({ x: b.x, z: b.z, r: 2, yaw: 0 })
     }
     for (const f of extra.fixtures ?? []) {
-      if (f.type === 'tent') this.homes.push({ ...front({ x: f.x, z: f.z, rot: f.rot, d: 3 * (f.size || 1) }, 1), r: 2, roof: true, size: 14 })
+      if (f.type === 'tent') this.homes.push({ ...front({ x: f.x, z: f.z, rot: f.rot, d: 4.2 * (f.size || 1) }, 0.9), r: 2, roof: true, size: 14 })
       if (f.type === 'campfire') this.fires.push({ x: f.x, z: f.z, r: 2, yaw: 0 })
     }
     // Surroundings: the most wooded, the most open and the wettest ground within a short walk.

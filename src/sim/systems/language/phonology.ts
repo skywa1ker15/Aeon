@@ -25,10 +25,31 @@ export const isNasal = (s: string | undefined): boolean => isConsonant(s) && CON
 /** l, r, w, y: sounds that can follow another consonant in one syllable. */
 export const isLiquid = (s: string | undefined): boolean => isConsonant(s) && CONSONANTS[s!]![1] >= 5
 const isObstruent = (s: string | undefined): boolean => isConsonant(s) && CONSONANTS[s!]![1] < 3
-/** h, w, y and the glottal stop do not close syllables. */
-const canClose = (s: string): boolean => s !== 'h' && s !== 'w' && s !== 'y' && s !== "'"
+const setOf = (xs: string): ReadonlySet<string> => new Set(xs.split(' '))
+/** Sounds that end a syllable without effort. Voiced stops, h, w, y and the glottal stop need a vowel after them. */
+const CLOSING = setOf('m n ng l r s sh t k p f kh th')
+/** The easiest of them, which most languages prefer. */
+const MELLOW = setOf('m n ng l r s')
+export const canClose = (s: string | undefined): boolean => s !== undefined && CLOSING.has(s)
+/** Pairs that open a syllable. */
+const OPENING = setOf('pr br tr dr kr gr fr thr khr pl bl kl gl fl sl kw gw sw sp st sk')
+/** What may follow a consonant that closes a syllable inside a word, besides the pairs above. Nasals and liquids take any obstruent. */
+const AFTER: Readonly<Record<string, ReadonlySet<string>>> = {
+  m: setOf('n'), n: setOf('m'), r: setOf('m n'), l: setOf('m n'), s: setOf('m n p t k'), sh: setOf('m n t k'), p: setOf('t s n'), t: setOf('m n'), k: setOf('t s m n'), g: setOf('m n'), f: setOf('t'), kh: setOf('t m n'),
+}
 /** Two sounds that would be read as one digraph when written together. */
 const fuses = (a: string, b: string): boolean => segments(a + b).length < 2
+/** Consonants that can stand side by side between vowels. */
+const meets = (a: string, b: string): boolean =>
+  !fuses(a, b) && (OPENING.has(a + b) || AFTER[a]?.has(b) === true || ((isNasal(a) || a === 'r' || a === 'l') && isObstruent(b) && b !== 'h' && b !== "'"))
+/** A nasal takes the place of the obstruent after it: mt > nt, nb > mb. */
+function levelled(nasal: string, next: string): string {
+  if (!isNasal(nasal) || !isObstruent(next)) return nasal
+  const place = CONSONANTS[next]![0]
+  return place === 0 ? 'm' : nasal === 'ng' && place >= 3 ? 'ng' : 'n'
+}
+/** Whether dropping the vowel between two consonants leaves something people can say. */
+export const canMeet = (a: string | undefined, b: string | undefined): boolean => isConsonant(a) && isConsonant(b) && meets(levelled(a!, b!), b!)
 
 /** 0 same sound .. 1 nothing in common. */
 export function soundDistance(a: string, b: string): number {
@@ -67,11 +88,21 @@ export function tidy(input: string[]): string[] {
     }
     out.push(s)
   }
-  if (isConsonant(out[0]) && isConsonant(out[1]) && !(isObstruent(out[0]) && (isLiquid(out[1]) || out[0] === 's'))) out.shift()
+  for (let i = 1; i < out.length - 1; i++) {
+    if (!isConsonant(out[i]) || !isConsonant(out[i + 1])) continue
+    out[i] = levelled(out[i]!, out[i + 1]!)
+    // The weaker sound of an awkward pair, the one that closes the syllable, is lost.
+    if (i + 2 < out.length && isVowel(out[i - 1]) && !meets(out[i]!, out[i + 1]!)) out.splice(i, 1)
+  }
+  if (isConsonant(out[0]) && isConsonant(out[1]) && !OPENING.has(out[0]! + out[1]!)) out.shift()
   if (out.at(-1) === "'") out.pop()
-  if (isConsonant(out.at(-1)) && isConsonant(out.at(-2)) && !(isNasal(out.at(-2)) || isLiquid(out.at(-2)) || out.at(-2) === 's')) out.pop()
+  if (isConsonant(out.at(-1)) && isConsonant(out.at(-2)) && !(MELLOW.has(out.at(-2)!) && FINAL.has(out.at(-1)!) && !fuses(out.at(-2)!, out.at(-1)!))) out.pop()
+  // kwu and swo collapse into ku and so.
+  for (let i = out.length - 2; i > 0; i--) if (out[i] === 'w' && isConsonant(out[i - 1]) && isVowel(out[i + 1]) && VOWELS[out[i + 1]!]![1] > 1) out.splice(i, 1)
   return out
 }
+/** Sounds that can end a word after another consonant. */
+const FINAL = setOf('t k p s d')
 
 /** Splits into syllables: one consonant opens the next syllable, two are shared unless the second is a liquid. */
 export function syllabify(segs: string[]): string[][] {
@@ -119,6 +150,8 @@ export function refreshInventory(l: Language): void {
   l.syllables = common.includes('CV') ? common : [...common, 'CV']
 }
 
+/** Sounds that many languages do without, and use sparingly when they have them. */
+const MARKED = setOf("q ' ts th z zh kh gh ny ng v j ë ö ü")
 /** Fixed implications seen in real sound systems: t, k, n, m nearly always; voiced series only beside voiceless ones. */
 export function rollInventory(rng: Rng): Pick<Language, 'consonants' | 'vowels' | 'syllables'> {
   const c = ['t', 'k', 'n', 'm']
@@ -151,12 +184,13 @@ export function rollInventory(rng: Rng): Pick<Language, 'consonants' | 'vowels' 
   const x = rng.next()
   const extra = x < 0.2 ? ['ai', 'au'] : x < 0.3 ? ['ei', 'oi'] : x < 0.45 ? ['ā', v.includes('o') ? 'ō' : 'ū'] : []
 
-  // The four anchors stay common; everything else finds its own rank.
-  const anchors = rng.shuffle(c.splice(0, 4))
-  const rest = rng.shuffle(c)
+  // The four anchors stay common; everything else finds its own rank, sounds that are rare in the world behind the others.
+  const anchors = rng.shuffle(c.splice(0, 4)), shuffled = rng.shuffle(c)
+  const rest = [...shuffled.filter((s) => !MARKED.has(s)), ...shuffled.filter((s) => MARKED.has(s))]
   const consonants = [...anchors.slice(0, 2), ...rest.slice(0, 3), ...anchors.slice(2), ...rest.slice(3)]
   const syllables = [...rng.pick([['CV'], ['CV', 'V'], ['CV', 'CVN'], ['CV', 'CVN', 'V'], ['CV', 'CVC'], ['CV', 'CVC', 'V'], ['CV', 'CVC', 'CLV'], ['CVC', 'CV', 'CLV', 'VC']])]
-  return { consonants, vowels: [v[0]!, ...rng.shuffle(v.slice(1)), ...extra], syllables }
+  const others = rng.shuffle(v.slice(1))
+  return { consonants, vowels: [v[0]!, ...others.filter((s) => !MARKED.has(s)), ...others.filter((s) => MARKED.has(s)), ...extra], syllables }
 }
 
 /** Earlier sounds in the list are more frequent. */
@@ -168,20 +202,35 @@ function pickRanked(rng: Rng, xs: readonly string[], fits: (s: string) => boolea
   for (let i = 0; i < xs.length; i++) if (fits(xs[i]!) && (r -= 1 / (i + 2.5)) < 0) return xs[i]!
   return xs.findLast(fits) ?? ''
 }
+/** Chance that a syllable avoids the opening consonant and the vowel of the one before: words rarely stutter. */
+const NEW_ONSET = 0.88, NEW_VOWEL = 0.35
 /** A new word shape obeying the language's syllables. */
 export function buildWord(l: Pick<Language, 'consonants' | 'vowels' | 'syllables'>, rng: Rng, syllables: number): string {
   const out: string[] = []
+  let onset = '', vowel = ''
   for (let k = 0; k < syllables; k++) {
     const before = out[out.length - 1]
     const closed = isConsonant(before)
     const shape = pickRanked(rng, l.syllables, (s) => (k === 0 || s[0] === 'C') && !(closed && s[1] === 'L')) || 'CV'
     for (let i = 0; i < shape.length; i++) {
       const prev = out[out.length - 1]
-      const free = (s: string): boolean => s !== prev && (prev === undefined || isVowel(prev) || !fuses(prev, s))
-      if (shape[i] === 'V') out.push(pickRanked(rng, l.vowels, (s) => i > 0 || k === 0 || s !== prev))
-      else if (shape[i] === 'L') out.push(pickRanked(rng, l.consonants, (s) => isLiquid(s) && isObstruent(prev) && free(s)))
-      else if (shape[i] === 'N') out.push(pickRanked(rng, l.consonants, isNasal))
-      else out.push(pickRanked(rng, l.consonants, i === 0 ? free : (s) => canClose(s) && free(s)))
+      const free = (s: string): boolean => s !== prev && (prev === undefined || isVowel(prev) || meets(levelled(prev, s), s))
+      if (shape[i] === 'V') {
+        const other = rng.chance(NEW_VOWEL) ? vowel : ''
+        vowel = pickRanked(rng, l.vowels, (s) => (i > 0 || k === 0 || s !== prev) && s !== other)
+        out.push(vowel)
+      } else if (shape[i] === 'L') {
+        const glide = pickRanked(rng, l.consonants, (s) => prev !== undefined && isLiquid(s) && OPENING.has(prev + s))
+        if (glide) out.push(glide)
+      } else if (shape[i] === 'N') out.push(pickRanked(rng, l.consonants, isNasal))
+      else if (i === 0) {
+        const other = rng.chance(NEW_ONSET) ? onset : ''
+        onset = pickRanked(rng, l.consonants, (s) => free(s) && s !== other) || pickRanked(rng, l.consonants, free) || l.consonants[0]!
+        out.push(onset)
+      } else {
+        const mellow = rng.chance(0.6)
+        out.push(pickRanked(rng, l.consonants, (s) => canClose(s) && (!mellow || MELLOW.has(s)) && free(s)))
+      }
     }
   }
   return tidy(out).join('')
@@ -206,6 +255,17 @@ export function clip(word: string, max: number): string {
   if (syl.length <= max) return word
   const kept = syl.slice(0, max).flat()
   return tidy(kept).join('')
+}
+/** The stub a word becomes at the edge of a name, as in "-ton" or "Inver-": one syllable, closed by the next sound where the language allows it. */
+export function stub(l: Pick<Language, 'syllables'>, word: string): string {
+  const segs = segments(word), first = syllabify(segs)[0]!
+  const next = segs[first.length]
+  return tidy(isVowel(first.at(-1)) && canClose(next) && l.syllables.some((s) => s.endsWith('C') || (s.endsWith('N') && isNasal(next))) ? [...first, next!] : first).join('')
+}
+/** True when a syllable is said twice in a row. */
+export function stutters(word: string): boolean {
+  const syl = syllabify(segments(word.toLowerCase())).map((s) => s.slice(0, s.findIndex(isVowel) + 1).join(''))
+  return syl.some((s, i) => i > 0 && s === syl[i - 1])
 }
 /** Joins two roots; a vowel is dropped at the seam when two meet, or added when consonants would pile up. */
 export function joinRoots(l: Pick<Language, 'vowels' | 'syllables'>, a: string, b: string): string {

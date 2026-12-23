@@ -7,6 +7,7 @@ import { DIRT, FARM, WOOD, WOOD_REF, ensureSurveys, readThermometers } from './e
 import { count, describeRegion, herd, nameList, percent, settlementsIn } from './ecology/words.ts'
 import { buildWeb, habitatTarget, seasonalMoves, stepRegion, type News } from './ecology/dynamics.ts'
 import { lineages } from './ecology/lineages.ts'
+import { domesticate } from './ecology/taming.ts'
 
 export { createSpecies, seedWildlife, type NewSpecies } from './ecology/generate.ts'
 export { dangerAt, gameAt, harvestGame } from './ecology/hunting.ts'
@@ -37,6 +38,7 @@ export const ecologySystem: System = {
     }
     for (const n of news) report(ctx, n)
     lineages(ctx, web)
+    domesticate(ctx)
   },
 }
 

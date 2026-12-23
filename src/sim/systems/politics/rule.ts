@@ -9,7 +9,7 @@ import type { Polity } from './polity.ts'
 
 const SOLDIER = OCCUPATIONS.indexOf('soldier'), OFFICIAL = OCCUPATIONS.indexOf('official'), SCHOLAR = OCCUPATIONS.indexOf('scholar'), HEALER = OCCUPATIONS.indexOf('healer')
 /** Yearly pay in wealth units (one unit = a typical adult's yearly surplus). */
-const WAGE = 0.8, STIPEND = 3
+export const WAGE = 0.8, STIPEND = 3
 
 /** 0..1: how much of the realm officials, records and roads can actually govern. */
 export function administration(p: Polity): number {
@@ -18,6 +18,9 @@ export function administration(p: Polity): number {
   return clamp01(reach / (0.5 + p.settlements * 0.75 + log10(Math.max(10, p.population)) - 1))
 }
 
+/** What a careful treasurer keeps back: two years of pay for those who serve and a little for every resident. */
+export const reserveOf = (p: Polity): number => 2 * ((p.soldiers + p.officials) * WAGE + STIPEND) + 0.6 * p.population
+
 /** Moves the tax rate toward what the form of government, the ruler and the wars of the day call for. */
 export function setTaxRate(p: Polity, c: Character): void {
   const { civ } = p
@@ -25,7 +28,9 @@ export function setTaxRate(p: Polity, c: Character): void {
   const greed = 0.75 + 0.5 * (1 - c.honesty) + 0.35 * p.war - 0.3 * p.creed[AX.market]! + (hasLaw(civ, 'welfare') ? 0.2 : 0) + (hasLaw(civ, 'public_education') ? 0.1 : 0)
   // Hungry people cannot be taxed; rulers who care, or fear revolt, ease off.
   const mercy = clamp((p.food - 0.5) * 2, 0.2, 1) * (1 - 0.35 * p.unrest * c.caution)
-  const target = Math.min(hasLaw(civ, 'taxation') ? 0.45 : 0.04, FORMS[g.kind].tax * greed * mercy)
+  // A full treasury takes away the reason for high dues, for rulers who need reasons.
+  const plenty = 1 - 0.6 * c.honesty * clamp01((civ.treasury / reserveOf(p) - 1) / 4)
+  const target = Math.min(hasLaw(civ, 'taxation') ? 0.45 : 0.04, FORMS[g.kind].tax * greed * mercy * plenty)
   g.taxRate += (target - g.taxRate) * 0.35
   if (g.taxRate < 0.002) g.taxRate = 0
 }
@@ -76,7 +81,7 @@ export function legitimacyTarget(ctx: SimContext, p: Polity, c: Character, suita
   let accord = 0
   if (creed) for (let i = 0; i < creed.length; i++) accord += creed[i]! * p.creed[i]!
   return clamp01(
-    0.57 + 0.3 * (Math.min(1.1, p.food) - 0.9) + 0.18 * (p.prosperity - 0.4) - 0.3 * p.unrest - 0.12 * p.stress - 0.27 * Math.max(0, p.inequality - 0.4) * (1.35 - 0.7 * p.culture('hierarchy')) - 0.25 * civ.government.corruption
+    0.54 + 0.3 * (Math.min(1.1, p.food) - 0.9) + 0.18 * (p.prosperity - 0.4) - 0.3 * p.unrest - 0.12 * p.stress - 0.27 * Math.max(0, p.inequality - 0.4) * (1.35 - 0.7 * p.culture('hierarchy')) - 0.25 * civ.government.corruption
     - 0.7 * Math.max(0, civ.government.taxRate - 0.12) + 0.14 * (p.faithShare - 0.5) * p.culture('spirituality') + 0.07 * tenure + 0.08 * settled + 0.16 * (c.skill - 0.3) + 0.08 * (c.empathy - 0.5)
     + 0.18 * p.fortune - 0.18 * civ.warWeariness - 0.14 * (1 - administration(p)) - 0.12 * p.diversity + 0.12 * accord + 0.25 * clamp(suitability, -0.6, 0.2) - 0.12 * p.crisis,
   )

@@ -5,7 +5,7 @@ import { craft, setGoals } from './economy/craft.ts'
 import { watchHunger } from './economy/famine.ts'
 import { G, VALUE } from './economy/goods.ts'
 import { closeAccounts, feed, keepHouse, setPrices } from './economy/household.ts'
-import { chores, farm, gatherPlants, herd, huntAndFish, revertFields } from './economy/land.ts'
+import { chores, farm, gatherPlants, herd, huntAndFish, revertFields, scrounge } from './economy/land.ts'
 import { dig } from './economy/mining.ts'
 import { reckon } from './economy/nation.ts'
 import { gain, openBooks, use, writeOffRuins } from './economy/stock.ts'
@@ -17,6 +17,7 @@ export { auditStocks } from './economy/stock.ts'
 export { carriage, seamanship } from './economy/travel.ts'
 export { depositsNear } from './economy/mining.ts'
 export { gini } from './economy/wealth.ts'
+export { expectedFish, expectedGame } from './economy/land.ts'
 
 /** Takes up to `amount` from a settlement's stock; returns the amount taken and records consumption. */
 export function takeStock(ctx: SimContext, s: Settlement, good: Good, amount: number): number { return use(ctx.w, s, G[good], amount) }
@@ -39,6 +40,7 @@ function runSettlement(season: Season, s: Settlement, index: number): void {
   farm(t, 0.5 * idle)
   herd(t)
   gatherPlants(t, t.know.agriculture ? 0.5 * idle : idle)
+  scrounge(t)
   dig(t, chores(t))
   craft(t)
   const ration = feed(t, rows)

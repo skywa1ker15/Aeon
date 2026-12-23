@@ -3,8 +3,8 @@ import { GENOME_BYTES, LOCI, N_PERSONALITY, N_TRAITS, TRAITS } from '../../src/s
 import { Rng } from '../../src/sim/core/rng.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import {
-  areCloseKin, coldTolerance, conceive, express, famineResistance, founderGenome, founderProfile, geneticsSystem, heatTolerance,
-  hereditaryConditions, hereditaryRisk, infectionResistance, kinship, nextLineage,
+  adaptProfile, altitudeTolerance, areCloseKin, coldTolerance, conceive, express, famineResistance, founderGenome, founderProfile, geneticsSystem, gravityTolerance, heatTolerance,
+  hereditaryConditions, hereditaryRisk, infectionResistance, kinship, nextLineage, suitedSkin, sunMismatch,
 } from '../../src/sim/systems/genetics.ts'
 import type { HistoricalEvent, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
@@ -66,6 +66,53 @@ describe('founders and inheritance', () => {
     expect(seen[2]! / 2000).toBeCloseTo(0.16, 1)
   })
 
+  it('fits a people to the land its ancestors lived in, and leaves the mind out of it', () => {
+    const w = bareWorld({ seed: 'homes', size: 120 })
+    const TROPICS = { latitude: 0.05, mean: 27, winter: 24, altitude: 200 }, NORTH = { latitude: -1.05, mean: 1, winter: -14, altitude: 200 }, PLATEAU = { latitude: 0.5, mean: 6, winter: 0, altitude: 4200 }
+    const people = (home: typeof NORTH, seed: number): ((t: number) => number) => {
+      const rng = new Rng(seed), profile = adaptProfile(rng, founderProfile(new Rng(seed)), home, 0.9)
+      for (let r = 0; r < w.people.count; r++) { w.people.genome.set(founderGenome(rng, profile), r * GENOME_BYTES); express(w, r, rng) }
+      const n = w.people.count, sums = Array.from({ length: N_TRAITS }, (_, t) => mean(Array.from({ length: n }, (_, r) => traitOf(w, r, t))))
+      return (t) => sums[t]!
+    }
+    const T = (t: (typeof TRAITS)[number]): number => TRAITS.indexOf(t)
+    const gaps: number[] = []
+    for (let seed = 1; seed <= 12; seed++) {
+      const south = people(TROPICS, seed), north = people(NORTH, seed)
+      expect(south(T('skin_tone'))).toBeGreaterThan(north(T('skin_tone')) + 70)
+      expect(south(T('heat_adapt'))).toBeGreaterThan(north(T('heat_adapt')) + 15)
+      expect(north(T('cold_adapt'))).toBeGreaterThan(south(T('cold_adapt')) + 15)
+      gaps.push(south(T('cognition')) - north(T('cognition')))
+      expect(Math.abs(gaps.at(-1)!)).toBeLessThan(12)
+    }
+    expect(Math.abs(mean(gaps))).toBeLessThan(4)
+    const high = people(PLATEAU, 3)(T('altitude_adapt')), highest = altitudeTolerance(w, 0) + altitudeTolerance(w, 1)
+    expect(high).toBeGreaterThan(people(NORTH, 3)(T('altitude_adapt')) + 20)
+    expect(highest).toBeGreaterThan(1.2)
+    // Too light for the tropics, too dark for long winters, and right for the latitude in between.
+    const skin = TRAITS.indexOf('skin_tone')
+    const burden = (tone: number, latitude: number): number => { w.people.traits[skin] = tone; return sunMismatch(w, 0, suitedSkin(latitude)) }
+    expect(burden(60, 0)).toBeGreaterThan(0.8)
+    expect(burden(200, 1.1)).toBeGreaterThan(0.8)
+    expect(burden(suitedSkin(0.6), 0.6)).toBe(0)
+  })
+
+  it('grows light-boned children under a weak pull and short ones under a strong one', () => {
+    const { w } = founders('pull', 120, false)
+    const grow = (gravity: number): [number, number] => {
+      w.rules.gravity = gravity
+      const rng = new Rng(5)
+      for (let r = 0; r < w.people.count; r++) express(w, r, rng)
+      const all = Array.from({ length: w.people.count }, (_, r) => r)
+      return [mean(all.map((r) => traitOf(w, r, HEIGHT))), mean(all.map((r) => traitOf(w, r, TRAITS.indexOf('strength'))))]
+    }
+    const light = grow(3), usual = grow(9.81), heavy = grow(18)
+    expect(light[0]).toBeGreaterThan(usual[0] + 8)
+    expect(light[1]).toBeLessThan(usual[1] - 15)
+    expect(heavy[0]).toBeLessThan(usual[0] - 6)
+    const strong = Array.from({ length: w.people.count }, (_, r) => r).sort((a, b) => traitOf(w, b, TRAITS.indexOf('strength')) - traitOf(w, b, HEIGHT) - traitOf(w, a, TRAITS.indexOf('strength')) + traitOf(w, a, HEIGHT))
+    expect(gravityTolerance(w, strong[0]!)).toBeGreaterThan(gravityTolerance(w, strong.at(-1)!) + 0.3)
+  })
   it('passes on one strand of each parent, keeping neighbours together and shuffling chromosomes', () => {
     const rng = new Rng(2)
     // Every byte names the grandparent it came from: 10 or 20 in the mother, 30 or 40 in the father.

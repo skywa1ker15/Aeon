@@ -116,8 +116,9 @@ describe('hunger', () => {
     const calm = twoCivs({ touching: true }), dry = twoCivs({ touching: true })
     let famine = 0
     for (const x of [calm, dry]) for (const c of [x.a, x.b]) setLeader(x.w, c, GENTLE)
-    run(calm.w, 6)
-    run(dry.w, 6, (ctx) => {
+    // Before such gentle leaders have settled the quarrel by treaty.
+    run(calm.w, 4)
+    run(dry.w, 4, (ctx) => {
       const s = dry.w.settlements.get(dry.a.capitalId)!
       s.foodSecurity = 0.4
       famine ||= ctx.emit({ type: 'famine', importance: 2, title: 'Hunger in Orun', description: '', cause: 'The harvest failed', settlements: [s.id] })

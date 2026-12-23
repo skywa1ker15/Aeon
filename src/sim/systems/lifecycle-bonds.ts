@@ -84,10 +84,10 @@ function marriageReason(ctx: SimContext, a: number, b: number): string {
   return `Both were unmarried and lived in ${place}.`
 }
 
-/** Marries two living adults, updating both and emitting the event. An earlier marriage of either one ends first. */
-export function marry(ctx: SimContext, a: number, b: number, cause?: string): void {
+/** Marries two living adults, updating both and emitting the event. An earlier marriage of either one ends first. Returns the event id, 0 when nothing changed. */
+export function marry(ctx: SimContext, a: number, b: number, cause?: string): number {
   const p = ctx.w.people
-  if (a === b || p.dead[a] || p.dead[b] || p.spouse[a] === p.id[b]) return
+  if (a === b || p.dead[a] || p.dead[b] || p.spouse[a] === p.id[b]) return 0
   for (const r of [a, b]) separate(ctx, r, `${p.fullName(r)} chose to marry someone else.`)
   const reason = cause ?? marriageReason(ctx, a, b)
   p.spouse[a] = p.id[b]!
@@ -101,7 +101,7 @@ export function marry(ctx: SimContext, a: number, b: number, cause?: string): vo
   const fame = Math.max(p.fame[a]!, p.fame[b]!)
   const leads = ((p.flags[a]! | p.flags[b]!) & FLAG.leader) !== 0
   const na = p.fullName(a), nb = p.fullName(b)
-  ctx.emit({
+  return ctx.emit({
     type: 'marriage', importance: fame >= 8 ? 2 : leads || fame >= 3 ? 1 : 0,
     title: `${na} and ${nb} married`,
     description: `${na}, ${Math.floor(p.ageYears(a, ctx.tick))}, and ${nb}, ${Math.floor(p.ageYears(b, ctx.tick))}, married${
@@ -131,8 +131,8 @@ export function separate(ctx: SimContext, row: number, cause: string): void {
   })
 }
 
-/** Moves a person and the children who depend on them alone. */
-function moveHousehold(ctx: SimContext, row: number, to: number): void {
+/** Moves a person and the children who depend on them alone. `because` = event behind the move, such as a wedding. */
+function moveHousehold(ctx: SimContext, row: number, to: number, because = 0): void {
   const p = ctx.w.people
   const id = p.id[row]!, from = p.settlement[row]!
   for (const r of ctx.residents(from)) {
@@ -141,7 +141,7 @@ function moveHousehold(ctx: SimContext, row: number, to: number): void {
     if (other < 0 || p.dead[other] || p.settlement[other] !== from) ctx.move(r, to)
   }
   ctx.move(row, to)
-  p.remember(row, 'migration', 15, ctx.tick, from)
+  p.remember(row, 'migration', 15, ctx.tick, because)
 }
 
 // ───────── courtship
@@ -255,9 +255,9 @@ export function courtship(ctx: SimContext, rng: Rng, singles: Singles, delay: (s
       unmatched = unmatched.filter((her) => {
         const him = choose(ctx, rng, her, abroad, 0.1)
         if (him < 0) return true
-        marry(ctx, her, him, `${p.given[her]} had found no suitable partner in ${s.name}, and ${p.given[him]} was free to marry in ${ctx.w.settlements.must(p.settlement[him]!).name}.`)
+        const wedding = marry(ctx, her, him, `${p.given[her]} had found no suitable partner in ${s.name}, and ${p.given[him]} was free to marry in ${ctx.w.settlements.must(p.settlement[him]!).name}.`)
         const leaving = mover(ctx, her, him)
-        moveHousehold(ctx, leaving, p.settlement[leaving === her ? him : her]!)
+        moveHousehold(ctx, leaving, p.settlement[leaving === her ? him : her]!, wedding)
         return false
       })
     }

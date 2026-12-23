@@ -4,13 +4,17 @@ import type { Settlement, SimContext } from '../../types.ts'
 import { cultureDistance } from '../culture.ts'
 import { adjustOpinion, relationOf, treatyBetween } from '../diplomacy.ts'
 import { addStock, takeStock } from '../economy.ts'
-import { atWar, axis, canFight, count, fighterWorth, fortification, GOOD, km, living, MOD, openTheatre, roundRandom, sideOf, slay } from './common.ts'
+import { warAppetite } from '../politics.ts'
+import { declareWar } from './declare.ts'
+import { aliveCiv, atWar, axis, canFight, count, fighterWorth, fortification, GOOD, km, living, MOD, openTheatre, roundRandom, sideOf, slay } from './common.ts'
 import type { Theatre } from './common.ts'
 
 /** Distance a raiding party covers and still gets its loot home, on foot. */
 const RAID_KM = 220
 /** Foragers who live closer than this gather on the same land. */
 const SHARED_KM = 130
+/** So many raids between two states within so many years are no longer the doing of a few young fighters. */
+const FEUD_RAIDS = 3, FEUD_YEARS = 6
 const reachOf = (s: Settlement): number => RAID_KM * clamp(s.mods[MOD.land_travel]!, 0.8, 3)
 
 /** Looks at every settlement that has a reason to raid this season. */
@@ -99,16 +103,28 @@ export function raid(t: Theatre, s: Settlement, x: Settlement, why: string, caus
   if (s.civId && x.civId && !war) adjustOpinion(ctx, s.civId, x.civId, -8 - 2 * deadX.length, 8 + 2 * deadX.length, `fighters from ${s.name} raided ${x.name}`, eventId, s.civId)
   ctx.schedule(ctx.tick + 1, 'warfare:danger', { settlementId: x.id, danger: (success && !loot ? 0.55 : 0.2) + 0.05 * deadX.length, oppression: 0, eventId }, 10)
 
+  if (feud(t, s, x, eventId)) return eventId
   // A wronged and warlike people answers in kind, less often each time.
   const anger = (0.12 + 0.35 * axis(w, x.cultureId, 'martial') + 0.08 * deadX.length) * w.config.rates.conflict
   if ((food + herd >= 5 || deadX.length) && rng.chance(clamp(anger, 0, 0.6))) ctx.schedule(ctx.tick + rng.int(1, 4), 'warfare:reprisal', { from: x.id, to: s.id, eventId })
   return eventId
 }
 
-/** Scheduled answer to an earlier raid. */
+/** Raids that keep coming end in open war: the state that suffered the last one calls up its fighters to pay the raiders back. */
+function feud(t: Theatre, s: Settlement, x: Settlement, eventId: number): boolean {
+  const { ctx, w } = t
+  const me = aliveCiv(w, x.civId), other = aliveCiv(w, s.civId)
+  if (!me || !other || atWar(w, me.id, other.id) || treatyBetween(w, me.id, other.id, 'peace') || me.warWeariness > 0.4) return false
+  const raids = w.history.recent.filter((e) => e.type === 'raid' && ctx.tick - e.tick <= FEUD_YEARS * 4 && e.civs.includes(me.id) && e.civs.includes(other.id))
+  if (raids.length < FEUD_RAIDS || !ctx.rng(`raid:feud:${me.id}:${other.id}`).chance((0.15 * (raids.length - FEUD_RAIDS + 1) + 0.6 * warAppetite(ctx, me)) * w.config.rates.conflict)) return false
+  const last = raids.slice(-5)
+  return declareWar(ctx, me.id, other.id, 'raid', 'raid', `${raids.length} raids between ${me.name} and ${other.name} in ${FEUD_YEARS} years, the last by fighters from ${s.name} on ${x.name}`, [eventId, ...last.map((e) => e.id).filter((id) => id !== eventId)]) !== null
+}
+
+/** Scheduled answer to an earlier raid or a quarrel at the border. */
 export function reprisal(ctx: SimContext, payload: Record<string, unknown>): void {
   const t = openTheatre(ctx)
   const s = ctx.w.settlements.get(Number(payload['from'])), x = ctx.w.settlements.get(Number(payload['to']))
   if (!s || !x || !living(s) || s.population < 14 || s.besiegedBy || s.occupierId || !isPrey(t, s, x)) return
-  raid(t, s, x, `${s.name} had been raided by ${x.name} and wanted back what it lost`, [Number(payload['eventId'])], 0.3)
+  raid(t, s, x, typeof payload['why'] === 'string' ? payload['why'] : `${s.name} had been raided by ${x.name} and wanted back what it lost`, [Number(payload['eventId'])].filter((id) => id > 0), 0.3)
 }

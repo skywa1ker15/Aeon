@@ -7,9 +7,9 @@ import { cellSizeKm, ruggedness } from '../core/geo.ts'
 import type { Rng } from '../core/rng.ts'
 import { createContext } from '../engine.ts'
 import { emitEvent } from '../history/log.ts'
-import { createCulture } from '../systems/culture.ts'
+import { createCulture, refreshCulture } from '../systems/culture.ts'
 import { createMap, reveal } from '../systems/exploration.ts'
-import { conceive, founderGenome, founderProfile } from '../systems/genetics.ts'
+import { adaptProfile, conceive, founderGenome, founderProfile, homelandOf } from '../systems/genetics.ts'
 import { createLanguage, familyName, placeName } from '../systems/language.ts'
 import { spawnPerson } from '../systems/lifecycle.ts'
 import { createReligion } from '../systems/religion.ts'
@@ -123,7 +123,8 @@ function createPeople(w: World, s: Survey, rng: Rng, core: number, size: number,
     Array.from({ length: lines }, () => (from && genes.chance(0.75) ? genes.pick(from) : w.genetics.nextLine++))
   return {
     name, cultureId, languageId, religionId, kin, core, bands: [], population: 0,
-    profile: founderProfile(genes, parent?.profile),
+    // A people has lived under its sky for thousands of years; an offshoot has only begun to change.
+    profile: adaptProfile(genes, founderProfile(genes, parent?.profile), homelandOf(w, core), parent ? genes.range(0.25, 0.5) : genes.range(0.75, 0.95)),
     mtLines: ancestry(parent?.mtLines), yLines: ancestry(parent?.yLines),
     techs: heritage(w, s, rng.fork('heritage'), core, parent),
   }
@@ -341,4 +342,6 @@ export function seedHumanity(w: World, rng: Rng): void {
   }
   const ctx = createContext(w)
   for (const b of bands) refreshMods(ctx, b)
+  // Customs are described once people, places and crafts are there to be described.
+  for (const g of groups) refreshCulture(w, w.cultures.must(g.cultureId))
 }

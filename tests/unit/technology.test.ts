@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { BUILDINGS, FLAG, MEMORY_KINDS, MODS, N_MEMORIES, N_SKILLS, N_TECHS, SKILLS, TECH_INDEX, TECH_WORDS, TECHS } from '../../src/sim/constants.ts'
+import { BUILDINGS, FLAG, MEMORY_KINDS, MODS, N_MEMORIES, N_SKILLS, N_TECHS, OCCUPATIONS, SKILLS, TECH_INDEX, TECH_WORDS, TECHS } from '../../src/sim/constants.ts'
 import type { Mod, Tech } from '../../src/sim/constants.ts'
 import { bitClear, bitHas, bitSet } from '../../src/sim/core/bitset.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import type { Settlement, World } from '../../src/sim/types.ts'
 import { discoveryRate, pressures, survey } from '../../src/sim/systems/techrules.ts'
 import type { Search } from '../../src/sim/systems/techrules.ts'
+import { schooling } from '../../src/sim/systems/techlearn.ts'
 import { grantTech, hasTech, literacyOf, refreshMods, removeTech, TECH_DEFS, techCount, technologySystem, techName } from '../../src/sim/systems/technology.ts'
 import { bareWorld } from '../helpers.ts'
 
@@ -115,12 +116,39 @@ describe('a discovery', () => {
     s.foodSecurity = 0.4; s.hungerSeasons = 3
     const hungry = pressures(w, s, v, at)[1]!
     expect(hungry).toBeGreaterThan(fed + 0.4)
-    const base: Search = { effort: 40, adults: 40, research: 1, society: 60, contacts: 1, gravity: 9.81, rate: 1 }
+    const base: Search = { settled: true, effort: 40, readers: 0, research: 1, society: 60, contacts: 1, gravity: 9.81, rate: 1 }
     const farming = TECH_INDEX.agriculture
     expect(discoveryRate(farming, hungry, base)).toBeGreaterThan(1.8 * discoveryRate(farming, fed, base))
-    expect(discoveryRate(farming, fed, { ...base, effort: 400, adults: 400 })).toBeGreaterThan(8 * discoveryRate(farming, fed, base))
+    expect(discoveryRate(farming, fed, { ...base, effort: 400 })).toBeGreaterThan(8 * discoveryRate(farming, fed, base))
     expect(discoveryRate(TECH_INDEX.printing, fed, { ...base, society: 900, research: 4 })).toBeGreaterThan(10 * discoveryRate(TECH_INDEX.printing, fed, base))
-    expect(discoveryRate(TECH_INDEX.flight, 0.3, { ...base, gravity: 15 })).toBeLessThan(discoveryRate(TECH_INDEX.flight, 0.3, base))
+    const lettered = { ...base, readers: 20 }
+    expect(discoveryRate(TECH_INDEX.flight, 0.3, { ...lettered, gravity: 15 })).toBeLessThan(discoveryRate(TECH_INDEX.flight, 0.3, lettered))
+  })
+  it('gains less and less from numbers alone, and theory waits for people who read and have time', () => {
+    const base: Search = { settled: true, effort: 600, readers: 0, research: 1, society: 1000, contacts: 4, gravity: 9.81, rate: 1 }
+    const more = discoveryRate(TECH_INDEX.agriculture, 0.2, { ...base, effort: 4800, society: 8000 }) / discoveryRate(TECH_INDEX.agriculture, 0.2, base)
+    expect(more).toBeGreaterThan(2)
+    expect(more).toBeLessThan(4)
+    expect(discoveryRate(TECH_INDEX.scientific_method, 1, base)).toBe(0)
+    const few = discoveryRate(TECH_INDEX.scientific_method, 1, { ...base, readers: 30 }), many = discoveryRate(TECH_INDEX.scientific_method, 1, { ...base, readers: 300 })
+    expect(few).toBeGreaterThan(0)
+    expect(many).toBeCloseTo(few * 10, 12)
+    // A wandering band can better its gear and its herding, but not build furnaces.
+    const on = (t: Tech, settled: boolean): number => discoveryRate(TECH_INDEX[t], 0.2, { ...base, settled })
+    expect(on('bow', false)).toBe(on('bow', true))
+    expect(on('animal_husbandry', false)).toBe(on('animal_husbandry', true))
+    expect(on('agriculture', false)).toBeLessThan(0.7 * on('agriculture', true))
+    expect(on('iron_smelting', false)).toBeLessThan(0.2 * on('iron_smelting', true))
+    // What hands can learn does not need readers.
+    expect(discoveryRate(TECH_INDEX.pottery, 0.2, { ...base, readers: 300 })).toBe(discoveryRate(TECH_INDEX.pottery, 0.2, base))
+  })
+  it('counts readers who grow food only for the hours they can spare', () => {
+    const w = bareWorld({ techs: BASICS }), p = w.people, s = w.settlements.get(1)!
+    const of = (job: string): number => {
+      for (const r of rowsOf(w, s)) { p.flags[r]! |= FLAG.literate; p.occupation[r] = OCCUPATIONS.indexOf(job as never) }
+      return survey(createContext(w), s).readers
+    }
+    expect(of('farmer')).toBeCloseTo(of('priest') / 4, 5)
   })
 })
 
@@ -190,6 +218,17 @@ describe('knowledge', () => {
     expect(rowsOf(w, s).some((r) => know(w, r, 'fire'))).toBe(false)
     expect(mod(s, 'warmth')).toBeLessThan(warm)
     expect(w.history.pending.at(-1)).toMatchObject({ type: 'knowledge_lost', cause: 'Taken by the owner' })
+  })
+})
+
+describe('schooling', () => {
+  it('reaches few children while hands are needed for food, and most once machines work', () => {
+    const w = bareWorld({ techs: [...BASICS, 'writing', 'schooling'] }), s = w.settlements.get(1)!, pop = s.population
+    bitSet(s.known, TECH_INDEX.schooling); s.buildings[BUILDINGS.indexOf('school')] = 5
+    const at = (tied: number, industry: number): number => { s.mods[MODS.indexOf('industry')] = industry; return schooling(s, undefined, { literate: pop, adults: 100, tied }) }
+    expect(at(80, 0)).toBeLessThan(0.05)
+    expect(at(50, 0)).toBeGreaterThan(at(80, 0))
+    expect(at(30, 0.8)).toBeGreaterThan(0.6)
   })
 })
 

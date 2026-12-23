@@ -1,5 +1,5 @@
 /** What gets built, from which materials and by whose work, and how it falls apart when nobody looks after it. */
-import { BUILDINGS, CULTURE_AXES, GOODS, MODS, N_BUILDINGS, OCCUPATIONS } from '../constants.ts'
+import { BUILDINGS, CULTURE_AXES, DEPOSIT_KINDS, GOODS, MODS, N_BUILDINGS, OCCUPATIONS } from '../constants.ts'
 import type { Building, Good, Tech } from '../constants.ts'
 import { clamp, clamp01 } from '../core/dmath.ts'
 import { hasFreshWater, isCoastal, isLand } from '../core/geo.ts'
@@ -7,6 +7,7 @@ import { MAX_NEIGHBORS } from '../core/grid.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Civ, Settlement, SimContext, World } from '../types.ts'
 import { addStock, takeStock } from './economy.ts'
+import { templesWanted } from './religion.ts'
 import { people } from './settlements-records.ts'
 import { atWar, has } from './settlements-sites.ts'
 import { refreshMods } from './technology.ts'
@@ -18,7 +19,7 @@ const M_BUILD = at(MODS, 'build'), M_HOUSING = at(MODS, 'housing')
 const SPIRIT = at(CULTURE_AXES, 'spirituality'), HIERARCHY = at(CULTURE_AXES, 'hierarchy'), CRAFT = at(CULTURE_AXES, 'craft_pride')
 
 /** What the builders know about their own place when they decide. */
-interface Site { w: World; s: Settlement; civ: Civ | undefined; pop: number; threatened: boolean; axes: Float32Array | undefined }
+interface Site { w: World; s: Settlement; civ: Civ | undefined; pop: number; threatened: boolean; axes: Float32Array | undefined; ore?: boolean; routes?: number }
 interface Plan {
   b: Building
   label: string
@@ -42,14 +43,24 @@ interface Plan {
   civic?: boolean
 }
 const axis = (x: Site, i: number): number => x.axes?.[i] ?? 0.5
-const trades = (x: Site): number => { let n = 0; for (const r of x.w.tradeRoutes) if (r.closedTick < 0 && (r.from === x.s.id || r.to === x.s.id)) n++; return n }
+const trades = (x: Site): number => {
+  if (x.routes !== undefined) return x.routes
+  let n = 0
+  for (const r of x.w.tradeRoutes) if (r.closedTick < 0 && (r.from === x.s.id || r.to === x.s.id)) n++
+  return (x.routes = n)
+}
 const stocked = (x: Site, g: Good): number => x.s.stock[at(GOODS, g)]!
 const realm = (x: Site): string => (x.civ ? x.civ.name : x.s.name)
+/** 0..2 places of worship that the zeal and order of the leading faith still ask for. */
+const unhoused = (x: Site): number => Math.min(2, templesWanted(x.w, x.s))
 const isCapital = (x: Site): boolean => x.civ?.capitalId === x.s.id
-const oreNear = (x: Site): boolean => {
+/** Stone, clay and flint lie on the surface: they call for neither a mine nor a forge. */
+const DUG: ReadonlySet<string> = new Set(DEPOSIT_KINDS.filter((k) => k !== 'stone' && k !== 'clay' && k !== 'flint'))
+const oreNear = (x: Site): boolean => (x.ore ??= findOre(x))
+const findOre = (x: Site): boolean => {
   const { grid } = x.w.planet
   for (const d of x.w.planet.deposits) {
-    if (!d.discovered || d.remaining <= 0) continue
+    if (!d.discovered || d.remaining <= 0 || !DUG.has(d.kind)) continue
     if (d.cell === x.s.cell) return true
     for (let k = 0; k < MAX_NEIGHBORS; k++) if (grid.neighbors[x.s.cell * MAX_NEIGHBORS + k] === d.cell) return true
   }
@@ -67,8 +78,8 @@ const PLANS: readonly Plan[] = [
   { b: 'mill', label: 'a mill', tech: [['watermill', 'windmill']], labor: 16, cost: { wood: 14, stone: 8 }, min: 80, per: 350, life: 50, wish: (x) => (has(x.s.known, 'windmill') || x.w.planet.river[x.s.cell]! > 3 ? 1.1 : 0), why: (x) => `Grinding grain by hand for ${x.pop} people took too many hands`, note: 1, civic: true },
   { b: 'market', label: 'a market', tech: [['tally_marks', 'pottery', 'weaving', 'currency']], labor: 14, cost: { wood: 12, stone: 5 }, min: 110, per: 900, life: 50, wish: (x) => 0.6 + 0.3 * Math.min(4, trades(x)) + 0.1 * Math.min(5, x.s.labor[TRADER]!), why: (x) => { const n = trades(x); return n > 0 ? `Goods from ${n} trade ${n === 1 ? 'route' : 'routes'} changed hands in the street` : `Neighbours in a place of ${x.pop} no longer knew who had what to give` }, note: 1, civic: true },
   { b: 'port', label: 'a port', tech: [['rafts', 'sail', 'shipbuilding']], labor: 26, cost: { wood: 20, stone: 8 }, min: 60, per: 1500, life: 45, wish: (x) => (!isCoastal(x.w.planet, x.s.cell) ? 0 : has(x.s.known, 'sail') ? 1.2 : 0.4), why: () => 'Boats were hauled over an open beach', note: 1, civic: true },
-  { b: 'shrine', label: 'a shrine', tech: [['burial_rites', 'cave_art', 'music']], labor: 6, cost: { wood: 3, stone: 4 }, min: 25, per: 400, life: 60, wish: (x) => (x.s.religionId ? 0.4 + 1.1 * axis(x, SPIRIT) : 0), why: (x) => `The rites of ${faith(x)} had no fixed place`, note: 1 },
-  { b: 'temple', label: 'a temple', tech: [['masonry', 'brickmaking']], labor: 65, cost: { stone: 36, wood: 14 }, min: 160, per: 1300, life: 180, wish: (x) => (x.s.religionId ? 0.2 + 1.2 * axis(x, SPIRIT) + 0.1 * Math.min(4, x.s.labor[PRIEST]!) : 0), why: (x) => `Worshippers of ${faith(x)} had outgrown the shrine`, note: 2, civic: true },
+  { b: 'shrine', label: 'a shrine', tech: [['burial_rites', 'cave_art', 'music']], labor: 6, cost: { wood: 3, stone: 4 }, min: 25, per: 400, life: 60, wish: (x) => (x.s.religionId ? 0.25 + 0.9 * axis(x, SPIRIT) + 0.35 * unhoused(x) : 0), why: (x) => `The rites of ${faith(x)} had no fixed place`, note: 1 },
+  { b: 'temple', label: 'a temple', tech: [['masonry', 'brickmaking']], labor: 65, cost: { stone: 36, wood: 14 }, min: 160, per: 1300, life: 180, wish: (x) => (x.s.religionId ? 0.1 + axis(x, SPIRIT) + 0.3 * unhoused(x) + 0.1 * Math.min(4, x.s.labor[PRIEST]!) : 0), why: (x) => `Worshippers of ${faith(x)} had outgrown the shrine`, note: 2, civic: true },
   { b: 'hall', label: 'a meeting hall', tech: [['shelter']], labor: 20, cost: { wood: 18, stone: 5 }, min: 80, per: 0, life: 70, wish: (x) => 0.9 + (x.civ ? 0.4 : 0), why: (x) => `${x.pop} people could no longer settle their affairs around one fire`, note: 1, civic: true },
   { b: 'palace', label: 'a palace', tech: [['masonry', 'brickmaking']], labor: 150, cost: { stone: 80, wood: 36, luxuries: 2 }, min: 300, per: 0, life: 200, wish: (x) => (isCapital(x) && x.civ!.kind !== 'tribe' && x.civ!.kind !== 'league' ? 0.5 + 0.9 * axis(x, HIERARCHY) : 0), why: (x) => `The rulers of ${realm(x)} wanted a seat that showed their rank`, note: 3, civic: true },
   { b: 'barracks', label: 'barracks', tech: [['fortification', 'masonry', 'bronze']], labor: 28, cost: { wood: 20, stone: 12 }, min: 150, per: 1200, life: 60, wish: (x) => (x.threatened ? 1.6 : 0) + 0.12 * Math.min(8, x.s.labor[SOLDIER]!), why: (x) => (x.threatened ? `${realm(x)} was at war` : 'Soldiers were quartered in family homes'), note: 1, civic: true },
@@ -106,6 +117,8 @@ const FETCH: Partial<Record<Good, number>> = { wood: 0.12, stone: 0.18, clay: 0.
 const FOREST_WOOD = 30000
 
 const knowsAll = (s: Settlement, tech: readonly Tech[][]): boolean => tech.every((g) => g.some((t) => has(s.known, t)))
+/** Worker-seasons still missing from the building in progress, for anyone who wants to help with it. */
+export const workLeft = (s: Settlement): number => (s.works ? Math.max(0, LABOR[s.works.building]! - s.works.labor) : 0)
 /** Number of different civic building kinds standing in a settlement. */
 export const civicKinds = (s: Settlement): number => {
   let n = 0

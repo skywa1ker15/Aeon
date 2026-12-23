@@ -177,7 +177,8 @@ export function tendFactions(ctx: SimContext, p: Polity): void {
     })
     if (gone.length) {
       civ.factions = civ.factions.filter((f) => !gone.includes(f))
-      for (const f of gone) if (!isClaim(f)) {
+      // Groups that never came to much fade without anybody noticing the day.
+      for (const f of gone) if (!isClaim(f) && (content.includes(f) || ctx.tick - f.id >= 80)) {
         ctx.emit({
           type: 'faction', importance: 1, title: `${f.name} dissolved in ${civ.name}`, description: `${f.name}, which wanted to ${f.aim}, broke up with ${pct(f.support)} of adults behind it.`,
           cause: !people.isAlive(f.leaderId) ? 'Its leader was gone and nobody took over' : content.includes(f) ? 'Its main aim had been met' : 'Too few people still shared its aim', cell: p.capital.cell, people: [f.leaderId], civs: [civ.id], data: { support: Math.round(f.support * 100) },
@@ -212,12 +213,14 @@ function foundFaction(ctx: SimContext, p: Polity): void {
   civ.factions.push(f)
   people.fame[leader.row]! += 1.5
   if (f.ideologyId && !people.ideology[leader.row]) people.ideology[leader.row] = f.ideologyId
+  if (f.support < 0.12) return
   const idea = w.ideologies.get(f.ideologyId)
   const mood = reasonFor(grievances(ctx, p), '')
   ctx.emit({
     type: 'faction', importance: p.population > 600 ? 2 : 1, title: `${f.name} formed in ${civ.name}`,
     description: `${people.fullName(leader.row)} gathered people in ${p.capital.name} who want to ${f.aim}. ${counts.at(-1)} of ${p.adults.length} adults back the ${cause.group.toLowerCase()}${idea ? `, which follows ${idea.name}` : ''}.`,
     cause: cause.why(p), causes: mood.causes.length ? mood.causes : p.hardship, cell: p.capital.cell, people: [f.leaderId], settlements: [p.capital.id], civs: [civ.id], data: { support: Math.round(f.support * 100), ideologyId: f.ideologyId },
+    key: `politics:faction:${civ.id}:${cause.concept}`, keyYears: 40,
   })
 }
 

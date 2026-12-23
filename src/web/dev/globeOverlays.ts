@@ -1,5 +1,6 @@
 /**
  * Workbench page for the globe overlays: /src/web/dev/globeOverlays.html?at=1&az=&el=&dist=&off=routes,labels&select=civ:3&follow=settlement:9&explore=1&climate=rain
+ * real=400 shows a world the engine itself ran for that many years instead of the hand-placed one.
  * window.__VIEW__('same options') changes the view without rebuilding the world.
  */
 import * as THREE from 'three'
@@ -7,7 +8,7 @@ import '@fontsource-variable/instrument-sans/index.css'
 import { getState, setState, type Overlays, type Selection } from '../state/store.ts'
 import { createGlobeOverlays } from '../three/globeOverlays.ts'
 import type { SceneLayer, ViewContext } from '../three/types.ts'
-import { demoWorld } from './globeOverlaysWorld.ts'
+import { demoWorld, realWorld } from './globeOverlaysWorld.ts'
 
 let q = new URLSearchParams(location.search)
 const num = (k: string, d: number): number => (q.has(k) ? Number(q.get(k)) : d)
@@ -15,7 +16,7 @@ const chosen = (k: string): Selection | null => { const [kind, id] = (q.get(k) ?
 const page = window as unknown as Record<string, unknown>
 
 async function main(): Promise<void> {
-  const world = demoWorld(num('level', 6), q.get('seed') ?? 'workbench'), g = world.planet.grid, deg = Math.PI / 180
+  const seed = q.get('seed') ?? 'workbench', world = q.has('real') ? realWorld(num('level', 4), seed, num('real', 400)) : demoWorld(num('level', 6), seed), g = world.planet.grid, deg = Math.PI / 180
   const canvas = document.createElement('canvas')
   document.body.style.margin = '0'
   canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%'
@@ -34,7 +35,7 @@ async function main(): Promise<void> {
     const off = q.get('off')?.split(',') ?? []
     const on = { territory: true, routes: true, settlements: true, hazards: true, armies: true, labels: true }
     setState({ world, rev: 1, selection: chosen('select'), follow: chosen('follow'), overlays: { ...on, ...Object.fromEntries(off.map((k) => [k, false])), exploration: q.has('explore'), climate: (q.get('climate') ?? 'none') as Overlays['climate'] } })
-    const seat = q.has('cell') ? num('cell', 0) : world.settlements.must(world.civs.must(num('at', 1)).capitalId).cell
+    const seat = q.has('cell') ? num('cell', 0) : world.settlements.get(world.civs.get(num('at', 1))?.capitalId ?? 0)?.cell ?? world.settlements.all().at(-1)!.cell
     const az = g.lon[seat]! + num('az', 0) * deg, el = g.lat[seat]! + num('el', 0) * deg, dist = num('dist', 2.6)
     camera.position.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).multiplyScalar(dist)
     camera.lookAt(0, 0, 0)

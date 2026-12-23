@@ -83,7 +83,8 @@ export function journey(ctx: SimContext, v: Survey, r: number, age: number, rng:
     const met = w.settlements.get(pl.settlementAt[at])
     if (met && met.id !== v.s.id && passed.length < 3) passed.push(met.name)
   }
-  if (km < 80 || (seen === 0 && passed.length === 0)) return { km, event: 0 }
+  // Expeditions report for themselves; a lone walk is news only where nobody else has just come back.
+  if (km < 80 || (seen === 0 && passed.length === 0) || w.history.recent.some((e) => e.type === 'exploration' && ctx.tick - e.tick <= 8 && e.settlements.includes(v.s.id))) return { km, event: 0 }
   const name = p.fullName(r), toward = heading(g.lat[at] - g.lat[start], g.lon[at] - g.lon[start])
   const event = rare(ctx, [[`behaviour:journey:${v.s.id}`, 50], ['behaviour:journey', 15]], () => ({
     type: 'exploration', importance: 1, title: `${name} returned to ${v.s.name} after walking ${Math.round(km)} km ${toward}`,

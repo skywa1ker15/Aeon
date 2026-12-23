@@ -1,5 +1,5 @@
 /** How knowledge lives on: children and apprentices learn, some people learn to read, scribes write things down, readers bring lost skills back. */
-import { BUILDINGS, FLAG, GOODS, N_RELATIONS, N_TRAITS, OCCUPATIONS, RELATION_KINDS, TECH_INDEX, TECH_WORDS, TRAITS } from '../constants.ts'
+import { BUILDINGS, FLAG, GOODS, MODS, N_RELATIONS, N_TRAITS, OCCUPATIONS, RELATION_KINDS, TECH_INDEX, TECH_WORDS, TRAITS } from '../constants.ts'
 import type { Occupation } from '../constants.ts'
 import { bitClear, bitCount, bitEach, bitHas, bitSet } from '../core/bitset.ts'
 import type { Rng } from '../core/rng.ts'
@@ -10,7 +10,9 @@ import type { Survey } from './techrules.ts'
 const SCHOOL = BUILDINGS.indexOf('school'), LIBRARY = BUILDINGS.indexOf('library'), BOOKS = GOODS.indexOf('books')
 const ARCHIVES = (['temple', 'hall', 'palace', 'school'] as const).map((b) => BUILDINGS.indexOf(b))
 const MENTOR = RELATION_KINDS.indexOf('mentor'), COGNITION = TRAITS.indexOf('cognition')
-const LETTERED: ReadonlySet<number> = new Set((['scholar', 'priest', 'official', 'ruler', 'trader', 'engineer', 'healer'] as Occupation[]).map((o) => OCCUPATIONS.indexOf(o)))
+/** Yearly chance to learn letters on the job: the work of scholars and officials rests on them, traders and healers mostly manage without. */
+const POST = new Float64Array(OCCUPATIONS.length)
+for (const [o, chance] of Object.entries({ scholar: 0.05, official: 0.05, engineer: 0.03, priest: 0.02, ruler: 0.02, trader: 0.006, healer: 0.006 } satisfies Partial<Record<Occupation, number>>)) POST[OCCUPATIONS.indexOf(o as Occupation)] = chance
 const knows = (s: Settlement, t: keyof typeof TECH_INDEX): boolean => bitHas(s.known, TECH_INDEX[t])
 
 /** Gives a person a technology. Writing makes them literate. */
@@ -23,24 +25,27 @@ export function learn(w: World, r: number, tech: number): void {
 export const canLearn = (w: World, r: number, tech: number): boolean =>
   aptitude(w, r) >= GRASP * DIFFICULTY[tech] && (!bitHas(BOOKISH, tech) || (w.people.flags[r] & FLAG.literate) !== 0)
 
-/** Share of children with a place in a classroom: school buildings, literate adults to teach in them, and a law if all children are to go. */
-export function schooling(s: Settlement, civ: Civ | undefined, literate: number): number {
+const INDUSTRY = MODS.indexOf('industry')
+/** Share of children whose families can spare them from work: hardly any while most hands are needed for food, more with a surplus and cheap books, most once machines work. */
+const spared = (s: Settlement, free: number): number => 0.02 + 0.25 * Math.max(0, free - 0.35) + (knows(s, 'printing') ? 0.05 : 0) + 0.7 * s.mods[INDUSTRY]
+/** Share of children in a classroom: what families can spare (half as many again where the law sends all children), school buildings, and literate adults to teach. */
+export function schooling(s: Settlement, civ: Civ | undefined, v: Pick<Survey, 'literate' | 'adults' | 'tied'>): number {
   if (!knows(s, 'schooling')) return 0
   const pop = Math.max(1, s.population)
-  const all = civ?.laws.some((l) => l.law === 'public_education') ?? false
-  return Math.min(all ? 1 : 0.45, 0.06 + (s.buildings[SCHOOL] * 600) / pop, (literate * 12) / (0.35 * pop))
+  const law = civ?.laws.some((l) => l.law === 'public_education') ? 1.6 : 1
+  return Math.min(1, law * spared(s, 1 - v.tied / Math.max(1, v.adults)), 0.06 + (s.buildings[SCHOOL] * 600) / pop, (v.literate * 12) / (0.35 * pop))
 }
 
 /** Yearly chance to pick up reading without a school, a literate home or a job that needs it. */
 const casualReading = (s: Settlement): number =>
-  0.0005 + (knows(s, 'alphabet') ? 0.001 : 0) + (knows(s, 'paper') ? 0.001 : 0) + (knows(s, 'printing') ? 0.012 : 0)
+  0.0005 + (knows(s, 'alphabet') ? 0.001 : 0) + (knows(s, 'paper') ? 0.001 : 0) + (knows(s, 'printing') ? 0.004 : 0)
 const CLASSROOM = 0.22
 /** Yearly chance that a person aged 6 to 30 learns to read and write. */
 function lettersChance(w: World, r: number, casual: number, schooled: boolean): number {
   const p = w.people
   const mother = p.row(p.mother[r]), father = p.row(p.father[r])
-  const home = (mother >= 0 && p.flags[mother] & FLAG.literate) || (father >= 0 && p.flags[father] & FLAG.literate) ? 0.008 : 0
-  const post = LETTERED.has(p.occupation[r]) || p.status[r] > 0.7 ? 0.03 : 0
+  const home = (mother >= 0 && p.flags[mother] & FLAG.literate) || (father >= 0 && p.flags[father] & FLAG.literate) ? 0.006 : 0
+  const post = Math.max(POST[p.occupation[r]], p.status[r] > 0.7 ? 0.015 : 0)
   return (casual + home + post + (schooled ? CLASSROOM : 0)) * (0.4 + (0.6 * p.traits[r * N_TRAITS + COGNITION]) / 128)
 }
 
@@ -60,7 +65,7 @@ export function teach(ctx: SimContext, s: Settlement, v: Survey, classes: number
     if (letters && !literate && age >= 6 && age < 30) {
       // Roll against the highest possible chance first: looking up families is the slow part.
       const roll = rng.next()
-      if (roll < 1.6 * (casual + 0.04 + (schooled ? CLASSROOM : 0)) && roll < lettersChance(w, r, casual, schooled)) { learn(w, r, WRITING); literate = true }
+      if (roll < 1.6 * (casual + 0.06 + (schooled ? CLASSROOM : 0)) && roll < lettersChance(w, r, casual, schooled)) { learn(w, r, WRITING); literate = true }
     }
     if (!rng.chance((young ? 0.8 : age < 35 ? 0.4 : 0.15) * hungry)) continue
     const at = r * W, K = p.knowledge

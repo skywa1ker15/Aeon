@@ -1,24 +1,30 @@
 /** Coming apart: how firmly each settlement is held, secession, contested successions and collapse. */
-import type { Civ, HistoricalEvent, Settlement, SimContext } from '../../types.ts'
+import type { Civ, HistoricalEvent, Settlement, SimContext, World } from '../../types.ts'
 import type { EventType, GovernmentKind } from '../../constants.ts'
 import { clamp01, rateToChance } from '../../core/dmath.ts'
-import { distanceKm } from '../../core/geo.ts'
+import { cellSizeKm, distanceKm } from '../../core/geo.ts'
 import type { Rng } from '../../core/rng.ts'
-import { cultureDistance } from '../culture.ts'
+import { culturalSimilarityOfSettlements } from '../culture.ts'
 import { languageDistance } from '../language.ts'
 import { religiousAffinity } from '../religion.ts'
 import { hasTech } from '../technology.ts'
 import { declareWar } from '../warfare.ts'
-import { dissolve, foundCiv, moveSettlement } from './registry.ts'
+import { dissolve, foundCiv, moveCapital, moveSettlement } from './registry.ts'
 import { axis, because, dominantPerson, eventIds, headcount, heaviest, largest, mod, percent, plural, polity, recentCause } from './shared.ts'
 import type { Reason } from './shared.ts'
 import { capacityOf } from './union.ts'
 
-/** Distance in km at which the capital's word loses all force. */
-export function adminReachKm(civ: Civ, capital: Settlement): number {
+/** Two to three days on foot: how far word of mouth can rule. Riders, roads, letters and officials stretch it, telegraph and rail most. */
+const WORD_KM = 70
+/** Distance in km at which the capital's word loses its force. */
+export function adminReachKm(w: World, civ: Civ, capital: Settlement): number {
   const travel = Math.sqrt(Math.max(1, mod(capital, 'land_travel')) * Math.max(1, mod(capital, 'communication')))
-  return 220 * travel * (hasTech(civ, 'writing') ? 1.15 : 1) * (hasTech(civ, 'bureaucracy') ? 1.3 : 1)
+  // On a coarse grid neighbours still count as near.
+  return Math.max(2.4 * cellSizeKm(w.planet), WORD_KM * travel * (hasTech(civ, 'bureaucracy') ? 1.25 : 1))
 }
+/** Distance to the capital as a share of what it can govern. */
+export const remoteness = (ctx: SimContext, civ: Civ, capital: Settlement, s: Settlement): number =>
+  distanceKm(ctx.w.planet, s.cell, capital.cell) / adminReachKm(ctx.w, civ, capital)
 
 export interface Cohesion { value: number; drags: Reason[] }
 /** How firmly a member settlement is held, 0 lost .. 1 loyal, and what pulls it away. The capital always holds. */
@@ -29,17 +35,19 @@ export function cohesion(ctx: SimContext, civ: Civ, s: Settlement, memberCount: 
   const km = distanceKm(w.planet, s.cell, capital.cell)
   const gov = civ.government
   const faith = s.religionId && civ.religionId ? clamp01(1 - religiousAffinity(w, s.religionId, civ.religionId)) : 0
-  const over = memberCount / capacityOf(civ) - 1
+  const far = km / adminReachKm(w, civ, capital)
   const drags: Reason[] = [
-    { weight: 0.32 * clamp01(km / adminReachKm(civ, capital)), text: `the ${Math.round(km)} km to ${capital.name}` },
-    { weight: 0.22 * clamp01(cultureDistance(w, s.cultureId, civ.cultureId)), text: `${w.cultures.get(s.cultureId)?.name ?? 'other'} customs of its own` },
+    { weight: 0.38 * Math.min(1.8, far), text: `the ${Math.round(km)} km to ${capital.name}` },
+    { weight: 0.36 * clamp01(1 - culturalSimilarityOfSettlements(w, s, capital)), text: s.cultureId === capital.cultureId ? `ways that had drifted from those of ${capital.name}` : `${w.cultures.get(s.cultureId)?.name ?? 'other'} customs of its own` },
     { weight: 0.15 * clamp01(languageDistance(w, s.languageId, civ.languageId)), text: 'a different language' },
     { weight: 0.12 * faith, text: 'a different faith' },
     { weight: 0.35 * s.unrest, text: `unrest in ${s.name}`, source: 'local' },
     { weight: 0.3 * clamp01((0.9 - s.foodSecurity) * 1.5), text: `hunger in ${s.name}`, source: 'local' },
-    { weight: 0.2 * clamp01(over), text: `the strain of ruling ${memberCount} settlements` },
+    { weight: 0.26 * clamp01(memberCount / capacityOf(civ) - 0.5), text: `the strain of ruling ${memberCount} settlements` },
+    { weight: 0.14 * clamp01(s.population / Math.max(1, capital.population) - 0.6), text: `the weight of ${s.name}, which matched ${capital.name} in size` },
+    ...(s.mobile ? [{ weight: 0.08, text: 'a life on the move that no ruler could follow' }] : []),
     { weight: 0.35 * clamp01(0.5 - gov.legitimacy) * 2, text: `the weak standing of the government in ${capital.name}`, source: 'central' },
-    { weight: 0.15 * gov.corruption, text: `corruption in ${capital.name}`, source: 'central' },
+    { weight: 0.22 * gov.corruption * (0.4 + 0.6 * Math.min(1.5, far)), text: `corruption in ${capital.name}`, source: 'central' },
     ...(s.occupierId ? [{ weight: 0.15, text: `occupation by ${w.civs.get(s.occupierId)?.name ?? 'a foreign power'}` }] : []),
   ]
   const support = 0.7 + 0.25 * Math.max(0, gov.legitimacy - 0.5) + 0.05 * axis(w, civ.cultureId, 'collectivism')
@@ -60,7 +68,7 @@ export function considerSecession(ctx: SimContext, civ: Civ, list: readonly Sett
   const rate = 0.12 * (1 - worst.c.value / BREAKING_POINT) * (1 + civ.crisis) * w.config.rates.conflict
   if (!rng.chance(rateToChance(rate, 1))) return false
 
-  const near = adminReachKm(civ, w.settlements.must(civ.capitalId)) * 0.6
+  const near = adminReachKm(w, civ, w.settlements.must(civ.capitalId)) * 0.7
   const group = loose.filter(({ s, c }) => s === worst.s || (c.value < BREAKING_POINT + 0.12
     && (s.cultureId === worst.s.cultureId || c.value < BREAKING_POINT) && distanceKm(w.planet, s.cell, worst.s.cell) < near)).map(({ s }) => s)
   const reasons = worst.c.drags
@@ -91,12 +99,14 @@ function troubleBehind(ctx: SimContext, civ: Civ, s: Settlement, reasons: readon
 }
 
 const FIRM: readonly GovernmentKind[] = ['monarchy', 'autocracy', 'military_rule', 'theocracy']
-/** Whether the centre fights to keep what left. Weak, tired or loosely governed ones let go. */
+/** Whether the centre fights to keep what left. Weak, tired or loosely governed ones let go, and so do those with a long march ahead. */
 function contest(ctx: SimContext, civ: Civ, rebels: Civ, kind: 'separatist' | 'civil', eventId: number, rng: Rng): void {
   if (civ.endedTick >= 0) return
   const { w } = ctx
   const fighting = w.wars.find((x) => x.endTick < 0 && (x.attackers.includes(civ.id) || x.defenders.includes(civ.id)))
-  const will = 0.3 + 0.4 * (axis(w, civ.cultureId, 'martial') - 0.3) + (FIRM.includes(civ.government.kind) ? 0.25 : 0)
+  const seat = w.settlements.get(civ.capitalId), there = w.settlements.get(rebels.capitalId)
+  const march = seat && there ? Math.min(2, remoteness(ctx, civ, seat, there)) : 0
+  const will = 0.4 - 0.25 * march + 0.4 * (axis(w, civ.cultureId, 'martial') - 0.3) + (FIRM.includes(civ.government.kind) ? 0.25 : 0)
     + 0.4 * (rebels.population / Math.max(1, civ.population + rebels.population)) - 0.4 * civ.crisis - 0.35 * civ.warWeariness - (fighting ? 0.3 : 0)
     - (civ.population < rebels.population ? 0.2 : 0)
   if (!rng.chance(clamp01(will * w.config.rates.conflict))) {
@@ -107,18 +117,25 @@ function contest(ctx: SimContext, civ: Civ, rebels: Civ, kind: 'separatist' | 'c
     `${rebels.name} had broken away and ${civ.name} would not accept it`, [eventId])
 }
 
-/** After a disputed succession a second centre may back its own claimant and take the nearer half. */
+/** Legitimacy above which nobody contests who rules next. */
+const UNDISPUTED = 0.78
+/**
+ * After a succession a second centre may back its own claimant and take the nearer half. A trusted government passes the
+ * test; a wide realm, a rival city as great as the capital and long roads between them make it harder.
+ */
 export function considerPartition(ctx: SimContext, civ: Civ, list: readonly Settlement[], rng: Rng): boolean {
   const { w } = ctx
   const reign = civ.leaders[civ.leaders.length - 1], former = civ.leaders[civ.leaders.length - 2]
-  if (list.length < 4 || !reign || !former || ctx.tick - reign.fromTick >= 4 || civ.government.legitimacy >= 0.45) return false
+  if (list.length < 4 || !reign || !former || ctx.tick - reign.fromTick >= 4 || civ.government.legitimacy >= UNDISPUTED) return false
   if (!['heir', 'strength', 'elder'].includes(civ.government.succession)) return false
   const capital = w.settlements.must(civ.capitalId)
   const others = list.filter((s) => s !== capital && s.id !== rulerHome(ctx, civ))
   if (others.length === 0) return false
   const rival = largest(others)
-  if (rival.population < capital.population * 0.35) return false
-  if (!rng.chance(rateToChance(0.8 * (0.45 - civ.government.legitimacy) * (1 + civ.crisis) * w.config.rates.conflict, 1))) return false
+  const match = Math.min(1.5, rival.population / Math.max(1, capital.population))
+  if (match < 0.35) return false
+  const width = Math.min(1.5, list.length / capacityOf(civ) + 0.5) * (0.3 + Math.min(1.2, remoteness(ctx, civ, capital, rival)))
+  if (!rng.chance(rateToChance(0.7 * (UNDISPUTED - civ.government.legitimacy) * match * width * (1 + civ.crisis) * w.config.rates.conflict, 1))) return false
   const side = others.filter((s) => s === rival || distanceKm(w.planet, s.cell, rival.cell) < distanceKm(w.planet, s.cell, capital.cell))
   const claimant = kinOf(ctx, side, former.personId) ?? { ...dominantPerson(ctx, side), claim: '' }
   if (!claimant.id) return false
@@ -171,11 +188,20 @@ export function strains(ctx: SimContext, civ: Civ, list: readonly Settlement[]):
     { weight: 0.3 * unrest, text: `unrest at ${percent(unrest)}`, eventId: event(['rebellion', 'revolution'], 5)?.id },
     { weight: 0.6 * clamp01(decline - 0.15), text: `the loss of ${percent(decline)} of its people within fifty years` },
     { weight: 0.2 * worn, text: 'worn-out fields' },
+    { weight: 0.4 * clamp01(loosely(ctx, civ, list) - 0.2), text: 'provinces that no longer listened' },
   ]
   if (plague) out.push({ weight: 0.1 + 0.4 * clamp01(decline), text: `plague (${plague.title})`, eventId: plague.id })
   if (spent) out.push({ weight: 0.12, text: `exhausted resources (${spent.title})`, eventId: spent.id })
   if (climate) out.push({ weight: 0.08 + 0.15 * hunger, text: `a harsher climate (${climate.title})`, eventId: climate.id })
   return out
+}
+
+/** Share of the people in settlements that are hardly held any more. */
+function loosely(ctx: SimContext, civ: Civ, list: readonly Settlement[]): number {
+  if (list.length < 4) return 0
+  let loose = 0
+  for (const s of list) if (cohesion(ctx, civ, s, list.length).value < BREAKING_POINT + 0.08) loose += s.population
+  return loose / Math.max(1, headcount(list))
 }
 
 /** Below this many people nobody can keep up a common authority. */
@@ -197,13 +223,13 @@ export function considerCollapse(ctx: SimContext, civ: Civ, list: readonly Settl
   return true
 }
 
-/** Up to four regional centres carry on, each with the settlements closest to it. The rest stay independent. */
+/** Up to six regional centres carry on, each with the settlements closest to it. The rest stay independent. */
 function raiseSuccessors(ctx: SimContext, fallen: Civ, list: readonly Settlement[], event: number): void {
   const { w } = ctx
   const alive = list.filter((s) => s.endedTick < 0 && s.civId === 0)
   const centres: Settlement[] = []
   for (const s of [...alive].sort((a, b) => b.population - a.population || a.id - b.id)) {
-    if (centres.length < 4 && centres.every((c) => distanceKm(w.planet, c.cell, s.cell) > (c.cultureId === s.cultureId ? 140 : 70))) centres.push(s)
+    if (centres.length < 6 && centres.every((c) => distanceKm(w.planet, c.cell, s.cell) > (c.cultureId === s.cultureId ? 110 : 60))) centres.push(s)
   }
   const parts = new Map<Settlement, Settlement[]>(centres.map((c) => [c, []]))
   for (const s of alive) {
@@ -220,8 +246,16 @@ function raiseSuccessors(ctx: SimContext, fallen: Civ, list: readonly Settlement
   if (states.length) ctx.consequence(event, `${plural(states.length, 'successor state')} rose in its place`)
 }
 
+/** A seat of government that has dwindled beside another city loses its court to it, within a generation. */
+export function considerSeat(ctx: SimContext, civ: Civ, list: readonly Settlement[], rng: Rng): void {
+  const seat = list.find((s) => s.id === civ.capitalId), top = largest(list)
+  if (!seat || seat === top || top.occupierId || top.mobile || seat.population > 0.4 * top.population || !rng.chance(rateToChance(0.06, 1))) return
+  moveCapital(ctx, civ, list, `${top.name} had grown to ${plural(top.population, 'person', 'people')} while ${seat.name} was down to ${seat.population}`, [])
+}
+
 /** Yearly review of one civ. Returns true when it changed shape and its member list is out of date. */
 export function reviewStability(ctx: SimContext, civ: Civ, list: readonly Settlement[]): boolean {
   const rng = ctx.rng(`civ:stability:${civ.id}`)
+  considerSeat(ctx, civ, list, rng)
   return considerCollapse(ctx, civ, list, rng) || considerPartition(ctx, civ, list, rng) || considerSecession(ctx, civ, list, rng)
 }

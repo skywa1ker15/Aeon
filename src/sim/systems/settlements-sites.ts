@@ -9,6 +9,7 @@ import type { Rng } from '../core/rng.ts'
 import type { Planet, Settlement, SimContext, World } from '../types.ts'
 import { gameAt } from './ecology.ts'
 import { knows } from './exploration.ts'
+import type { Hold } from './settlements-size.ts'
 
 const ICE = BIOMES.indexOf('ice')
 const LAND_TRAVEL = MODS.indexOf('land_travel')
@@ -185,11 +186,25 @@ export interface Scratch {
   list: Settlement[]
   /** Severity of active hazards per cell. */
   danger(cell: number): number
+  /** Abandoned permanent place on a cell, most recent first. */
+  ruin(cell: number): Settlement | undefined
+  /** What places can hold and how good life looks there, by settlement id. */
+  holds: Map<number, Hold>
+  appeal: Map<number, number>
+  /** Yearly trade volume by settlement id. */
+  trade: Map<number, number> | null
 }
 export function createScratch(ctx: SimContext): Scratch {
-  let cells: Map<number, number> | null = null
+  let cells: Map<number, number> | null = null, ruins: Map<number, Settlement> | null = null
   return {
-    list: ctx.settlements(),
+    list: ctx.settlements(), holds: new Map(), appeal: new Map(), trade: null,
+    ruin(cell) {
+      if (!ruins) {
+        ruins = new Map()
+        for (const s of ctx.w.settlements) if (s.endedTick >= 0 && !s.mobile && s.endedTick >= (ruins.get(s.cell)?.endedTick ?? 0)) ruins.set(s.cell, s)
+      }
+      return ruins.get(cell)
+    },
     danger(cell) {
       if (ctx.w.hazards.size === 0) return 0
       if (!cells) {

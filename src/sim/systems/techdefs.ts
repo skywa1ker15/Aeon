@@ -210,7 +210,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'melted a little tin ore in with the copper and cast a blade that no longer bent', effects: { craft: 1.2, attack: 1.25, mine: 1.12, build: 1.05 },
   },
   iron_smelting: {
-    name: 'Iron smelting', domain: 'materials', kind: 'discovery', difficulty: 44, impact: 4, spread: 'craft', keep: 'practice', skill: 'crafting', scale: 200, needs: ['war', 'labour', 'trade'], requires: [['kiln'], ['copper_working', 'bronze', 'mining']], resources: [['iron']],
+    name: 'Iron smelting', domain: 'materials', kind: 'discovery', difficulty: 44, impact: 4, spread: 'craft', keep: 'practice', skill: 'crafting', scale: 300, needs: ['war', 'labour', 'trade'], requires: [['kiln'], ['copper_working', 'bronze', 'mining']], resources: [['iron']],
     description: 'Iron ore is common, so iron puts metal tools into ordinary hands.',
     origin: 'packed red ore and charcoal into a tall furnace, blew air for a day and hammered iron from the slag', effects: { craft: 1.25, farm: 1.12, mine: 1.25, attack: 1.25, defense: 1.1, build: 1.08, pollution: 0.02 },
   },
@@ -283,76 +283,76 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
   cartography: {
     name: 'Map making', domain: 'knowledge', kind: 'invention', difficulty: 42, impact: 2, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['distance', 'trade', 'war'], requires: [['geometry', 'writing', 'tally_marks'], ['sail', 'roads', 'horse_riding', 'celestial_navigation'], ['writing', 'dyeing']],
     description: 'Coasts, roads and distances drawn to scale let people plan journeys they have not made.',
-    origin: 'paced out the coast, set the distances down to one scale and handed the sheet to travellers', effects: { sea_travel: 0.2, land_travel: 1.05, trade: 1.06, research: 1.03 },
+    origin: 'paced out the coast, set the distances down to one scale and handed the sheet to travellers', effects: { sea_travel: 0.2, land_travel: 1.05, trade: 1.06, research: 1.02 },
   },
   // ───────── number, writing, institutions
   tally_marks: {
     name: 'Tally marks', domain: 'knowledge', kind: 'invention', difficulty: 14, impact: 2, spread: 'craft', keep: 'practice', skill: 'trading', scale: 50, needs: ['trade', 'order', 'curiosity'], requires: [['cave_art', 'stone_tools', 'cordage']],
     description: 'Notches, knots and strokes remember numbers longer than people do.',
-    origin: 'cut a notch in a bone for every night until the moon came round again', effects: { trade: 1.08, research: 1.05 },
+    origin: 'cut a notch in a bone for every night until the moon came round again', effects: { trade: 1.08, research: 1.03 },
   },
   mathematics: {
-    name: 'Mathematics', domain: 'science', kind: 'discovery', difficulty: 41, impact: 4, spread: 'learned', keep: 'either', skill: 'scholarship', needs: ['order', 'trade', 'curiosity'], requires: [['tally_marks'], ['writing', 'calendar', 'currency', 'astronomy', 'irrigation']], scale: 300,
+    name: 'Mathematics', domain: 'science', kind: 'discovery', difficulty: 41, impact: 4, spread: 'learned', keep: 'either', skill: 'scholarship', needs: ['order', 'trade', 'curiosity'], requires: [['tally_marks'], ['writing', 'calendar', 'currency', 'astronomy', 'irrigation']], scale: 500,
     description: 'Rules for number that hold whatever is being counted.',
-    origin: 'worked out rules for sharing and multiplying that gave the right answer for grain, land and days alike', effects: { research: 1.15, trade: 1.05, build: 1.05 },
+    origin: 'worked out rules for sharing and multiplying that gave the right answer for grain, land and days alike', effects: { research: 1.1, trade: 1.05, build: 1.05 },
   },
   geometry: {
-    name: 'Geometry', domain: 'science', kind: 'discovery', difficulty: 44, impact: 3, spread: 'learned', keep: 'either', skill: 'scholarship', needs: ['order', 'curiosity', 'faith'], requires: [['mathematics', 'tally_marks'], ['masonry', 'irrigation', 'astronomy', 'weaving']], scale: 300,
+    name: 'Geometry', domain: 'science', kind: 'discovery', difficulty: 44, impact: 3, spread: 'learned', keep: 'either', skill: 'scholarship', needs: ['order', 'curiosity', 'faith'], requires: [['mathematics', 'tally_marks'], ['masonry', 'irrigation', 'astronomy', 'weaving']], scale: 500,
     description: 'Proven relations of line, angle and area measure fields, buildings and the sky.',
-    origin: 'stretched a knotted cord into a triangle and showed why one corner always came out square', effects: { research: 1.08, build: 1.1 },
+    origin: 'stretched a knotted cord into a triangle and showed why one corner always came out square', effects: { research: 1.05, build: 1.1 },
   },
   writing: {
-    name: 'Writing', domain: 'knowledge', kind: 'invention', difficulty: 42, impact: 5, spread: 'learned', keep: 'practice', skill: 'scholarship', needs: ['order', 'trade', 'faith'], requires: [['tally_marks'], ['cave_art', 'pottery', 'dyeing'], ['agriculture', 'animal_husbandry', 'granaries', 'sail']], scale: 350,
+    name: 'Writing', domain: 'knowledge', kind: 'invention', difficulty: 42, impact: 5, spread: 'learned', keep: 'practice', skill: 'scholarship', needs: ['order', 'trade', 'faith'], requires: [['tally_marks'], ['cave_art', 'pottery', 'dyeing'], ['agriculture', 'animal_husbandry', 'granaries', 'sail']], scale: 500,
     description: 'Signs that stand for speech let words outlive the person who said them.',
-    origin: 'began to use one fixed sign for each spoken word, and another person read the message back', effects: { research: 1.2, communication: 1.3, trade: 1.08 },
+    origin: 'began to use one fixed sign for each spoken word, and another person read the message back', effects: { research: 1.15, communication: 1.3, trade: 1.08 },
   },
   alphabet: {
     name: 'Alphabet', noun: 'the alphabet', domain: 'knowledge', kind: 'invention', difficulty: 46, impact: 3, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['trade', 'order'], requires: [['writing'], ['sail', 'roads', 'wheel', 'horse_riding', 'currency']],
     description: 'A few dozen signs for single sounds can be learned in weeks instead of years.',
-    origin: 'threw out the word signs and kept only enough marks to spell each sound', effects: { research: 1.06, communication: 1.1, trade: 1.04 },
+    origin: 'threw out the word signs and kept only enough marks to spell each sound', effects: { research: 1.04, communication: 1.1, trade: 1.04 },
   },
   calendar: {
     name: 'Calendar', noun: 'the calendar', domain: 'knowledge', kind: 'invention', difficulty: 26, impact: 2, spread: 'learned', keep: 'either', skill: 'ritual', scale: 80, needs: ['faith', 'hunger', 'order'], requires: [['tally_marks'], ['agriculture', 'herbal_lore', 'burial_rites', 'animal_husbandry', 'fishing_gear']],
     description: 'A counted year tells people when to plant, move, fish and feast.',
-    origin: 'counted the days between two midsummer sunrises behind the same hill', effects: { farm: 1.06, research: 1.03 },
+    origin: 'counted the days between two midsummer sunrises behind the same hill', effects: { farm: 1.06, research: 1.02 },
   },
   astronomy: {
-    name: 'Astronomy', domain: 'science', kind: 'discovery', difficulty: 38, impact: 3, spread: 'learned', keep: 'either', skill: 'scholarship', scale: 150, needs: ['curiosity', 'faith', 'distance'], requires: [['calendar'], ['writing', 'masonry', 'burial_rites', 'sail']],
+    name: 'Astronomy', domain: 'science', kind: 'discovery', difficulty: 38, impact: 3, spread: 'learned', keep: 'either', skill: 'scholarship', scale: 250, needs: ['curiosity', 'faith', 'distance'], requires: [['calendar'], ['writing', 'masonry', 'burial_rites', 'sail']],
     description: 'Long records of sun, moon and planets make their movements predictable.',
-    origin: 'kept a record of where the wandering stars stood each month and predicted where the brightest would rise', effects: { research: 1.08 },
+    origin: 'kept a record of where the wandering stars stood each month and predicted where the brightest would rise', effects: { research: 1.05 },
   },
   paper: {
     name: 'Paper', domain: 'materials', kind: 'invention', difficulty: 46, impact: 3, spread: 'craft', keep: 'either', skill: 'crafting', needs: ['order', 'trade', 'curiosity'], accident: 0.4, requires: [['writing'], ['weaving', 'basketry', 'dyeing']], resources: [['wood']],
     description: 'Pulped fibre dried in sheets is cheaper than hide and lighter than clay.',
-    origin: 'spread beaten rags and bark on a screen, dried the film and wrote on it', effects: { research: 1.08, communication: 1.12 },
+    origin: 'spread beaten rags and bark on a screen, dried the film and wrote on it', effects: { research: 1.05, communication: 1.12 },
   },
   printing: {
     name: 'Printing', domain: 'information', kind: 'invention', difficulty: 56, impact: 4, spread: 'craft', keep: 'either', skill: 'crafting', needs: ['order', 'faith', 'trade'], requires: [['paper'], ['writing'], ['dyeing', 'bronze', 'iron_smelting']], scale: 700,
     description: 'Inked type copies in an hour what a scribe copies in a month.',
-    origin: 'set carved letters in a frame, inked them and pulled one identical page after another', effects: { research: 1.35, communication: 1.4, leisure: 1.06 },
+    origin: 'set carved letters in a frame, inked them and pulled one identical page after another', effects: { research: 1.25, communication: 1.4, leisure: 1.06 },
   },
   libraries: {
-    name: 'Libraries', domain: 'knowledge', kind: 'invention', difficulty: 43, impact: 2, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['order', 'curiosity', 'faith'], requires: [['writing'], ['paper', 'brickmaking', 'masonry', 'law_codes']], scale: 500,
+    name: 'Libraries', domain: 'knowledge', kind: 'invention', difficulty: 43, impact: 2, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['order', 'curiosity', 'faith'], requires: [['writing'], ['paper', 'brickmaking', 'masonry', 'law_codes']], scale: 700,
     description: 'Ordered collections of texts keep knowledge safe from the death of any one teacher.',
-    origin: 'gathered the scattered records under one roof, sorted them and made a list of where each one lay', effects: { research: 1.12 },
+    origin: 'gathered the scattered records under one roof, sorted them and made a list of where each one lay', effects: { research: 1.08 },
   },
   schooling: {
-    name: 'Schooling', domain: 'knowledge', kind: 'invention', difficulty: 44, impact: 3, spread: 'learned', keep: 'either', skill: 'scholarship', needs: ['order', 'faith', 'curiosity'], requires: [['writing', 'philosophy'], ['mathematics', 'alphabet', 'law_codes', 'calendar']], scale: 500,
+    name: 'Schooling', domain: 'knowledge', kind: 'invention', difficulty: 44, impact: 3, spread: 'learned', keep: 'either', skill: 'scholarship', needs: ['order', 'faith', 'curiosity'], requires: [['writing', 'philosophy'], ['mathematics', 'alphabet', 'law_codes', 'calendar']], scale: 700,
     description: 'Teaching many children together makes skill depend less on who their parents are.',
-    origin: 'gathered children who were not kin and taught them the same lessons each morning', effects: { research: 1.12 },
+    origin: 'gathered children who were not kin and taught them the same lessons each morning', effects: { research: 1.06 },
   },
   philosophy: {
-    name: 'Philosophy', domain: 'society', kind: 'invention', difficulty: 41, impact: 2, spread: 'learned', keep: 'either', skill: 'scholarship', needs: ['curiosity', 'faith', 'order'], requires: [['writing', 'burial_rites'], ['astronomy', 'law_codes', 'mathematics', 'alphabet', 'music']], scale: 300,
+    name: 'Philosophy', domain: 'society', kind: 'invention', difficulty: 41, impact: 2, spread: 'learned', keep: 'either', skill: 'scholarship', needs: ['curiosity', 'faith', 'order'], requires: [['writing', 'burial_rites'], ['astronomy', 'law_codes', 'mathematics', 'alphabet', 'music']], scale: 500,
     description: 'Arguing from reasons instead of custom opens every question to anyone.',
-    origin: 'asked listeners to give reasons for what everyone took for granted and answered them point by point', effects: { research: 1.1, leisure: 1.03 },
+    origin: 'asked listeners to give reasons for what everyone took for granted and answered them point by point', effects: { research: 1.06, leisure: 1.03 },
   },
   law_codes: {
-    name: 'Law codes', domain: 'society', kind: 'invention', difficulty: 40, impact: 3, spread: 'learned', keep: 'either', skill: 'leadership', needs: ['order', 'crowding', 'trade'], requires: [['writing', 'tally_marks'], ['agriculture', 'animal_husbandry', 'masonry', 'currency']], scale: 300,
+    name: 'Law codes', domain: 'society', kind: 'invention', difficulty: 40, impact: 3, spread: 'learned', keep: 'either', skill: 'leadership', needs: ['order', 'crowding', 'trade'], requires: [['writing', 'tally_marks'], ['agriculture', 'animal_husbandry', 'masonry', 'currency']], scale: 500,
     description: 'Fixed penalties and rights make judgement less a matter of who is asking.',
     origin: 'listed the penalties for common offences and had them read out so that every case was judged alike', effects: { trade: 1.08 },
   },
   currency: {
-    name: 'Currency', domain: 'society', kind: 'invention', difficulty: 38, impact: 3, spread: 'common', keep: 'practice', skill: 'trading', needs: ['trade', 'order'], requires: [['tally_marks'], ['copper_working', 'bronze', 'writing', 'dyeing']], resources: [['gold', 'copper', 'salt']], scale: 300,
+    name: 'Currency', domain: 'society', kind: 'invention', difficulty: 38, impact: 3, spread: 'common', keep: 'practice', skill: 'trading', needs: ['trade', 'order'], requires: [['tally_marks'], ['copper_working', 'bronze', 'writing', 'dyeing']], resources: [['gold', 'copper', 'salt']], scale: 500,
     description: 'An agreed token of value saves traders from having to want each other\'s goods.',
     origin: 'paid debts with stamped pieces of equal weight until others began to accept them without weighing', effects: { trade: 1.25 },
   },
@@ -362,7 +362,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
     origin: 'lent out other people\'s deposits at interest and honoured a letter of credit from another town', effects: { trade: 1.2, industry: 0.02 },
   },
   bureaucracy: {
-    name: 'Bureaucracy', domain: 'society', kind: 'invention', difficulty: 44, impact: 2, spread: 'learned', keep: 'either', skill: 'leadership', needs: ['order', 'war'], requires: [['writing', 'tally_marks'], ['law_codes', 'granaries', 'currency']], scale: 500,
+    name: 'Bureaucracy', domain: 'society', kind: 'invention', difficulty: 44, impact: 2, spread: 'learned', keep: 'either', skill: 'leadership', needs: ['order', 'war'], requires: [['writing', 'tally_marks'], ['law_codes', 'granaries', 'currency']], scale: 700,
     description: 'Permanent offices with records outlast any single ruler.',
     origin: 'gave each official one duty, one ledger and a rule for handing both to a successor', effects: { communication: 1.08, trade: 1.04, storage: 1.08 },
   },
@@ -411,7 +411,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
   anatomy: {
     name: 'Anatomy', domain: 'medicine', kind: 'discovery', difficulty: 50, impact: 2, spread: 'learned', keep: 'books', skill: 'healing', needs: ['disease', 'curiosity', 'war'], requires: [['surgery'], ['writing', 'philosophy']], scale: 400,
     description: 'Careful dissection shows how the parts of a body are arranged and what each one does.',
-    origin: 'dissected the dead, drew what was there and corrected what the old texts had guessed', effects: { medicine: 1.12, research: 1.03 },
+    origin: 'dissected the dead, drew what was there and corrected what the old texts had guessed', effects: { medicine: 1.12, research: 1.02 },
   },
   sanitation: {
     name: 'Sanitation', domain: 'medicine', kind: 'invention', difficulty: 40, impact: 3, spread: 'craft', keep: 'either', skill: 'building', needs: ['disease', 'crowding'], requires: [['brickmaking', 'masonry', 'pottery'], ['irrigation', 'herbal_lore', 'law_codes']], scale: 300,
@@ -457,27 +457,27 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
   optics: {
     name: 'Optics', domain: 'science', kind: 'discovery', difficulty: 55, impact: 3, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['curiosity', 'war', 'distance'], requires: [['glassmaking'], ['geometry', 'astronomy']], scale: 500,
     description: 'Ground lenses show the very small and the very distant.',
-    origin: 'held two ground lenses in line and read a sign across the valley', effects: { research: 1.1, sea_travel: 0.05 },
+    origin: 'held two ground lenses in line and read a sign across the valley', effects: { research: 1.06, sea_travel: 0.05 },
   },
   mechanics: {
     name: 'Mechanics', domain: 'science', kind: 'discovery', difficulty: 53, impact: 3, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['labour', 'curiosity', 'war'], requires: [['wheel'], ['geometry', 'mathematics'], ['watermill', 'windmill', 'siege_engines', 'arch', 'shipbuilding']], scale: 500,
     description: 'Laws of force, lever and motion replace trial and error in machines.',
-    origin: 'measured levers, weights and ramps until one rule predicted them all', effects: { craft: 1.15, build: 1.15, mine: 1.1, farm: 1.03, research: 1.05 },
+    origin: 'measured levers, weights and ramps until one rule predicted them all', effects: { craft: 1.15, build: 1.15, mine: 1.1, farm: 1.03, research: 1.04 },
   },
   calculus: {
     name: 'Calculus', domain: 'science', kind: 'discovery', difficulty: 62, impact: 3, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['curiosity'], requires: [['geometry'], ['mathematics'], ['astronomy', 'mechanics', 'optics']], scale: 900,
     description: 'A mathematics of change describes orbits, flows and anything that varies.',
-    origin: 'summed ever thinner slices under a curve and found the exact area and the slope by one method', effects: { research: 1.12 },
+    origin: 'summed ever thinner slices under a curve and found the exact area and the slope by one method', effects: { research: 1.08 },
   },
   scientific_method: {
     name: 'Scientific method', noun: 'the scientific method', domain: 'science', kind: 'invention', difficulty: 60, impact: 5, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['curiosity'], requires: [['philosophy', 'mathematics'], ['printing', 'libraries', 'schooling'], ['optics', 'mechanics', 'astronomy', 'anatomy']], scale: 1000,
     description: 'Claims are tested by experiments that others can repeat.',
-    origin: 'published an experiment with every step written down and invited rivals to repeat it', effects: { research: 2.6 },
+    origin: 'published an experiment with every step written down and invited rivals to repeat it', effects: { research: 2.2 },
   },
   chemistry: {
     name: 'Chemistry', domain: 'science', kind: 'discovery', difficulty: 64, impact: 4, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['curiosity', 'labour', 'disease'], requires: [['scientific_method'], ['glassmaking', 'gunpowder', 'dyeing', 'steel']], scale: 900,
     description: 'Elements combine in fixed proportions, so substances can be designed.',
-    origin: 'weighed everything before and after burning and showed that nothing had been lost', effects: { research: 1.1, medicine: 1.1, craft: 1.1, farm: 1.05 },
+    origin: 'weighed everything before and after burning and showed that nothing had been lost', effects: { research: 1.08, medicine: 1.1, craft: 1.1, farm: 1.05 },
   },
   steam_engine: {
     name: 'Steam engine', noun: 'the steam engine', domain: 'energy', kind: 'invention', difficulty: 66, impact: 5, spread: 'learned', keep: 'either', skill: 'engineering', needs: ['labour', 'trade'], requires: [['mechanics'], ['steel', 'iron_smelting'], ['coal_mining', 'scientific_method', 'chemistry']], resources: [['coal', 'wood']], scale: 1200,
@@ -487,7 +487,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
   thermodynamics: {
     name: 'Thermodynamics', domain: 'science', kind: 'discovery', difficulty: 69, impact: 2, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['curiosity', 'labour'], requires: [['calculus'], ['steam_engine', 'chemistry'], ['scientific_method']], scale: 1000,
     description: 'Heat and work are one quantity, and no engine escapes its limits.',
-    origin: 'measured the heat going into an engine and the work coming out and proved a limit no design could pass', effects: { research: 1.06, craft: 1.05 },
+    origin: 'measured the heat going into an engine and the work coming out and proved a limit no design could pass', effects: { research: 1.05, craft: 1.05 },
   },
   machine_tools: {
     name: 'Machine tools', domain: 'industry', kind: 'invention', difficulty: 66, impact: 3, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['labour', 'war'], requires: [['mechanics'], ['steel', 'iron_smelting'], ['steam_engine', 'watermill', 'windmill']], scale: 1000,
@@ -512,7 +512,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
   electromagnetism: {
     name: 'Electromagnetism', domain: 'science', kind: 'discovery', difficulty: 68, impact: 4, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['curiosity'], accident: 0.3, requires: [['scientific_method'], ['compass', 'copper_working'], ['calculus', 'chemistry', 'glassmaking']], scale: 1000,
     description: 'Electricity and magnetism are one force, and each can produce the other.',
-    origin: 'closed a circuit beside a compass and saw the needle swing', effects: { research: 1.08 },
+    origin: 'closed a circuit beside a compass and saw the needle swing', effects: { research: 1.05 },
   },
   electricity: {
     name: 'Electric power', domain: 'energy', kind: 'invention', difficulty: 71, impact: 5, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['labour', 'crowding'], requires: [['electromagnetism'], ['steam_engine', 'watermill', 'windmill'], ['machine_tools', 'copper_working']], resources: [['copper']], scale: 1500,
@@ -522,7 +522,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
   telegraph: {
     name: 'Telegraph', noun: 'the telegraph', domain: 'information', kind: 'invention', difficulty: 69, impact: 4, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['distance', 'war', 'trade'], requires: [['electromagnetism'], ['alphabet', 'writing'], ['railways', 'chemistry', 'copper_working']], resources: [['copper']], scale: 1200,
     description: 'Pulses on a wire outrun every messenger.',
-    origin: 'sent long and short pulses down a wire and had them read back as words from the far end', effects: { communication: 2, trade: 1.1, research: 1.05 },
+    origin: 'sent long and short pulses down a wire and had them read back as words from the far end', effects: { communication: 2, trade: 1.1, research: 1.04 },
   },
   telephone: {
     name: 'Telephone', noun: 'the telephone', domain: 'information', kind: 'invention', difficulty: 72, impact: 3, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['distance', 'trade'], requires: [['telegraph'], ['electricity', 'music']], resources: [['copper']], scale: 1500,
@@ -573,17 +573,17 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
   evolutionary_biology: {
     name: 'Evolution', noun: 'the principle of evolution', domain: 'science', kind: 'discovery', difficulty: 65, impact: 3, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['curiosity'], requires: [['scientific_method'], ['animal_husbandry', 'agriculture', 'cartography'], ['anatomy', 'shipbuilding', 'optics']], scale: 900,
     description: 'Species change over time because some individuals leave more offspring than others.',
-    origin: 'compared specimens from many places and showed that each kind had grown out of an older one', effects: { research: 1.04, farm: 1.03, herd: 1.05 },
+    origin: 'compared specimens from many places and showed that each kind had grown out of an older one', effects: { research: 1.03, farm: 1.03, herd: 1.05 },
   },
   genetics: {
     name: 'Genetics', domain: 'science', kind: 'discovery', difficulty: 74, impact: 3, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['curiosity', 'hunger', 'disease'], requires: [['evolutionary_biology', 'scientific_method'], ['crop_rotation', 'animal_husbandry', 'optics'], ['chemistry', 'mathematics']], scale: 1200,
     description: 'Inherited traits follow countable units passed from parent to child.',
-    origin: 'crossed plants generation after generation, counted every offspring and found the same ratios each time', effects: { farm: 1.3, herd: 1.2, medicine: 1.1, research: 1.04 },
+    origin: 'crossed plants generation after generation, counted every offspring and found the same ratios each time', effects: { farm: 1.3, herd: 1.2, medicine: 1.1, research: 1.03 },
   },
   atomic_physics: {
     name: 'Atomic physics', domain: 'science', kind: 'discovery', difficulty: 78, impact: 4, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['curiosity', 'war'], accident: 0.2, requires: [['chemistry'], ['electromagnetism'], ['calculus']], scale: 1800,
     description: 'Atoms have parts, and the forces between them hold enormous energy.',
-    origin: 'fired particles at a thin metal foil and found that a few came straight back', effects: { research: 1.1 },
+    origin: 'fired particles at a thin metal foil and found that a few came straight back', effects: { research: 1.06 },
   },
   nuclear_power: {
     name: 'Nuclear power', domain: 'energy', kind: 'invention', difficulty: 84, impact: 5, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['war', 'labour', 'crowding'], requires: [['atomic_physics'], ['electricity'], ['machine_tools', 'factories']], resources: [['uranium']], scale: 2200,
@@ -604,17 +604,17 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
   electronics: {
     name: 'Electronics', domain: 'information', kind: 'invention', difficulty: 78, impact: 4, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['war', 'curiosity', 'distance'], requires: [['electricity'], ['radio', 'telephone', 'atomic_physics'], ['chemistry']], resources: [['rare_earth', 'copper']], scale: 1800,
     description: 'Small devices steer currents to amplify, switch and remember signals.',
-    origin: 'used a faint current to switch a strong one inside a sliver of crystal', effects: { communication: 1.15, craft: 1.1, research: 1.12, medicine: 1.05, leisure: 1.05 },
+    origin: 'used a faint current to switch a strong one inside a sliver of crystal', effects: { communication: 1.15, craft: 1.1, research: 1.08, medicine: 1.05, leisure: 1.05 },
   },
   computing: {
     name: 'Computing', domain: 'information', kind: 'invention', difficulty: 82, impact: 5, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['war', 'curiosity', 'order'], requires: [['electronics'], ['mathematics'], ['telegraph', 'radio', 'bureaucracy', 'calculus']], scale: 2200,
     description: 'A machine that follows stored instructions can do any calculation that can be written down.',
-    origin: 'stored the instructions in the same memory as the numbers and let one machine solve unrelated problems', effects: { research: 1.9, craft: 1.15, communication: 1.1, trade: 1.08 },
+    origin: 'stored the instructions in the same memory as the numbers and let one machine solve unrelated problems', effects: { research: 1.6, craft: 1.15, communication: 1.1, trade: 1.08 },
   },
   digital_networks: {
     name: 'Digital networks', domain: 'information', kind: 'invention', difficulty: 84, impact: 5, spread: 'craft', keep: 'either', skill: 'engineering', needs: ['distance', 'trade', 'war'], requires: [['computing'], ['telephone', 'radio', 'satellites']], scale: 2200,
     description: 'Computers that pass messages for each other join the world into one conversation.',
-    origin: 'broke a message into packets, sent them by different lines and rebuilt it on another machine', effects: { communication: 2, trade: 1.2, research: 1.25, leisure: 1.12 },
+    origin: 'broke a message into packets, sent them by different lines and rebuilt it on another machine', effects: { communication: 2, trade: 1.2, research: 1.2, leisure: 1.12 },
   },
   robotics: {
     name: 'Robotics', domain: 'industry', kind: 'invention', difficulty: 85, impact: 4, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['labour', 'war'], requires: [['computing', 'electronics'], ['machine_tools'], ['factories', 'electricity']], scale: 2200,
@@ -629,7 +629,7 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
   artificial_intelligence: {
     name: 'Artificial intelligence', domain: 'information', kind: 'invention', difficulty: 92, impact: 5, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['curiosity', 'labour', 'war'], requires: [['computing'], ['digital_networks', 'robotics', 'automation'], ['calculus']], scale: 3000,
     description: 'Programs that learn from examples take on tasks nobody knew how to spell out.',
-    origin: 'trained a network on examples alone and watched it solve a problem nobody had programmed', effects: { research: 1.8, craft: 1.25, medicine: 1.15, communication: 1.1 },
+    origin: 'trained a network on examples alone and watched it solve a problem nobody had programmed', effects: { research: 1.6, craft: 1.25, medicine: 1.15, communication: 1.1 },
   },
   // ───────── space, climate and the genome
   rocketry: {
@@ -640,22 +640,22 @@ const DEFS: Record<Tech, Omit<TechDef, 'id'>> = {
   satellites: {
     name: 'Satellites', domain: 'space', kind: 'invention', difficulty: 85, impact: 5, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['war', 'curiosity', 'distance'], requires: [['rocketry'], ['radio'], ['electronics', 'computing']], scale: 2500,
     description: 'Instruments in orbit relay messages, watch the weather and fix positions.',
-    origin: 'put a small transmitter into orbit and picked up its signal on every pass', effects: { communication: 1.4, sea_travel: 0.1, farm: 1.05, research: 1.05 },
+    origin: 'put a small transmitter into orbit and picked up its signal on every pass', effects: { communication: 1.4, sea_travel: 0.1, farm: 1.05, research: 1.03 },
   },
   space_flight: {
     name: 'Space flight', domain: 'space', kind: 'invention', difficulty: 88, impact: 5, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['curiosity', 'war'], requires: [['rocketry'], ['computing', 'electronics'], ['flight', 'satellites'], ['radio']], scale: 3000,
     description: 'People leave the planet and come back alive.',
-    origin: 'solved re-entry with a shield that burned away slowly and brought a crew capsule down intact', effects: { research: 1.08, leisure: 1.03 },
+    origin: 'solved re-entry with a shield that burned away slowly and brought a crew capsule down intact', effects: { research: 1.04, leisure: 1.03 },
   },
   offworld_habitat: {
     name: 'Offworld habitat', noun: 'the offworld habitat', domain: 'space', kind: 'invention', difficulty: 97, impact: 5, spread: 'learned', keep: 'books', skill: 'engineering', needs: ['curiosity', 'crowding'], requires: [['space_flight'], ['nuclear_power', 'solar_power', 'fusion_power'], ['robotics', 'artificial_intelligence', 'gene_editing']], scale: 4000,
     description: 'Closed cycles of air, water and food let people live away from their home world.',
-    origin: 'sealed a crew inside a closed habitat and kept air, water and crops in balance', effects: { research: 1.1 },
+    origin: 'sealed a crew inside a closed habitat and kept air, water and crops in balance', effects: { research: 1.05 },
   },
   climate_science: {
     name: 'Climate science', domain: 'science', kind: 'discovery', difficulty: 80, impact: 3, spread: 'learned', keep: 'books', skill: 'scholarship', needs: ['curiosity', 'hunger', 'thirst'], requires: [['thermodynamics'], ['chemistry'], ['computing', 'satellites', 'cartography']], scale: 1800,
     description: 'Models of air, ocean and ice explain past climates and warn of coming ones.',
-    origin: 'compared old air trapped in ice with past temperatures and showed that they moved together', effects: { farm: 1.05, pollution: -0.12, research: 1.03 },
+    origin: 'compared old air trapped in ice with past temperatures and showed that they moved together', effects: { farm: 1.05, pollution: -0.12, research: 1.02 },
   },
   gene_editing: {
     name: 'Gene editing', domain: 'medicine', kind: 'invention', difficulty: 90, impact: 5, spread: 'learned', keep: 'books', skill: 'healing', needs: ['disease', 'hunger', 'curiosity'], requires: [['genetics'], ['computing', 'antibiotics'], ['chemistry']], scale: 2800,

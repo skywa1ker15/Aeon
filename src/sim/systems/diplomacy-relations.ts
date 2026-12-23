@@ -79,7 +79,7 @@ export function contact(ctx: SimContext, a: number, b: number, how: string, caus
   }))
   if (old) return rel
   ctx.emit({
-    type: 'contact', importance: 2, title: `${lo.name} and ${hi.name} met`,
+    type: 'contact', importance: Math.min(lo.population, hi.population) >= 150 ? 2 : 1, title: `${lo.name} and ${hi.name} met`,
     description: `${lo.name} (${lo.population} people) and ${hi.name} (${hi.population} people) now know of each other. How: ${reason}.`,
     cause: sentence(reason), causes, cell: capitalCell(w, lo), civs: [lo.id, hi.id], people: [lo.leaderId, hi.leaderId],
     consequences: ['Trade, treaties and disputes between them became possible'],

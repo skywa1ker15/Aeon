@@ -267,7 +267,7 @@ export function createSurfaceSky(): SurfaceLayer {
       const clear = Math.exp(-1.5 * ash - 0.6 * dust)
       sunThroughAir(u.uSunDisc.value, low).multiplyScalar(26)
       tint(u.uSunDisc.value, clear, clear * Math.exp(-1.6 * smoke), clear * Math.exp(-3.4 * smoke))
-      u.uMoonDisc.value.setRGB(1.5, 1.42, 1.28).multiplyScalar(night * clear)
+      u.uMoonDisc.value.setRGB(1.08, 1.02, 0.92).multiplyScalar(night * clear)
       u.uNightGlow.value.setRGB(0.0018, 0.0028, 0.0062).multiplyScalar(night)
       u.uStars.value = smoothstep(-deg, 4.5, 13) * (1 - 0.7 * smoke) * (1 - ash)
       u.uStarTurn.value.setFromMatrix4(turn.makeRotationAxis(pole(place), ((ctx.hour * 15) + ctx.seasonPhase * 90) * RAD))
@@ -282,7 +282,7 @@ export function createSurfaceSky(): SurfaceLayer {
         // Low sun: gold, then rose. Pure physics would turn them signal red.
         tint(b, 1 - 0.25 * warm, 1 - 0.4 * warm, 1 - 0.66 * warm).lerp(c.setRGB(1.55 * l, 0.86 * l, 0.72 * l), 0.5 * (1 - smoothstep(deg, -1, 5)))
       }
-      u.uCloudSun.value.multiplyScalar(1 - 0.75 * w.storm)
+      u.uCloudSun.value.multiplyScalar((1 - 0.75 * w.storm) * (1 - 0.75 * ash) * (1 - 0.3 * smoke))
       u.uCloudTop.value.copy(airSky).multiplyScalar(0.34 * (1 - 0.35 * w.storm) * (1 - 0.22 * w.rain))
       u.uCloudBase.value.copy(airSky).lerp(c.copy(airSky).setScalar(luma(airSky)), 0.35).multiplyScalar(lerp(0.2, 0.27, over) * (1 - 0.45 * w.storm) * (1 - 0.22 * w.rain))
       c.copy(u.uCloudSun.value).multiplyScalar(0.75).add(u.uCloudTop.value)

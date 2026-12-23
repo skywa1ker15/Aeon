@@ -346,11 +346,6 @@ function respond(ctx: SimContext, d: Disease, s: Settlement, o: Outbreak, deaths
     o.peaked = true
     const text = `At its height ${o.peak} people in ${s.name} were ill at once.`
     ctx.consequence(o.eventId, text)
-    if (o.peak >= 80 && o.peak >= 0.2 * pop) ctx.emit({
-      type: 'epidemic', importance: 1, title: `${Called(d)} passes its peak in ${s.name}`, description: `${text} ${o.current} are ill now, ${people(o.deaths)} died and ${o.cases - o.current - o.deaths} recovered.`,
-      cause: `${immuneCount(ctx, d, s)} of ${pop} residents have become immune${o.quarantined ? ' and the sick are kept apart' : ''}`, causes: [o.eventId], cell: s.cell, settlements: [s.id], civs: [s.civId],
-      data: { disease: d.id, peak: o.peak, cases: o.cases, deaths: o.deaths },
-    })
   }
 }
 function immuneCount(ctx: SimContext, d: Disease, s: Settlement): number {
@@ -364,7 +359,8 @@ function close(ctx: SimContext, d: Disease, s: Settlement, o: Outbreak): void {
   if (!o.eventId) return
   const seasons = ctx.tick - o.startTick
   ctx.consequence(o.eventId, `In ${s.name} ${people(o.cases)} fell ill and ${o.deaths} died over ${seasons} seasons.`)
-  if (o.deaths < Math.max(8, 0.03 * s.population) && o.cases < 200) return
+  // Only a plague that cost many lives gets a closing line of its own.
+  if (o.deaths < Math.max(10, 0.03 * s.population)) return
   const immune = immuneCount(ctx, d, s)
   ctx.emit({
     type: 'epidemic', importance: o.deaths >= 25 ? 2 : 1, title: `${Called(d)} dies down in ${s.name}`,

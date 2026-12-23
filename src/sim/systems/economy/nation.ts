@@ -8,6 +8,8 @@ import type { Season } from './turn.ts'
 
 /** Yearly pay of a soldier, in units of food. */
 const SOLDIER_PAY = 2
+/** Share of a year's output that a careful government keeps in hand. */
+const RESERVE = 0.2
 const SERIES_STEP = 20, SERIES_MAX = 600
 
 interface Totals { places: Settlement[]; people: number; output: number; before: number; hungry: number; trade: number; security: number }
@@ -67,6 +69,9 @@ function nationalYear(ctx: SimContext, civ: Civ, t: Totals): void {
   civ.growth += 0.5 * (change - civ.growth)
   const war = w.wars.find((x) => x.endTick < 0 && (x.attackers.includes(civ.id) || x.defenders.includes(civ.id)))
   const unpaid = money(ctx, civ, t, war?.eventId ?? 0, war?.name ?? '')
+  // What lies in the treasury beyond a prudent reserve is spent on granaries, roads and feasts in the towns it came from.
+  const works = 0.5 * Math.max(0, civ.treasury - RESERVE * t.output)
+  if (works > 0) { civ.treasury -= works; for (const s of t.places) s.treasury += (works * s.population) / t.people }
 
   // Strain from every side; a crisis builds faster than it heals.
   const inflation = civ.currency?.inflation ?? 0

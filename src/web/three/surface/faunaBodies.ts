@@ -315,7 +315,7 @@ function legged(s: Species, rng: Rng): Body {
   const lum = base[0] * 0.3 + base[1] * 0.6 + base[2] * 0.1, under: number[] = [0, 0, 0]
   blend(under, base, pale, reptile ? 0.6 : ['cattle', 'bear', 'giant', 'hippo', 'camel', 'horse'].includes(kind) ? 0.22 : 0.72)
   const hair = lum < 0.05 ? pale : kind === 'cat' ? shade(base, 0.42) : shade(base, 0.2)
-  const paint: Paint = (tag, u, x, y, z, nx, ny, nz, o) => {
+  const paint: Paint = (tag, u, x, y, z, _nx, ny, nz, o) => {
     if (tag === 'eye') { o[0] = o[1] = o[2] = 0.006; o[3] = 1; return }
     if (tag === 'hoof') { blend(o, KERATIN, shade(KERATIN, 0.6), u); o[3] = 0.45; return }
     if (tag === 'antler') { blend(o, shade(BONE, 0.35), BONE, u); o[3] = 0.25; return }

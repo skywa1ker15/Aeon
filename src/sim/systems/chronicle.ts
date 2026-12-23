@@ -1,12 +1,12 @@
 import type { HistoryState, SimContext, StatSeries, System, World } from '../types.ts'
 import { DT, FLAG, OCCUPATIONS, SETTLEMENT_KINDS, TECH_WORDS, TICKS_PER_YEAR } from '../constants.ts'
 import { bitCount, bitUnion } from '../core/bitset.ts'
+import { KEY_YEARS } from '../history/log.ts'
 import { trackEras } from './chronicle-eras.ts'
 
 const MAX_SAMPLES = 1500
 const MAX_SERIES = 200
 const SERIES_YEARS = 5
-const KEY_YEARS = 50
 export const MAX_LANDMARKS = 3000
 
 type Watch = NonNullable<HistoryState['watch']>
@@ -145,9 +145,14 @@ function recordSeries(ctx: SimContext, bySettlement: Int32Array): void {
   }
 }
 
+/** Forgets a key when its own span is over, so that "once in 200 years" really means that. */
 function pruneKeys(h: HistoryState, tick: number): void {
   const oldest = tick - KEY_YEARS * TICKS_PER_YEAR
-  for (const k of Object.keys(h.keys)) if (h.keys[k]! < oldest) delete h.keys[k]
+  for (const k of Object.keys(h.keys)) {
+    if (h.keys[k]! >= oldest || (h.keysUntil?.[k] ?? 0) > tick) continue
+    delete h.keys[k]
+    if (h.keysUntil) delete h.keysUntil[k]
+  }
 }
 /** Level 5 landmarks stay. Among the 4s every second one goes, starting with the older half of history, until a tenth of the room is free. */
 export function thinLandmarks(h: HistoryState): void {

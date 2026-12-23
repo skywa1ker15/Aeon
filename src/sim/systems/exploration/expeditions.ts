@@ -356,7 +356,7 @@ function reward(ctx: SimContext, party: Expedition, f: Finds, back: number[], ev
   for (const r of back) {
     const led = p.id[r] === party.leaderId
     p.fame[r]! += led ? renown : 0.25 * renown
-    p.remember(r, renown >= 1 ? 'discovery' : 'journey', Math.min(95, 35 + 8 * renown - 6 * lost), ctx.tick, eventId)
+    p.remember(r, 'journey', Math.min(95, 35 + 8 * renown - 6 * lost), ctx.tick, eventId)
     if (!led && p.isAlive(party.leaderId)) p.relate(r, party.leaderId, 'friend', 12)
   }
 }

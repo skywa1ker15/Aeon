@@ -222,7 +222,7 @@ export function createSurfaceBuildings(): SurfaceLayer {
       const tex = acquireTextures(quality === 'low' ? 2 : quality === 'medium' ? 4 : 8)
       shared = {
         uKit: { value: tex }, uTime: { value: 0 }, uNight: { value: 0 }, uAwake: { value: 0 }, uSnow: { value: 0 }, uWet: { value: 0 }, uWind: { value: 0.3 },
-        uSky: { value: new THREE.Color(0.4, 0.5, 0.6) }, uSoil: { value: new THREE.Color(0x77603f) }, uSunDir: { value: ctx.sun }, uSunCol: { value: new THREE.Color() },
+        uSky: { value: new THREE.Color(0.4, 0.5, 0.6) }, uSoil: { value: new THREE.Color(0x77603f) }, uSunCol: { value: new THREE.Color() },
       }
       const empty = new THREE.DataTexture(new Float32Array(16), 2, 2, THREE.RGBAFormat, THREE.FloatType)
       own = { uInst: { value: empty }, uGlazed: { value: 0 }, uElectric: { value: 0 }, uCloth: { value: new THREE.Color() }, uAccent: { value: new THREE.Color() } }

@@ -27,8 +27,8 @@ const ABSENT: [tech: number, effects: Effect[]][] = TECH_DEFS.flatMap((d, i) => 
 const SERVICES: [Building, number, Partial<Record<Mod, number>>][] = [
   ['granary', 180, { storage: 0.5 }], ['farm', 45, { farm: 0.1 }], ['pasture', 70, { herd: 0.12 }], ['workshop', 130, { craft: 0.2 }], ['forge', 280, { craft: 0.12, mine: 0.05 }],
   ['mine', 350, { mine: 0.3 }], ['mill', 350, { craft: 0.12, storage: 0.05 }], ['market', 900, { trade: 0.25 }], ['port', 1500, { trade: 0.2, fish: 0.1, sea_travel: 0.15 }],
-  ['road', 260, { land_travel: 0.2, trade: 0.1, communication: 0.1 }], ['temple', 1300, { leisure: 0.05 }], ['monument', 2000, { leisure: 0.05 }], ['school', 600, { research: 0.15 }],
-  ['library', 4000, { research: 0.25 }], ['laboratory', 2000, { research: 0.5 }], ['factory', 450, { craft: 0.6 }], ['power_plant', 2500, { craft: 0.2, leisure: 0.05 }],
+  ['road', 260, { land_travel: 0.2, trade: 0.1, communication: 0.1 }], ['temple', 1300, { leisure: 0.05 }], ['monument', 2000, { leisure: 0.05 }], ['school', 600, { research: 0.06 }],
+  ['library', 4000, { research: 0.12 }], ['laboratory', 2000, { research: 0.4 }], ['factory', 450, { craft: 0.6 }], ['power_plant', 2500, { craft: 0.2, leisure: 0.05 }],
   ['railway', 2500, { land_travel: 0.4, trade: 0.2 }], ['airfield', 6000, { land_travel: 0.3 }], ['spaceport', 100000, { research: 0.05 }],
 ]
 const SERVICE = SERVICES.map(([b, per, e]) => ({ at: BUILDINGS.indexOf(b), per, effects: compile(e) }))
@@ -40,7 +40,7 @@ const LAW_EFFECTS: Partial<Record<Law, Partial<Record<Mod, number>>>> = {
 }
 const LAWS = new Map(Object.entries(LAW_EFFECTS).map(([law, e]) => [law, compile(e)]))
 /** Research gained from a strong institution in the settlement that hosts it; the rest of the realm gets a third. */
-const LEARNED_SOCIETIES: Partial<Record<Institution['kind'], number>> = { school: 0.08, university: 0.35, academy: 0.4, space_agency: 0.1 }
+const LEARNED_SOCIETIES: Partial<Record<Institution['kind'], number>> = { school: 0.04, university: 0.2, academy: 0.3, space_agency: 0.08 }
 const LEARNING = CULTURE_AXES.indexOf('learning')
 
 /** Share of adult residents who can read and write. */
@@ -76,7 +76,7 @@ export function refreshMods(ctx: SimContext, s: Settlement, civ: Civ | undefined
   }
   const read = bitHas(s.known, TECH_INDEX.writing) || literacy ? literacy ?? literacyOf(ctx, s) : 0
   m[M.literacy] = clamp01(read)
-  m[M.research] *= (1 + 1.4 * m[M.literacy]) * (0.75 + 0.5 * axisOf(ctx.w, s, LEARNING))
+  m[M.research] *= (1 + 0.5 * m[M.literacy]) * (0.55 + 0.9 * axisOf(ctx.w, s, LEARNING))
   m[M.sea_travel] = clamp(m[M.sea_travel], 0, 3)
   // Knowing how to industrialise is a third of it; factories and power do the rest.
   const plant = clamp01((s.buildings[FACTORY] * 450) / people) * 0.5 + clamp01((s.buildings[POWER] * 2500) / people) * 0.17

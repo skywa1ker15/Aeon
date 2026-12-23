@@ -19,7 +19,6 @@ export interface SharedUniforms {
   uWind: { value: number }
   uSky: { value: THREE.Color }
   uSoil: { value: THREE.Color }
-  uSunDir: { value: THREE.Vector3 }
   uSunCol: { value: THREE.Color }
 }
 export interface BuildingUniforms {

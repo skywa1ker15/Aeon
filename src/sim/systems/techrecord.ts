@@ -129,6 +129,8 @@ export interface Arrival { from?: Settlement; /** Built around the introduction 
 /** History takes note that a people has gained a technology. `before` = mods before it came. */
 export function announce(ctx: SimContext, s: Settlement, tech: number, row: number, before: Float32Array, o: Arrival): number {
   const { w } = ctx, d = TECH_DEFS[tech]
+  // Small improvements pass from hand to hand unnoticed by any chronicle.
+  if (d.impact < 3) return 0
   return ctx.emit({
     type: 'knowledge_spread', importance: d.impact >= 4 ? 2 : 1, title: `${capital(nounOf(d))} reached ${peopleName(w, s)}`,
     description: `${o.text(introduce(w, row))} ${d.description}`, cause: o.cause, causes: [w.tech.first[tech]?.eventId ?? 0, ...o.causes], cell: s.cell,

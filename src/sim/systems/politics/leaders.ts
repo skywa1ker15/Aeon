@@ -181,6 +181,9 @@ export function endReign(ctx: SimContext, civ: Civ, reason: string): void {
   civ.leaderId = 0
 }
 
+/** How a reign closes when an elected leader makes way for the next. */
+export const TERM_ENDED = 'left office at the end of a term'
+
 /** Lets a contest for leadership happen when the current term runs out. */
 export function scheduleContest(ctx: SimContext, civ: Civ, inTicks = civ.government.term): void {
   const g = civ.government
@@ -235,6 +238,8 @@ export function installLeader(ctx: SimContext, civ: Civ, personId: number, how: 
     cause: o.cause ?? (death ? `${previous} died: ${death.cause}` : previous ? `The rule of ${previous} ended` : `${civ.name} needed a leader`),
     causes: death ? [death.id, ...causes] : causes, cell: capital?.cell ?? -1, people: [personId, open?.personId ?? 0], settlements: capital ? [capital.id] : [], civs: [civ.id],
     data: { how, age, government: g.kind },
+    // Where terms end every few years the office changes hands all the time: one line a decade, the full list stays with the civ.
+    ...(g.term > 0 && open && open.toTick === ctx.tick && open.end === TERM_ENDED ? { key: `politics:term:${civ.id}`, keyYears: 12 } : {}),
   })
 }
 

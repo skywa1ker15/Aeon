@@ -7,7 +7,7 @@ import type { Rng } from '../core/rng.ts'
 import type { Culture, Language, Religion, Settlement, World } from '../types.ts'
 import { createCulture } from '../systems/culture.ts'
 import { createMap, reveal, shareMap } from '../systems/exploration.ts'
-import { conceive, founderGenome, founderProfile } from '../systems/genetics.ts'
+import { adaptProfile, conceive, founderGenome, founderProfile, homelandOf } from '../systems/genetics.ts'
 import { createLanguage, placeName } from '../systems/language.ts'
 import { spawnPerson, type SpawnOptions } from '../systems/lifecycle.ts'
 import { createReligion } from '../systems/religion.ts'
@@ -93,7 +93,7 @@ export function heritage(a: Act, cell: number, source: Settlement | undefined): 
   const name = placeName(w, language.id, a.rng('people name'), 'people')
   const culture = createCulture(w, a.rng('culture'), { name, cell })
   const religion = createReligion(w, a.rng('religion'), { cultureId: culture.id, languageId: language.id, cell, kind: 'animism' })
-  const profile = founderProfile(a.rng('gene pool'))
+  const profile = adaptProfile(a.rng('homeland'), founderProfile(a.rng('gene pool')), homelandOf(w, cell), 0.85)
   return { culture, language, religion, known: null, mapId: 0, genes: (rng) => founderGenome(rng, profile) }
 }
 

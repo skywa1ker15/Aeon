@@ -44,15 +44,17 @@ const collectHandlers = (): void => {
 
 export function createContext(w: World): SimContext {
   let rowsBySettlement: Map<number, number[]> | null = null
+  /** Rows the index covers. Children born since then are added when somebody asks next. */
+  let indexed = 0
   const p = w.people
-  const buildIndex = (): Map<number, number[]> => {
-    const m = new Map<number, number[]>()
-    for (let r = 0; r < p.count; r++) {
-      if (p.dead[r]) continue
-      const sid = p.settlement[r]!
+  const index = (): Map<number, number[]> => {
+    const m = (rowsBySettlement ??= new Map<number, number[]>())
+    for (; indexed < p.count; indexed++) {
+      if (p.dead[indexed]) continue
+      const sid = p.settlement[indexed]!
       const list = m.get(sid)
-      if (list) list.push(r)
-      else m.set(sid, [r])
+      if (list) list.push(indexed)
+      else m.set(sid, [indexed])
     }
     return m
   }
@@ -63,8 +65,7 @@ export function createContext(w: World): SimContext {
     consequence: (id, text) => addConsequence(w, id, text),
     schedule: (tick, kind, payload = {}, priority = 100) => w.queue.push(Math.max(tick, w.tick), kind, payload, priority),
     residents(sid) {
-      rowsBySettlement ??= buildIndex()
-      const list = rowsBySettlement.get(sid)
+      const list = index().get(sid)
       if (!list) return []
       return list.filter((r) => p.dead[r] === 0 && p.settlement[r] === sid)
     },
@@ -74,6 +75,7 @@ export function createContext(w: World): SimContext {
       if (from === sid || p.dead[row]) return
       p.settlement[row] = sid
       w.ledger.moves++
+      if (row >= indexed) return
       const list = rowsBySettlement?.get(sid)
       if (list) { if (!list.includes(row)) list.push(row) } else rowsBySettlement?.set(sid, [row])
     },

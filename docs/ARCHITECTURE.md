@@ -49,7 +49,7 @@ A system may read anything but writes only its own columns. Shared writes go thr
 | planet.owner | `civilization.recomputeTerritory` only |
 | planet.settlementAt | settlements (`newSettlement`, moves, `endSettlement`) |
 | hazards | disasters (`triggerHazard`) |
-| species.pop, region.habitat | ecology; economy removes game through `harvestGame` |
+| species.pop, species.domesticatedTick, region.habitat | ecology; economy removes game through `harvestGame` |
 | needs, occupation, action, goal, skills, relationships, stress, settlement.labor | behaviour (others may call `remember`, `relate`, nudge stress) |
 | stock, price, produced, consumed, treasury, wealth, foodSecurity, trade, deposits, needs.food | economy (`addStock`, `takeStock` for others) |
 | infection, immune, diseases, sanitation | health |

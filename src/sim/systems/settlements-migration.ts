@@ -1,60 +1,58 @@
 /** People changing homes: families and single adults looking for a better life, and groups fleeing trouble. */
-import { BUILDINGS, MODS, N_PERSONALITY, N_RELATIONS, PERSONALITY, SETTLEMENT_KINDS } from '../constants.ts'
+import { MODS, N_PERSONALITY, N_RELATIONS, PERSONALITY, SETTLEMENT_KINDS } from '../constants.ts'
 import { clamp, clamp01, rateToChance } from '../core/dmath.ts'
-import { cellSizeKm, distanceKm } from '../core/geo.ts'
+import { cellSizeKm } from '../core/geo.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Settlement, SimContext, World } from '../types.ts'
 import { addStock, takeStock } from './economy.ts'
 import { languageDistance } from './language.ts'
 import { bound, DEPENDENT_AGE, eventTitle, foundSettlement, household, households, kmText, people, relocate } from './settlements-records.ts'
-import { atWar, bandValue, has, inContact, reachKm, searchAround, siteScore, withinKm } from './settlements-sites.ts'
+import { atWar, bandValue, has, inContact, reachKm, searchAround, siteScore } from './settlements-sites.ts'
 import type { Scratch } from './settlements-sites.ts'
+import { openings, squeeze } from './settlements-size.ts'
 import { colonySite, MIN_GROUP } from './settlements-roaming.ts'
 
 const RISK = PERSONALITY.indexOf('risk_tolerance'), ADAPT = PERSONALITY.indexOf('adaptability'), CURIOUS = PERSONALITY.indexOf('curiosity')
 const LAND_TRAVEL = MODS.indexOf('land_travel')
-/** Buildings that give work outside the fields, and how many people each keeps busy. */
-const WORKPLACES = ([['workshop', 14], ['forge', 10], ['market', 60], ['port', 50], ['mill', 12], ['mine', 25], ['temple', 15], ['palace', 40], ['school', 12], ['factory', 140], ['power_plant', 40], ['railway', 40], ['laboratory', 25], ['hospital', 25]] as const)
-  .map(([b, n]) => [BUILDINGS.indexOf(b), n] as const)
 
 export interface Push { hunger: number; danger: number; crowding: number; oppression: number; eventId: number }
 
 /** Everything that drives people out of a settlement now, 0..1 each: what other systems reported plus lasting conditions. */
-export function pushOf(ctx: SimContext, s: Settlement): Push {
+export function pushOf(ctx: SimContext, x: Scratch, s: Settlement): Push {
   const f = ctx.signals.pushFactors.get(s.id)
   const civ = ctx.w.civs.get(s.civId)
   const rule = (s.occupierId && s.occupierId !== s.civId ? 0.35 : 0) + (civ ? 0.6 * Math.max(0, civ.government.taxRate - 0.2) + 0.3 * Math.max(0, 0.45 - civ.government.legitimacy) : 0)
   return {
     hunger: clamp01(Math.max(f?.hunger ?? 0, 1.1 * (0.92 - s.foodSecurity))), danger: clamp01((f?.danger ?? 0) + (s.besiegedBy ? 0.3 : 0)),
-    crowding: clamp01(Math.max(f?.crowding ?? 0, s.mobile ? 0 : 0.7 * (0.85 - s.housing))), oppression: clamp01(Math.max(f?.oppression ?? 0, rule + 0.5 * Math.max(0, s.unrest - 0.5))),
+    crowding: clamp01(Math.max(f?.crowding ?? 0, s.mobile ? 0 : 0.7 * (0.85 - s.housing), s.mobile ? 0 : 0.5 * squeeze(ctx, x, s))), oppression: clamp01(Math.max(f?.oppression ?? 0, rule + 0.5 * Math.max(0, s.unrest - 0.5))),
     eventId: ctx.signals.hardship.get(s.id) ?? f?.eventId ?? 0,
   }
 }
 
-/** Share of a settlement's people that its workplaces could employ. */
-function jobs(s: Settlement): number {
-  let n = 0
-  for (const [b, places] of WORKPLACES) n += s.buildings[b]! * places
-  return clamp01(n / Math.max(30, s.population))
-}
 /** How good life looks in a settlement, about 0..1.2. */
-function appeal(ctx: SimContext, s: Settlement): number {
-  const p = pushOf(ctx, s)
-  return 0.42 * Math.min(1.25, s.foodSecurity) + 0.16 * s.housing + 0.2 * s.prosperity + 0.2 * jobs(s) + 0.02 * SETTLEMENT_KINDS.indexOf(s.kind) - 0.22 * s.unrest - 0.5 * p.danger - 0.3 * p.oppression - 0.15 * p.crowding
+function appeal(ctx: SimContext, x: Scratch, s: Settlement): number {
+  let a = x.appeal.get(s.id)
+  if (a === undefined) x.appeal.set(s.id, a = judge(ctx, x, s))
+  return a
+}
+function judge(ctx: SimContext, x: Scratch, s: Settlement): number {
+  const p = pushOf(ctx, x, s)
+  return 0.42 * Math.min(1.25, s.foodSecurity) + 0.16 * s.housing + 0.2 * s.prosperity + 0.25 * openings(ctx, x, s) + 0.02 * SETTLEMENT_KINDS.indexOf(s.kind) - 0.22 * s.unrest - 0.5 * p.danger - 0.3 * p.oppression - 0.25 * p.crowding
 }
 
 interface Option { t: Settlement; gain: number; km: number }
 /** Places within reach that people here know about, best first. */
 function options(ctx: SimContext, x: Scratch, s: Settlement, most: number, maxKm = reachKm(ctx.w, s)): Option[] {
   const { w } = ctx
-  const home = appeal(ctx, s)
+  const home = appeal(ctx, x, s)
+  const { pos } = w.planet.grid, at = s.cell * 3, px = pos[at]!, py = pos[at + 1]!, pz = pos[at + 2]!
   const out: Option[] = []
   for (const t of x.list) {
-    if (t.id === s.id || t.endedTick >= 0 || t.besiegedBy || t.population === 0) continue
-    const near = s.civId && s.civId === t.civId ? 1.6 : 1
-    if (!withinKm(w.planet, s.cell, t.cell, maxKm * near) || !inContact(w, s, t) || atWar(w, s.civId, t.civId)) continue
-    const km = distanceKm(w.planet, s.cell, t.cell)
-    const gain = appeal(ctx, t) - home - 0.22 * (km / (maxKm * near)) - 0.16 * languageDistance(w, s.languageId, t.languageId) - (s.civId !== t.civId ? 0.05 : 0)
+    const c = t.cell * 3, dx = pos[c]! - px, dy = pos[c + 1]! - py, dz = pos[c + 2]! - pz
+    // Over such distances the straight line is as good as the way over the ground.
+    const km = Math.sqrt(dx * dx + dy * dy + dz * dz) * w.planet.radiusKm, far = s.civId && s.civId === t.civId ? 1.6 * maxKm : maxKm
+    if (km > far || t.id === s.id || t.endedTick >= 0 || t.besiegedBy || t.population === 0 || !inContact(w, s, t) || atWar(w, s.civId, t.civId)) continue
+    const gain = appeal(ctx, x, t) - home - 0.22 * (km / far) - 0.16 * languageDistance(w, s.languageId, t.languageId) - (s.civId !== t.civId ? 0.05 : 0)
     out.push({ t, gain, km })
   }
   return out.sort((a, b) => b.gain - a.gain || a.t.id - b.t.id).slice(0, most)
@@ -78,7 +76,7 @@ export function migrate(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng): n
   const choice = options(ctx, x, s, 5)
   if (choice.length === 0) return 0
   const p = w.people
-  const push = pushOf(ctx, s)
+  const push = pushOf(ctx, x, s)
   const top = choice[0]!.gain
   // About 0.4 percent of adults consider moving in a quiet year, 2 to 3 percent when life elsewhere is plainly better.
   const rate = (0.004 + 0.05 * clamp01(top + 0.05) + 0.05 * (push.crowding + push.oppression) + 0.06 * push.hunger) * w.config.rates.migration * (s.mobile ? 0.6 : 1)
@@ -93,7 +91,7 @@ export function migrate(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng): n
     if (!t) continue
     const family = household(w, row, residents, ctx.tick)
     if (family.some((r) => bound(w, r)) || s.population - family.length < 6) continue
-    moved += relocate(ctx, family, s, t, 'migration', top > 0.1 ? 12 : -8)
+    moved += relocate(ctx, family, s, t, 'migration', top > 0.1 ? 12 : -8, push.eventId)
   }
   return moved + marryOut(ctx, s, choice, residents, rng)
 }
@@ -148,7 +146,7 @@ function marryOut(ctx: SimContext, s: Settlement, choice: readonly Option[], res
 }
 
 /** Any season: hunger, danger or oppression beyond bearing sends whole families away together. */
-export function flee(ctx: SimContext, x: Scratch, s: Settlement, push = pushOf(ctx, s)): number {
+export function flee(ctx: SimContext, x: Scratch, s: Settlement, push = pushOf(ctx, x, s)): number {
   const { w } = ctx
   // Bands in trouble move as one; a besieged place lets nobody out.
   if (s.population < 10 || s.besiegedBy || (s.mobile && s.population < 40)) return 0
@@ -191,7 +189,7 @@ export function flee(ctx: SimContext, x: Scratch, s: Settlement, push = pushOf(c
     type: 'migration', importance: group.length >= 80 ? 3 : group.length >= 25 ? 2 : 1, title: `${people(group.length)} fled ${s.name} for ${t.name}`,
     description: `${families === 1 ? 'One household' : `${families} households`}, ${people(group.length)} in all, left ${s.name} and walked ${kmText(km)} to ${t.name}, which then held ${people(t.population)}.`,
     cause, causes, cell: t.cell, settlements: [s.id, t.id], civs: [s.civId, t.civId], data: { people: group.length, distanceKm: Math.round(km) },
-    key: `settlements:flight:${s.id}`, keyYears: 4,
+    key: `settlements:flight:${s.id}`, keyYears: 10,
   })
   if (push.eventId) ctx.consequence(push.eventId, `${people(group.length)} fled ${s.name} for ${t.name}`)
   return relocate(ctx, group, s, t, 'lost_home', -45, id)

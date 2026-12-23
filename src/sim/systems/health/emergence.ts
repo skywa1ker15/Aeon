@@ -69,7 +69,7 @@ export function emerge(ctx: SimContext, s: Settlement): void {
     const d = rng.pick(known)
     if (susceptibility(w, host, d) === 0) return
     // Every return is a slightly different strain, on the whole a little better suited to people.
-    d.lethality = Math.min(0.5, d.lethality * rng.range(0.65, 1.1))
+    d.lethality = Math.min(0.5, d.lethality * rng.range(0.75, 1.15))
     infect(w, host, d, openOutbreak(ctx, d, s, 0, how, [flood]))
     return
   }

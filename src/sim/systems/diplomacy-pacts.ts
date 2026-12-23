@@ -12,7 +12,7 @@ import { eventsBehind } from './diplomacy-climate.ts'
 import { otherIn, relationOf, rememberBetween, shift, treatiesBetween, treatyBetween } from './diplomacy-relations.ts'
 import { borderKm, dealings, pairFacts, surveyedThreat } from './diplomacy-survey.ts'
 import type { Survey } from './diplomacy-survey.ts'
-import { breakTreaty, endTreaty, signTreaty, treatyLabel } from './diplomacy-treaties.ts'
+import { breakTreaty, endTreaty, isRoutine, signTreaty, treatyLabel } from './diplomacy-treaties.ts'
 
 type Kind = Exclude<Treaty['kind'], 'peace' | 'embargo'>
 const OFFERS: readonly Kind[] = ['trade', 'non_aggression', 'border', 'alliance', 'research']
@@ -69,7 +69,8 @@ export function worth(ctx: SimContext, sv: Survey, me: Civ, other: Civ, rel: Rel
       if (rel.opinion < -8 || rel.rivalry || me.overlordId || other.overlordId) return 0
       const danger = commonThreat(ctx, sv, me, other)
       const strained = dealings(sv, w, me.id).some((r) => r.atWar && treatyBetween(w, me.id, otherIn(r, me.id), 'alliance'))
-      return 1.9 * (danger?.level ?? 0) + rel.opinion / 190 + (rel.trust - 30) / 220 + 0.15 * (m.cooperation - 0.5) + ideologicalAffinity(w, me.ideologyId, other.ideologyId) * 0.06 - (strained ? 0.3 : 0)
+      // Goodwill alone is no reason to fight for somebody: without a shared danger only old friends swear it.
+      return 1.9 * (danger?.level ?? 0) + rel.opinion / 280 + (rel.trust - 30) / 320 + 0.15 * (m.cooperation - 0.5) + ideologicalAffinity(w, me.ideologyId, other.ideologyId) * 0.06 - (strained ? 0.3 : 0)
     }
     case 'research':
       if (!hasTech(me, 'writing') || !hasTech(other, 'writing') || rel.opinion < 10 || known(me, other).length + known(other, me).length === 0) return 0
@@ -329,6 +330,10 @@ export function expire(ctx: SimContext, sv: () => Survey, treatyId: number): voi
   // The end of a truce after a war is not news; it only frees both sides.
   if (rel && t.kind !== 'embargo') shift(rel, 0, 0, 4)
   if (t.kind === 'peace') return
+  if (isRoutine(t.kind)) {
+    ctx.consequence(t.eventId, `The ${t.name} ran out in year ${ctx.year} after ${years} years and was not renewed`)
+    return
+  }
   ctx.emit({
     type: t.kind === 'embargo' ? 'embargo' : 'treaty', importance: 1, title: t.kind === 'embargo' ? `The ${t.name} was lifted` : `The ${t.name} ran out`,
     description: t.kind === 'embargo' ? `${a.name} let trade with ${b.name} resume after ${years} years.` : `The ${treatyLabel(t.kind)} between ${a.name} and ${b.name} ended after ${years} years and was not renewed.`,

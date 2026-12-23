@@ -13,7 +13,7 @@ import { surfaceSun } from '../three/view/weather.ts'
 import type { Place, SceneLayer, SurfaceLayer, TerrainField, ViewContext } from '../three/types.ts'
 
 type Weather = ViewContext['weather']
-interface Tile extends Partial<Weather> { hour: number; az?: number; el?: number; dist?: number; time?: number; hazard?: 'wildfire' | 'eruption'; near?: boolean; snowy?: boolean; desert?: boolean; season?: number }
+interface Tile extends Partial<Weather> { hour: number; az?: number; el?: number; dist?: number; time?: number; hazard?: 'wildfire' | 'eruption'; near?: boolean; snowy?: boolean; desert?: boolean; fov?: number; look?: 'light' | 'away' }
 const TILES: Record<string, Tile> = {
   noon: { hour: 12.5, cloud: 0.32, wind: 0.3, az: 60 },
   golden: { hour: 17.6, cloud: 0.4, az: 20, el: 6 },
@@ -29,6 +29,9 @@ const TILES: Record<string, Tile> = {
   eruption: { hour: 14, cloud: 0.5, ash: 0.7, hazard: 'eruption', near: true, el: 4, az: 200 },
   dayfire: { hour: 14, cloud: 0.3, smoke: 0.5, wind: 0.4, hazard: 'wildfire', el: 8, dist: 200 },
   aerial: { hour: 15.5, cloud: 0.45, el: 28, dist: 900, az: 60 },
+  moon: { hour: 23, cloud: 0.3, look: 'light', fov: 9, el: 2 },
+  rainbow: { hour: 16.8, cloud: 0.45, rain: 0.3, look: 'away', fov: 70, el: 3, dist: 25 },
+  puddles: { hour: 12, cloud: 0.9, rain: 0.9, el: 14, dist: 9 },
   up: { hour: 10, cloud: 0.4, el: -14, dist: 30, az: 200 },
 }
 const q = new URLSearchParams(location.search), num = (k: string, d: number): number => Number(q.get(k) ?? d)
@@ -80,7 +83,7 @@ const draw = async (name: string, i: number): Promise<void> => {
   if (t.desert) { world.planet.biome[cell] = 12; world.planet.moisture[cell] = 0.05 }
   if (t.snowy) world.planet.snow[cell] = 230
   if (t.hazard) world.hazards.create((id) => ({ id, kind: t.hazard!, cell: t.near ? world.planet.grid.neighbors[cell * 6]! : cell, cells: [cell, world.planet.grid.neighbors[cell * 6 + 1]!], startTick: 0, endTick: 9999, severity: 0.8, eventId: 0, name: '' }))
-  const camera = new THREE.PerspectiveCamera(45, W / H, 0.3, 40000), sun = new THREE.Vector3()
+  const camera = new THREE.PerspectiveCamera(t.fov ?? 45, W / H, 0.3, 40000), sun = new THREE.Vector3()
   surfaceSun(sun, 0.6, t.hour, 0.15)
   const ctx: ViewContext = {
     renderer, quality: (q.get('quality')?.split(',')[i] as ViewContext['quality']) ?? 'high', sun, sunColor: new THREE.Color(1, 1, 1), hour: t.hour, seasonPhase: 1, time: 0, reducedMotion: false,
@@ -115,6 +118,9 @@ const draw = async (name: string, i: number): Promise<void> => {
   if (t.hazard) { camera.lookAt(new THREE.Vector3().copy((scene.getObjectByName('surfaceSky')!.children[2] as THREE.DirectionalLight).position).multiplyScalar(600).setY(t.hazard === 'eruption' ? 300 : 60)); sky.update(0.01, ctx, getState()) }
   const say = scene.userData['sky'] as { lightDir: THREE.Vector3; light: THREE.Color; zenith: THREE.Color; horizon: THREE.Color }
   if (t.storm) { camera.lookAt(say.lightDir.x * 900, 160, say.lightDir.z * 900); sky.update(0.01, ctx, getState()) }
+  if (t.look) { camera.lookAt(say.lightDir.clone().multiply(new THREE.Vector3(1, t.look === 'light' ? 1 : 0, 1)).multiplyScalar(t.look === 'light' ? 900 : -900).add(camera.position).add(new THREE.Vector3(0, t.look === 'light' ? 0 : 200, 0))); sky.update(0.01, ctx, getState()) }
+  camera.updateMatrixWorld()
+  for (const l of layers) l.update(0.01, ctx, getState())
   const x = (i % cols) * W, y = Math.floor(i / cols) * H, top = Math.ceil(names.length / cols) * H - y - H
   renderer.setViewport(x, top, W, H)
   renderer.setScissor(x, top, W, H)

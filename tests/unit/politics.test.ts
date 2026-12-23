@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CULTURE_AXES, FLAG, N_PERSONALITY, PERSONALITY, TECH_INDEX } from '../../src/sim/constants.ts'
+import { BUILDINGS, CULTURE_AXES, FLAG, GOODS, N_PERSONALITY, OCCUPATIONS, PERSONALITY, TECH_INDEX } from '../../src/sim/constants.ts'
 import type { GovernmentKind, Tech } from '../../src/sim/constants.ts'
 import { bitSet } from '../../src/sim/core/bitset.ts'
 import { createContext } from '../../src/sim/engine.ts'
@@ -9,7 +9,9 @@ import { rallyClaimant } from '../../src/sim/systems/politics/factions.ts'
 import { passLaw } from '../../src/sim/systems/politics/laws.ts'
 import { characterOf } from '../../src/sim/systems/politics/leaders.ts'
 import { surveyPolity } from '../../src/sim/systems/politics/polity.ts'
-import { spendTreasury } from '../../src/sim/systems/politics/rule.ts'
+import { reserveOf, spendTreasury } from '../../src/sim/systems/politics/rule.ts'
+import { relieveHunger, spendSurplus } from '../../src/sim/systems/politics/works.ts'
+import { auditStocks } from '../../src/sim/systems/economy.ts'
 import type { Civ, SimContext, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
@@ -138,6 +140,47 @@ describe('disputed rule', () => {
   })
 })
 
+describe('risings', () => {
+  it('become a rebellion war when a hungry, overtaxed province has had enough', () => {
+    const w = bareWorld({ seed: 'rising', size: 120 })
+    const civ = realm(w, 'monarchy')
+    const famine = createContext(w).emit({ type: 'famine', importance: 2, title: 'Famine in Tevan', description: 'Stores ran out.', cause: 'No rain fell' })
+    const province = w.settlements.get(2)!
+    for (let i = 0; i < 400 && w.wars.size === 0; i++) run(w, 1, (ctx) => {
+      civ.government.legitimacy = 0.6
+      civ.government.stability = 0.6
+      Object.assign(province, { unrest: 0.8, foodSecurity: 0.5 })
+      ctx.signals.hardship.set(province.id, famine)
+    })
+    const war = w.wars.all()[0]!
+    expect([war.kind, war.goal]).toEqual(['rebellion', 'resources'])
+    expect(war.defenders).toContain(civ.id)
+    expect(province.civId).toBe(war.attackers[0])
+    const rose = events(w, 'rebellion').at(-1)!
+    expect(rose.causes).toContain(famine)
+    expect(rose.cause).toContain('50%')
+    expect(events(w, 'war_declared')[0]!.causes).toContain(rose.id)
+  })
+  it('become a revolution war when the movement is led from outside the capital', () => {
+    const w = bareWorld({ seed: 'provinces', size: 120 }), p = w.people
+    const civ = realm(w, 'monarchy')
+    const ctx = createContext(w)
+    installLeader(ctx, civ, p.id[ctx.residents(1).find((r) => p.ageYears(r, w.tick) > 30)!]!, 'test')
+    const head = ctx.residents(2).find((r) => p.ageYears(r, w.tick) > 30)!
+    civ.factions.push({ id: w.tick, name: 'The League', ideologyId: 0, leaderId: p.id[head]!, support: 0.4, aim: 'share out land and wealth', radical: 0.8 })
+    for (let r = 0; r < p.count; r++) if (p.settlement[r] === 2) p.relate(r, p.id[head]!, 'ally', 90)
+    for (let i = 0; i < 400 && w.wars.size === 0; i++) run(w, 1, () => {
+      civ.government.legitimacy = 0.1
+      civ.government.stability = 0.6
+      for (const f of civ.factions) f.radical = Math.max(f.radical, 0.8)
+      for (const s of w.settlements) s.unrest = 0.4
+    })
+    const war = w.wars.all()[0]!
+    expect([war.kind, war.goal]).toEqual(['revolution', 'revolution'])
+    expect(w.civs.must(war.attackers[0]!).parentId).toBe(civ.id)
+  })
+})
+
 describe('rule', () => {
   it('loses legitimacy to hunger and unrest, and a radical movement then overthrows it with a linked cause', () => {
     const calm = bareWorld({ seed: 'rule', size: 120 }), harsh = bareWorld({ seed: 'rule', size: 120 })
@@ -174,6 +217,35 @@ describe('rule', () => {
     expect(total()).toBeCloseTo(before, 2)
   })
 
+  it('puts idle money to work without creating any, and hastens the building it pays for', () => {
+    const w = bareWorld({ size: 120 }), civ = realm(w), ctx = createContext(w), p = w.people
+    const s = w.settlements.get(civ.capitalId)!
+    s.works = { building: BUILDINGS.indexOf('temple'), labor: 1 }
+    ctx.residents(s.id).filter((r) => p.ageYears(r, w.tick) > 18).slice(0, 12).forEach((r) => { p.occupation[r] = OCCUPATIONS.indexOf('laborer') })
+    civ.treasury = 2000
+    const total = (): number => civ.treasury + w.settlements.all().reduce((n, x) => n + x.treasury, 0) + Array.from({ length: p.count }, (_, r) => p.wealth[r]!).reduce((a, b) => a + b, 0)
+    const before = total(), polity = surveyPolity(ctx, civ)!
+    const spent = spendSurplus(ctx, polity, characterOf(w, civ.leaderId))
+    expect(spent).toBeCloseTo(0.3 * (2000 - reserveOf(polity)), 5)
+    expect(total()).toBeCloseTo(before, 1)
+    expect(s.works.labor).toBeGreaterThan(5)
+  })
+  it('buys food where there is plenty and sends it to the hungry place, out of the treasury', () => {
+    const w = bareWorld({ size: 60, level: 6 }), civ = realm(w), FOOD = GOODS.indexOf('food')
+    const full = w.settlements.get(1)!, empty = w.settlements.get(2)!
+    w.planet.settlementAt[empty.cell] = 0
+    empty.cell = w.planet.grid.neighbors[full.cell * 6]!
+    w.planet.settlementAt[empty.cell] = empty.id
+    Object.assign(empty, { foodSecurity: 0.3, hungerSeasons: 2 })
+    full.stock[FOOD] = 600; empty.stock[FOOD] = 0
+    civ.treasury = 500
+    const money = civ.treasury + full.treasury
+    relieveHunger(createContext(w))
+    expect(empty.stock[FOOD]!).toBeGreaterThan(20)
+    expect(full.stock[FOOD]!).toBeLessThan(600 - empty.stock[FOOD]! + 1e-3)
+    expect(civ.treasury + full.treasury).toBeCloseTo(money, 5)
+    expect(auditStocks(w)).toEqual([])
+  })
   it('shares out land wealth without changing the total', () => {
     const w = bareWorld()
     const civ = realm(w)

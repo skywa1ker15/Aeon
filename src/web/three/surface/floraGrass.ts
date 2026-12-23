@@ -198,7 +198,8 @@ export class Grass {
     const up = camera.y - site.field.heightAt(camera.x, camera.z), on = show && up < 70
     for (const r of this.rings) {
       r.centre.set(camera.x + ahead.x * r.reach, camera.z + ahead.z * r.reach)
-      r.geometry.instanceCount = on && (!r.blades || up < 14) ? r.count : 0
+      // From above head height the wide ring alone reaches everything in view.
+      r.geometry.instanceCount = on && (!r.blades || up < 7.5) ? r.count : 0
     }
     return on && this.map.update(site, camera.x + ahead.x * REACH, camera.z + ahead.z * REACH, budget)
   }

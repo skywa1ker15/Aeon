@@ -9,7 +9,7 @@ import { BULK, G, M, O, VALUE } from './goods.ts'
 import { load, loseOnRoad, unload } from './stock.ts'
 import { carriage, cellsApart, routeEffort, seamanship } from './travel.ts'
 import type { Season } from './turn.ts'
-import { isMerchant, pay } from './wealth.ts'
+import { isMerchant, shareProfit } from './wealth.ts'
 
 /** Worth of the food, fodder and time spent on carrying one unit of bulk through one step of open country. */
 const FREIGHT = 0.006
@@ -25,6 +25,14 @@ const name = (g: number): string => GOODS[g].replace('_', ' ')
 const civOf = (w: World, s: Settlement): Civ | undefined => (s.civId ? w.civs.get(s.civId) : undefined)
 const atWar = (w: World, a: Settlement, b: Settlement): number => (a.civId && b.civId && a.civId !== b.civId ? (relationOf(w, a.civId, b.civId)?.atWar ?? 0) : 0)
 const embargoed = (w: World, a: Settlement, b: Settlement): boolean => a.civId !== b.civId && !!a.civId && !!b.civId && !!treatyBetween(w, a.civId, b.civId, 'embargo')
+/** A trade treaty: safe conduct, agreed measures and low tolls. */
+const accord = (w: World, a: Settlement, b: Settlement): boolean => a.civId !== b.civId && !!a.civId && !!b.civId && !!treatyBetween(w, a.civId, b.civId, 'trade')
+/** What the way costs under a treaty as a share of the usual, how much more each side dares to send, and the toll taken of the profit. */
+const PACT_FREIGHT = 0.65
+const PACT_LOAD = 1.4
+const PACT_DUTY = 0.03
+/** Hungry towns do not wait for merchants: this share of their people go out with sacks and barrows to fetch grain. */
+const FETCHERS = 0.05
 const landSpeed = (s: Settlement): number => clamp(Math.sqrt(s.mods[M.land_travel]), 0.7, 4)
 const range = (s: Settlement): number => (s.mobile ? 5 : 9) * landSpeed(s) + 8 * Math.min(3, seamanship(s))
 const roomForRoutes = (s: Settlement): number => (s.mobile ? 2 : Math.min(12, 3 + Math.floor(s.population / 120)))
@@ -37,9 +45,9 @@ function capacity(w: World, s: Settlement, routes: number): number {
 
 interface Cargo { good: number; amount: number; gain: number }
 /** The load that earns most between two places: price difference, less carriage, on the amount that would even out the two stores. */
-function bestCargo(season: Season, from: Settlement, to: Settlement, room: number, effort: number): Cargo | null {
+function bestCargo(season: Season, from: Settlement, to: Settlement, capacityOfRoute: number, effort: number, treaty: boolean): Cargo | null {
   const a = season.slot.get(from.id)! * N_GOODS, b = season.slot.get(to.id)! * N_GOODS
-  const fee = (FREIGHT * effort) / landSpeed(from)
+  const fee = (FREIGHT * effort * (treaty ? PACT_FREIGHT : 1)) / landSpeed(from), usual = capacityOfRoute * (treaty ? PACT_LOAD : 1)
   let best: Cargo | null = null
   for (let g = 0; g < N_GOODS; g++) {
     const have = from.stock[g]
@@ -48,6 +56,7 @@ function bestCargo(season: Season, from: Settlement, to: Settlement, room: numbe
     if (margin <= 0.08 * VALUE[g]) continue
     const mine = season.goals[a + g] + 0.01, theirs = season.goals[b + g]
     const even = (have * theirs - to.stock[g] * mine) / (mine + theirs)
+    const room = g === G.food && to.hungerSeasons > 0 ? usual + LOAD_PER_TRADER * FETCHERS * to.population : usual
     const amount = Math.min(0.8 * even, 0.6 * have, room / BULK[g])
     if (amount > 0.05 && amount * margin > (best?.gain ?? 0)) best = { good: g, amount, gain: amount * margin }
   }
@@ -79,8 +88,8 @@ function send(ctx: SimContext, route: TradeRoute, from: Settlement, to: Settleme
 
 /** One yearly exchange. Goods are bartered for goods; what one side cannot match is paid from its public chest, or shared among kin. */
 function exchange(season: Season, route: TradeRoute, a: Settlement, b: Settlement, effort: number, routes: Map<number, number>): void {
-  const { ctx } = season, { w } = ctx
-  const out = bestCargo(season, a, b, capacity(w, a, routes.get(a.id) ?? 1), effort), back = bestCargo(season, b, a, capacity(w, b, routes.get(b.id) ?? 1), effort)
+  const { ctx } = season, { w } = ctx, treaty = accord(w, a, b)
+  const out = bestCargo(season, a, b, capacity(w, a, routes.get(a.id) ?? 1), effort, treaty), back = bestCargo(season, b, a, capacity(w, b, routes.get(b.id) ?? 1), effort, treaty)
   const worth = (c: Cargo | null): number => (c ? (c.amount * VALUE[c.good] * (a.price[c.good] + b.price[c.good])) / 2 : 0)
   const settle = (c: Cargo, seller: Settlement, buyer: Settlement, returned: number): void => {
     const price = worth(c), owed = price - returned
@@ -100,18 +109,19 @@ function exchange(season: Season, route: TradeRoute, a: Settlement, b: Settlemen
 
 function closeRoute(ctx: SimContext, route: TradeRoute, a: Settlement | undefined, b: Settlement | undefined, why?: { title: string; cause: string; causes: number[] }): void {
   route.closedTick = ctx.tick
-  if (!why || !a || !b || a.population + b.population < 80) return
+  if (!why || !a || !b || a.population + b.population < 80 || (a.civId === b.civId && a.population + b.population < 500)) return
   ctx.emit({
     type: 'trade_route', importance: 1, title: why.title, description: `The route between ${a.name} and ${b.name} had been open for ${Math.max(1, Math.round((ctx.tick - route.openedTick) / 4))} years and carried ${route.goods.slice(0, 4).map(name).join(', ') || 'little'}.`,
-    cause: why.cause, causes: why.causes, cell: a.cell, settlements: [a.id, b.id], civs: [a.civId, b.civId], consequences: [`${a.name} and ${b.name} lost each other's goods`], key: `trade-closed:${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`, keyYears: 10,
+    cause: why.cause, causes: why.causes, cell: a.cell, settlements: [a.id, b.id], civs: [a.civId, b.civId], consequences: [`${a.name} and ${b.name} lost each other's goods`], key: `trade-closed:${tradersOf(a, b)}`, keyYears: 25,
   })
 }
 
-/** Yearly upkeep of a route: is it still possible, allowed and worthwhile? Then goods set out. */
-function serviceRoute(season: Season, route: TradeRoute, routes: Map<number, number>): void {
+/** Yearly upkeep of a route: is it still possible, allowed and worthwhile? Then goods set out. In between, only hunger sends people on the road. */
+function serviceRoute(season: Season, route: TradeRoute, routes: Map<number, number>, yearly: boolean): void {
   const { ctx } = season, { w } = ctx
   const a = w.settlements.get(route.from), b = w.settlements.get(route.to)
-  route.volume *= 0.5
+  if (!yearly && !(a?.hungerSeasons || b?.hungerSeasons)) return
+  if (yearly) route.volume *= 0.5
   if (!a || !b || a.endedTick >= 0 || b.endedTick >= 0) { closeRoute(ctx, route, a, b); return }
   const war = atWar(w, a, b)
   if (war) {
@@ -149,6 +159,11 @@ function plot(w: World, a: Settlement, b: Settlement, sea: number): { path: numb
   return { ...found, bySea: wet * 2 > found.path.length }
 }
 
+/** Who trades with whom, for history: two states, or two places when at least one has no state or both share one. */
+const tradersOf = (a: Settlement, b: Settlement): string => {
+  const [x, y] = a.civId && b.civId && a.civId !== b.civId ? [a.civId, b.civId] : [a.id, b.id]
+  return `${x === a.id && y === b.id ? '' : 'civ'}${Math.min(x, y)}:${Math.max(x, y)}`
+}
 const pairKey = (a: number, b: number): number => Math.min(a, b) * 1_048_576 + Math.max(a, b)
 
 /** Lets one settlement look for a partner it knows whose prices differ enough to pay for the journey. */
@@ -164,7 +179,8 @@ function seekPartner(season: Season, a: Settlement, open: ReadonlySet<number>, r
     if (apart > 2.5 && !knows(w, a.mapId, b.cell) && !knows(w, b.mapId, a.cell)) continue
     if (atWar(w, a, b) || embargoed(w, a, b)) continue
     const effort = 2.6 * apart
-    const out = bestCargo(season, a, b, room, effort), back = bestCargo(season, b, a, capacity(w, b, (routes.get(b.id) ?? 0) + 1), effort)
+    const treaty = accord(w, a, b)
+    const out = bestCargo(season, a, b, room, effort, treaty), back = bestCargo(season, b, a, capacity(w, b, (routes.get(b.id) ?? 0) + 1), effort, treaty)
     const gain = (out?.gain ?? 0) + (back?.gain ?? 0) + (out && back ? 0.5 * Math.min(out.gain, back.gain) : 0)
     if (gain > top) { top = gain; best = b; deal = (out?.gain ?? 0) >= (back?.gain ?? 0) ? out : back }
   }
@@ -178,17 +194,18 @@ function openRoute(ctx: SimContext, a: Settlement, b: Settlement, way: { path: n
   w.tradeRoutes.create((id) => ({ id, from: a.id, to: b.id, path: way.path, volume: 0, goods: [], openedTick: ctx.tick, closedTick: -1, bySea: way.bySea, blockedBy: 0 }))
   const abroad = a.civId !== b.civId && !!a.civId && !!b.civId
   if (abroad && !relationOf(w, a.civId, b.civId)) contact(ctx, a.civId, b.civId, `traders travelled between ${a.name} and ${b.name}`)
-  if (a.mobile || b.mobile || a.population + b.population < 100) return
+  // Between two states the first route is news; inside one, only trade between large towns.
+  if (a.mobile || b.mobile || a.population + b.population < (abroad ? 100 : 500)) return
   const [seller, buyer] = a.price[g] <= b.price[g] ? [a, b] : [b, a]
   const km = Math.round(way.path.length * cellSizeKm(w.planet))
   ctx.emit({
     type: 'trade_route', importance: abroad ? 2 : 1, title: `${a.name} and ${b.name} began to trade`, description: `Traders now travel ${km} km ${way.bySea ? 'by sea' : 'overland'} between ${a.name} and ${b.name}.`,
     cause: `${name(g)} cost ${(buyer.price[g] / Math.max(0.01, seller.price[g])).toFixed(1)} times as much in ${buyer.name} as in ${seller.name}, which had ${Math.round(seller.stock[g])} units in store`,
-    cell: a.cell, settlements: [a.id, b.id], civs: [a.civId, b.civId], data: { km, good: name(g) }, key: `trade:${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`, keyYears: 200,
+    cell: a.cell, settlements: [a.id, b.id], civs: [a.civId, b.civId], data: { km, good: name(g) }, key: `trade:${tradersOf(a, b)}`, keyYears: abroad ? 60 : 200,
   })
 }
 
-/** Runs a quarter of the routes and lets one or two settlements look for new partners. */
+/** Runs a quarter of the routes and those that hungry places depend on, and lets some settlements look for new partners. */
 export function runTrade(season: Season): void {
   const { ctx, places } = season, { w } = ctx
   const routes = new Map<number, number>(), open = new Set<number>()
@@ -198,8 +215,10 @@ export function runTrade(season: Season): void {
     routes.set(r.from, (routes.get(r.from) ?? 0) + 1)
     routes.set(r.to, (routes.get(r.to) ?? 0) + 1)
   }
-  if (open.size > 0) for (const r of w.tradeRoutes.all()) if (r.closedTick < 0 && ((ctx.tick + r.id) & 3) === 0) serviceRoute(season, r, routes)
+  if (open.size > 0) for (const r of w.tradeRoutes.all()) if (r.closedTick < 0) serviceRoute(season, r, routes, ((ctx.tick + r.id) & 3) === 0)
   if (places.length < 2) return
+  // A hungry town asks around at once; others get round to it when their turn comes.
+  for (const s of places) if (s.hungerSeasons > 0 && !s.mobile && ((ctx.tick + s.id) & 3) === 0) seekPartner(season, s, open, routes)
   for (let k = 0, turns = places.length > 40 ? 2 : 1; k < turns; k++) seekPartner(season, places[(ctx.tick * turns + k) % places.length], open, routes)
 }
 
@@ -233,9 +252,10 @@ export function arrive(ctx: SimContext, payload: Record<string, unknown>): void 
   const value = VALUE[c.good]
   if (route) route.volume += 0.5 * c.amount * value * (from ? (from.price[c.good] + to.price[c.good]) / 2 : to.price[c.good])
   if (!from) return
-  const margin = c.amount * Math.max(0, value * (to.price[c.good] - from.price[c.good]) - (BULK[c.good] * FREIGHT * 2.6 * length) / landSpeed(from))
+  // The first bale fetches the price of a hungry market, the last one hardly pays the way: on average half the gap is earned.
+  const margin = 0.5 * c.amount * Math.max(0, value * (to.price[c.good] - from.price[c.good]) - (BULK[c.good] * FREIGHT * 2.6 * length) / landSpeed(from))
   const host = civOf(w, to), foreign = from.civId !== to.civId
-  const duty = margin * (foreign && host ? (host.laws.some((l) => l.law === 'protectionism') ? 0.25 : host.laws.some((l) => l.law === 'free_trade') ? 0.02 : 0.1) : 0.03)
+  const duty = margin * (foreign && host ? (accord(w, from, to) ? PACT_DUTY : host.laws.some((l) => l.law === 'protectionism') ? 0.25 : host.laws.some((l) => l.law === 'free_trade') ? 0.02 : 0.1) : 0.03)
   to.treasury += duty
-  if (!pay(w, c.traderId, margin - duty)) from.treasury += margin - duty
+  shareProfit(ctx, from, c.traderId, margin - duty)
 }
