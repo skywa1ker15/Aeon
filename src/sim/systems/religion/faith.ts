@@ -70,6 +70,7 @@ export function createReligion(w: World, rng: Rng, opts: FaithOptions): Religion
   const place = here.settlement?.name ?? w.cultures.get(opts.cultureId)?.name ?? 'Later'
   const qualifier = branch && !other ? branchQualifier(w, rng, seat, opts.cell, place, branch, temper) : ''
   const holy = holyPlaces(w, rng.fork('holy'), opts.languageId, deities, here, domains)
+  const shared = (r: Religion | undefined, n: number): Religion['sacredCells'] => (r?.sacredCells ?? []).slice(0, n).map(({ cell, name, why }) => ({ cell, name, why }))
   const mix = (a: string[], b: string[], n: number): string[] => [...new Set([...a, ...b])].slice(0, n)
   return w.religions.create((id) => ({
     id, name: faithName(w, rng.fork('name'), kind, subject, place, qualifier), parentId: parent?.id ?? 0, foundedTick: w.tick, endedTick: -1, kind, founderId: opts.founderId ?? 0, deities,
@@ -78,7 +79,7 @@ export function createReligion(w: World, rng: Rng, opts: FaithOptions): Religion
     rituals: mix(kept, rites, branch ? 4 : 3),
     tenets: branch ? mix(tenets.slice(0, 3), branch.tenets, 5) : tenets,
     ...temper, leaderId: opts.founderId ?? 0, institution: '',
-    sacredCells: parent ? [...parent.sacredCells.slice(0, 2), ...(other?.sacredCells.slice(0, 1) ?? []), ...holy.filter((x) => !parent.sacredCells.some((y) => y.cell === x.cell)).slice(0, 1)] : holy,
+    sacredCells: parent ? [...shared(parent, 2), ...shared(other, 1), ...holy.filter((x) => !parent.sacredCells.some((y) => y.cell === x.cell)).slice(0, 1)] : holy,
     adherents: 0, seatId: here.settlement?.id ?? 0, peakAdherents: 0,
   }))
 }

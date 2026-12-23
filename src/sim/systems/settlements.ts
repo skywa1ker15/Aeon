@@ -16,7 +16,7 @@ export { endSettlement, foundSettlement, moveSettlement, newSettlement } from '.
 export { siteScore } from './settlements-sites.ts'
 
 /** Population and number of civic building kinds at which a permanent place reaches each kind, by SETTLEMENT_KINDS index. */
-const SIZE = [0, 0, 50, 250, 700, 1800], CIVIC = [0, 0, 0, 1, 4, 8]
+const SIZE = [0, 0, 50, 200, 600, 1600], CIVIC = [0, 0, 0, 1, 4, 8]
 /** A place keeps its rank until it falls this far below the size that earned it. */
 const KEEP = 0.7
 /** Seasons a camp must stand before it counts as a village. */
@@ -113,11 +113,11 @@ function measure(ctx: SimContext, x: Scratch, s: Settlement): Push {
 export function grievance(ctx: SimContext, s: Settlement, push: Push): number {
   const { w } = ctx
   const civ = w.civs.get(s.civId)
-  let g = 0.5 * push.hunger + 0.14 * push.crowding + 0.55 * Math.max(0, s.inequality - 0.3) * (s.mobile ? 0.4 : 1) + 0.1 * push.danger
+  let g = 0.5 * push.hunger + 0.14 * push.crowding + 0.55 * Math.max(0, s.inequality - 0.25) * (s.mobile ? 0.4 : 1) + 0.1 * push.danger
   if (s.occupierId && s.occupierId !== s.civId) g += 0.3
   if (civ) {
     const { legitimacy, taxRate, corruption } = civ.government
-    g += 0.35 * Math.max(0, 0.55 - legitimacy) + 0.5 * Math.max(0, taxRate - 0.12) + 0.15 * corruption * (1 - legitimacy)
+    g += 0.35 * Math.max(0, 0.65 - legitimacy) + 0.5 * Math.max(0, taxRate - 0.08) + 0.15 * corruption * (1 - legitimacy)
     if (civ.cultureId !== s.cultureId) g += 0.18 * cultureDistance(w, civ.cultureId, s.cultureId)
     if (civ.religionId !== s.religionId && civ.laws.some((l) => l.law === 'state_religion')) g += 0.08
   }

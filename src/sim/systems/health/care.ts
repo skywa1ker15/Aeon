@@ -95,22 +95,28 @@ export function immunise(w: World, row: number, diseaseId: number): void {
 }
 /** Upper bound of susceptibility(). */
 export const MAX_SUSCEPTIBLE = 2.6
-/** 0 when immune to this disease, 0.25 after a parent or sibling strain, else 1. */
-export function openness(w: World, row: number, d: Disease): number {
-  const im = w.people.immune, at = row * N_IMMUNITIES
+/** Marks, by disease id, the strains that half protect against this one: its parent, its offspring and its siblings. */
+export function kinStrains(w: World, d: Disease): Uint8Array {
+  const near = new Uint8Array(Math.max(w.diseases.nextId, d.parentId + 1))
+  for (const x of w.diseases) if (x.parentId && (x.parentId === d.id || x.parentId === d.parentId)) near[x.id] = 1
+  if (d.parentId) near[d.parentId] = 1
+  return near
+}
+/** 0 when immune to this disease, 0.25 after a parent or sibling strain, else 1. Pass `near` when asking for many people. */
+export function openness(w: World, row: number, d: Disease, near: Uint8Array = kinStrains(w, d)): number {
+  const im = w.people.immune, own = d.id
   let k = 1
-  for (let i = 0; i < N_IMMUNITIES; i++) {
-    const other = im[at + i]!
+  for (let i = row * N_IMMUNITIES, end = i + N_IMMUNITIES; i < end; i++) {
+    const other = im[i]!
     if (other === 0) continue
-    if (other === d.id) return 0
-    if (other === d.parentId) k = 0.25
-    else { const from = w.diseases.get(other)?.parentId; if (from && (from === d.id || from === d.parentId)) k = 0.25 }
+    if (other === own) return 0
+    if (near[other]) k = 0.25
   }
   return k
 }
 /** Chance multiplier of catching it when exposed; 0 when immune. */
-export function susceptibility(w: World, row: number, d: Disease): number {
-  const k = openness(w, row, d), p = w.people
+export function susceptibility(w: World, row: number, d: Disease, near?: Uint8Array): number {
+  const k = openness(w, row, d, near), p = w.people
   return k === 0 ? 0 : (k / infectionResistance(w, row)) * (1.2 - (0.3 * p.needs[row * N_NEEDS + FOOD]!) / 255) * (1 + 0.25 * p.stress[row]!)
 }
 /** Multiplier on lethality from age, hunger, strength and inheritance. */
@@ -124,13 +130,16 @@ export function vulnerability(w: World, row: number): number {
 export function yearlyBodies(ctx: SimContext, s: Settlement, rows: number[]): void {
   const { w } = ctx, p = w.people, rng = ctx.rng(`health:bodies:${s.id}`)
   const relief = clamp01((s.labor[HEALER]! * 20) / Math.max(1, rows.length)) * 0.06
+  // Yearly chance to lose the memory of each disease: none where it lasts for life, certain once the disease is gone.
+  const GONE = 2, fading = new Float64Array(w.diseases.nextId).fill(GONE)
+  for (const d of w.diseases) if (d.extinctTick < 0) fading[d.id] = d.immunity < LIFELONG ? 4 / Math.max(4, d.immunity) : 0
   for (const row of rows) {
     const at = row * N_IMMUNITIES
     for (let i = 0; i < N_IMMUNITIES; i++) {
       const id = p.immune[at + i]!
       if (id === 0) continue
-      const d = w.diseases.get(id)
-      if (!d || d.extinctTick >= 0 || (d.immunity < LIFELONG && rng.chance(4 / Math.max(4, d.immunity)))) p.immune[at + i] = 0
+      const loss = fading[id] ?? GONE
+      if (loss === GONE || (loss > 0 && rng.chance(loss))) p.immune[at + i] = 0
     }
     const stress = p.stress[row]!
     if (stress > 0.7) p.health[row] = Math.max(0.1, p.health[row]! - (stress - 0.7) * 0.4)

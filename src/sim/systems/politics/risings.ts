@@ -53,7 +53,7 @@ export function provincialRising(ctx: SimContext, p: Polity, f: Faction, kind: G
 }
 
 /** Unrest above which a province is ready to fight, and the distance over which angry places join hands. */
-const BOILING = 0.42, JOIN_KM = 220
+const BOILING = 0.34, JOIN_KM = 220
 /** What a province rises for. Places that want to leave altogether are the business of civilization/stability. */
 function demand(p: Polity, s: Settlement): { goal: 'resources' | 'liberation'; weight: number; text: string } | null {
   const { civ } = p, g = civ.government

@@ -3,6 +3,7 @@ import { clamp, clamp01, exp, log, pow } from '../../core/dmath.ts'
 import { ruggedness } from '../../core/geo.ts'
 import type { Planet, World } from '../../types.ts'
 import { gameAt, harvestGame } from '../ecology.ts'
+import { riverFlow } from '../environment-weather.ts'
 import { G, M, O } from './goods.ts'
 import { gain, lose, use } from './stock.ts'
 import { handsForHire, isDry, make, type Season, type Turn } from './turn.ts'
@@ -83,7 +84,7 @@ export function huntAndFish(t: Turn): number {
   if (hunters > 0) make(t, O.hunter, G.hides, 0.25 * go(hunters, huntRate(s.mods[M.hunt]), false, O.hunter, withinReach(gameAt(w, s.cell, false))))
   const fishers = (s.labor[O.fisher] + 0.3 * s.labor[O.sailor]) * t.tool * t.zeal
   if (fishers > 0) {
-    const water = w.planet.river[s.cell] > 0.5 || t.near.some((c) => !isDry(w, c))
+    const water = riverFlow(w, s.cell) > 0.5 || t.near.some((c) => !isDry(w, c))
     // Boats and nets open up more water; hooks and spears are slow work.
     if (water) go(fishers, fishRate(s.mods[M.fish], t.know.fishing_gear), true, O.fisher, withinReach(gameAt(w, s.cell, true)) * Math.max(1, s.mods[M.fish]))
     else idle += fishers
@@ -135,12 +136,15 @@ export function scrounge(t: Turn): void {
   if (missing > 0) pick(t, SEARCH * t.people * missing * (t.s.besiegedBy ? 0.2 : 1), FAMINE_FOOD * methods(t))
 }
 
+/** Soil water that ditches add beside a river, fading once it carries less than the smallest stream on the map. */
+const irrigation = (w: World, c: number): number => (w.planet.river[c] > 0.5 ? 0.35 * Math.min(1, 2 * riverFlow(w, c)) : 0)
+
 /** 0..1 how well crops do in a cell this season. A river waters irrigated fields through a dry spell. */
 function cropGrowth(season: Season, c: number, irrigated: boolean): number {
   const w = season.ctx.w, p = w.planet, temp = p.temp[c] / 100
   const warmth = clamp01((temp - 2) / 14) * clamp01((44 - temp) / 11)
   if (warmth <= 0) return 0
-  const wet = p.moisture[c] + (irrigated && p.river[c] > 0.5 ? 0.35 : 0)
+  const wet = p.moisture[c] + (irrigated ? irrigation(w, c) : 0)
   return p.soil[c] * warmth * clamp01((wet - 0.1) / 0.45) * w.rules.photosynthesis * (1 - 0.5 * p.pollution[c]) * (season.spoilt.get(c) ?? 1)
 }
 
@@ -183,17 +187,21 @@ export function farm(t: Turn, spare: number): void {
 /** Where the law protects the woods, fields may only take open ground and households burn less, unless people are hungry. */
 const woodsProtected = (t: Turn): boolean => t.s.foodSecurity >= 0.9 && !!t.s.civId && !!t.w.civs.get(t.s.civId)?.laws.some((l) => l.law === 'forest_protection')
 
+/** Holy ground of the faith most people here follow. They leave its woods standing, except in hunger. */
+const holyGround = (t: Turn): readonly { cell: number }[] => (t.s.foodSecurity < 0.6 ? [] : t.w.religions.get(t.s.religionId)?.sacredCells ?? [])
+const isHoly = (ground: readonly { cell: number }[], c: number): boolean => ground.some((x) => x.cell === c)
+
 /** Twice a year idle farmers break new ground, best and nearest first; forest is felled for it. */
 function clearLand(t: Turn, missing: number, farmers: number, irrigated: boolean): void {
   const { w, s, near, season } = t, p = w.planet
   let best = -1, most = 0.04, room = 0
-  const spared = woodsProtected(t)
+  const spared = woodsProtected(t), holy = holyGround(t)
   for (let i = 0; i < near.length; i++) {
     const c = near[i]
     if (!isDry(w, c) || p.farmed[c] >= FARMABLE) continue
-    const space = Math.min(FARMABLE * (1 - ruggedness(p, c) * 0.8), spared ? 1 - p.forest[c] : 1) - p.farmed[c]
+    const space = Math.min(FARMABLE * (1 - ruggedness(p, c) * 0.8), spared || isHoly(holy, c) ? 1 - p.forest[c] : 1) - p.farmed[c]
     if (space <= 0.002) continue
-    const wet = p.moisture[c] + (irrigated && p.river[c] > 0.5 ? 0.35 : 0)
+    const wet = p.moisture[c] + (irrigated ? irrigation(w, c) : 0)
     // Judged by the normal warm season, not by today's weather.
     const warmest = (p.tempMean[c] + Math.abs(p.tempSwing[c])) / 100
     const score = p.soil[c] * clamp01((wet - 0.1) / 0.45) * clamp01((warmest - 4) / 12) * (1 - 0.4 * p.forest[c]) * (i ? 0.7 : 1) * (season.spoilt.get(c) ?? 1)
@@ -253,9 +261,10 @@ export function chores(t: Turn): number {
   const { s, w, near } = t, p = w.planet, share = t.season.share
   let hands = 0.12 * t.effort + 0.5 * handsForHire(t)
   let trees = 0, scrub = 0
+  const holy = holyGround(t)
   for (let i = 0; i < near.length; i++) {
     const c = near[i], ease = i ? 0.5 : 1
-    share[i] = isDry(w, c) ? p.forest[c] * ease : 0
+    share[i] = isDry(w, c) && !isHoly(holy, c) ? p.forest[c] * ease : 0
     trees += share[i]
     if (isDry(w, c)) scrub += p.vegetation[c] * ease
   }

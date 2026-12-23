@@ -5,17 +5,19 @@ import type { ParamValue, Power } from './power.ts'
 export const MAX_ENVELOPE_BYTES = 64 * 1024
 export const MAX_COMMANDS = 50
 export const MAX_NOTE = 500
+const MAX_NAME = 200
 
-export type Validation = { ok: true; command: GodCommand } | { ok: false; error: string }
+/** A refusal with a `command` means that the command is well-formed and only the present state of the world stands in its way, which an earlier command may change. */
+export type Validation = { ok: true; command: GodCommand } | { ok: false; error: string; command?: GodCommand }
 
 type Checked = { ok: true; value: ParamValue } | { ok: false; error: string }
 const bad = (error: string): { ok: false; error: string } => ({ ok: false, error })
 
 /** Control and invisible formatting characters, lone surrogates, private-use characters and line separators. */
 const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/u
-/** File-like references handled by the runner. They can never climb out of a folder. */
+/** World ids, which name a folder. Snapshots are only ever compared with the list in the manifest, so they may be given by any label. */
 const REFERENCE = /^[A-Za-z0-9][A-Za-z0-9 _./-]*$/
-const REFERENCES = new Set(['world', 'snapshot'])
+const REFERENCES = new Set(['world'])
 
 export function isPlainObject(x: unknown): x is Record<string, unknown> {
   if (typeof x !== 'object' || x === null || Array.isArray(x)) return false
@@ -32,7 +34,37 @@ export function textProblem(x: unknown, maxLength: number): string | null {
   return null
 }
 
-function checkId(w: World, spec: ParamSpec & { type: 'person' | 'settlement' | 'civ' | 'species' | 'disease' | 'cell' }, x: unknown): Checked {
+type EntityType = 'person' | 'settlement' | 'civ' | 'species' | 'disease'
+const isEntity = (type: ParamSpec['type']): type is EntityType => type === 'person' || type === 'settlement' || type === 'civ' || type === 'species' || type === 'disease'
+/** What a living person, place, people, species or disease is called, or '' when there is none with this id. */
+export function entityName(w: World, type: EntityType, id: number): string {
+  if (type === 'person') { const row = w.people.row(id); return row >= 0 ? w.people.fullName(row) : '' }
+  return ({ settlement: w.settlements, civ: w.civs, species: w.species, disease: w.diseases })[type].get(id)?.name ?? ''
+}
+/** The names behind the ids of a command, to travel with it. */
+export function namesIn(w: World, params: readonly ParamSpec[], command: GodCommand): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const p of params) {
+    const id = command.params[p.name], name = isEntity(p.type) && typeof id === 'number' ? entityName(w, p.type, id) : ''
+    if (name) out[p.name] = name
+  }
+  return out
+}
+/** Ids repeat between copies of a world. When the sender says who was meant, somebody else with the same id must not be hit. */
+function checkNames(w: World, specs: readonly ParamSpec[], params: Readonly<Record<string, ParamValue>>, names: unknown): string | null {
+  if (!isPlainObject(names)) return '"names" must be an object'
+  for (const [key, name] of Object.entries(names)) {
+    const spec = specs.find((s) => s.name === key)
+    if (!spec || !isEntity(spec.type)) return `"names" may only name people and places the command refers to, not ${quote(key)}`
+    const problem = textProblem(name, MAX_NAME)
+    if (problem) return `the name for "${spec.label}" ${problem}`
+    const id = params[key] as number, found = id > 0 ? entityName(w, spec.type, id) : ''
+    if (found !== name) return `"${spec.label}" refers to ${spec.type} ${id}, which is ${found || 'nobody'} in this world and not ${name as string}. Choose again from this world`
+  }
+  return null
+}
+
+function checkId(w: World, spec: ParamSpec & { type: EntityType | 'cell' }, x: unknown): Checked {
   if (typeof x !== 'number' || !Number.isSafeInteger(x)) return bad('must be a whole number')
   if (spec.type === 'cell') return x >= 0 && x < w.planet.grid.count ? { ok: true, value: x } : bad(`must be a cell between 0 and ${w.planet.grid.count - 1}`)
   if (x === 0 && spec.optional) return { ok: true, value: 0 }
@@ -78,7 +110,7 @@ function omitted(spec: ParamSpec): ParamValue | undefined {
 
 export function validateWith(powers: ReadonlyMap<string, Power>, w: World, input: unknown): Validation {
   if (!isPlainObject(input)) return bad('A command must be an object with "kind" and "params"')
-  for (const key of Object.keys(input)) if (key !== 'kind' && key !== 'params') return bad(`Unknown command field ${quote(key)}`)
+  for (const key of Object.keys(input)) if (key !== 'kind' && key !== 'params' && key !== 'names') return bad(`Unknown command field ${quote(key)}`)
   if (!Object.hasOwn(input, 'kind') || typeof input['kind'] !== 'string') return bad('A command needs a "kind"')
   const kind = input['kind']
   const power = powers.get(kind)
@@ -99,8 +131,14 @@ export function validateWith(powers: ReadonlyMap<string, Power>, w: World, input
     if (!checked.ok) return bad(`${spec.label}: "${s.label}" ${checked.error}`)
     params[s.name] = checked.value
   }
+  const command: GodCommand = { kind, params }
+  if (Object.hasOwn(input, 'names')) {
+    const stranger = checkNames(w, spec.params, params, input['names'])
+    if (stranger) return bad(`${spec.label}: ${stranger}`)
+    command.names = { ...(input['names'] as Record<string, string>) }
+  }
   const problem = power.check?.(w, params)
-  return problem ? bad(`${spec.label}: ${problem}`) : { ok: true, command: { kind, params } }
+  return problem ? { ...bad(`${spec.label}: ${problem}`), command } : { ok: true, command }
 }
 
 /** Length in UTF-8 bytes, giving up once `limit` is passed. */
@@ -136,7 +174,8 @@ export function parseWith(powers: ReadonlyMap<string, Power>, w: World, json: st
   const commands: GodCommand[] = []
   ;(list as unknown[]).forEach((x, i) => {
     const r = validateWith(powers, w, x)
-    if (r.ok) commands.push(r.command)
+    // Whether a later command fits depends on what the ones before it do, so its state is judged when its turn comes.
+    if (r.ok || (i > 0 && r.command)) commands.push(r.command!)
     else errors.push(`Command ${i + 1}: ${r.error}`)
   })
   if (errors.length > 0) return fail(...errors)

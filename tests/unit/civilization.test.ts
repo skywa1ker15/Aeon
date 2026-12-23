@@ -8,8 +8,9 @@ import {
   civilizationSystem, cohesion, createCiv, endCiv, kindFor, members, recomputeTerritory, setOverlord, shapeOf, transferSettlement,
 } from '../../src/sim/systems/civilization.ts'
 import { colorDistance, demonymOf, hslToRgb, PALETTE } from '../../src/sim/systems/civilization/identity.ts'
-import { considerCollapse, considerPartition, considerSecession } from '../../src/sim/systems/civilization/stability.ts'
-import { runVassals } from '../../src/sim/systems/civilization/union.ts'
+import { considerCollapse, considerPartition, considerSeat, considerSecession } from '../../src/sim/systems/civilization/stability.ts'
+import { tiesBetween, tradeIndex } from '../../src/sim/systems/civilization/ties.ts'
+import { mergePolities, runVassals } from '../../src/sim/systems/civilization/union.ts'
 import { newSettlement } from '../../src/sim/systems/settlements.ts'
 import type { Civ, Settlement, SimContext, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
@@ -104,7 +105,7 @@ describe('founding', () => {
 describe('territory', () => {
   it('spreads from settlements over land, stops at water and never outlives its civ', () => {
     const { w, ctx, civ } = mixedCiv(300)
-    for (const s of w.settlements) s.kind = 'metropolis'
+    for (const s of w.settlements) { s.kind = 'city'; s.population = 900 }
     recomputeTerritory(ctx)
     const p = w.planet
     let cells = 0
@@ -195,6 +196,21 @@ describe('transfers and endings', () => {
 })
 
 describe('holding together', () => {
+  it('counts bilingual people when it asks whether two places understand each other', () => {
+    const { w, civ, village } = mixedCiv()
+    // The village speaks the foreign tongue of Tevan; half of it still knows that of the capital, or nobody does.
+    village.languageId = 2
+    const measure = (): { ties: number; speech: number } => {
+      const ctx = createContext(w)
+      return { ties: tiesBetween(ctx, oru(w), village, tradeIndex(w))!.score, speech: cohesion(ctx, civ, village, 3).drags.find((d) => d.text === 'a different language')!.weight }
+    }
+    const strangers = measure()
+    village.secondLanguage = { languageId: 1, share: 0.5 }
+    const neighbours = measure()
+    expect(neighbours.ties).toBeGreaterThan(strangers.ties + 0.1)
+    expect(neighbours.speech).toBeCloseTo(strangers.speech / 2, 6)
+  })
+
   it('hunger and unrest in a foreign province lead to secession that names them', () => {
     const { w, civ, village } = mixedCiv(200)
     // Good roads and mail, so that distance alone does not decide.
@@ -263,6 +279,41 @@ describe('holding together', () => {
     expect(end.causes).toContain(bad.famine)
     expect(end.cause).toContain('famine')
     expect(bad.w.settlements.all().every((s) => s.civId === 0)).toBe(true)
+  })
+})
+
+describe('the cost of size', () => {
+  it('weakens the hold with distance and with the number of places', () => {
+    const w = bareWorld({ size: 200 })
+    const near = daughter(w, oru(w), 'Kes', 40), far = daughter(w, oru(w), 'Lom', 40, 4)
+    const ctx = createContext(w)
+    const civ = createCiv(ctx, [oru(w), near, far], { cause: 'test' })
+    expect(cohesion(ctx, civ, near, 3).value).toBeGreaterThan(cohesion(ctx, civ, far, 3).value)
+    expect(cohesion(ctx, civ, near, 3).value).toBeGreaterThan(cohesion(ctx, civ, near, 30).value)
+    expect(cohesion(ctx, civ, far, 30).drags.some((d) => d.text.includes('ruling 30 settlements') && d.weight > 0.1)).toBe(true)
+  })
+  it('moves the seat of government to the city that has outgrown it', () => {
+    const w = bareWorld({ size: 200 })
+    const village = daughter(w, oru(w), 'Kes', 30)
+    const ctx = createContext(w)
+    const civ = createCiv(ctx, [village], { cause: 'test' })
+    transferSettlement(ctx, oru(w), civ.id, 'test')
+    for (let i = 0; i < 200 && civ.capitalId === village.id; i++) considerSeat(ctx, civ, members(ctx, civ), new Rng(i))
+    expect(civ.capitalId).toBe(1)
+    expect(w.history.recent.some((e) => e.type === 'territory' && e.title.includes('capital') && /30/.test(e.cause))).toBe(true)
+  })
+  it('lets a small people join a greater one of the same ways, and strangers stay apart', () => {
+    const w = bareWorld({ size: 200 })
+    const village = daughter(w, oru(w), 'Kes', 30)
+    const ctx = createContext(w)
+    const great = createCiv(ctx, [oru(w)], { cause: 'test' }), small = createCiv(ctx, [village], { cause: 'test' }), other = createCiv(ctx, [teva(w)], { cause: 'test' })
+    for (const b of [small, other]) w.relations.create((id) => ({ id, a: great.id, b: b.id, opinion: 20, tension: 0, trust: 0, trade: 0, contactTick: 0, atWar: 0, rivalry: false, lastReason: '' }))
+    for (let y = 0; y < 600 && small.endedTick < 0; y++) { w.tick += 4; mergePolities(createContext(w)) }
+    expect(small.endedTick).toBeGreaterThan(0)
+    expect(village.civId).toBe(great.id)
+    expect(other.endedTick).toBe(-1)
+    expect(small.endCause).toContain('30 people')
+    expectSound(w)
   })
 })
 

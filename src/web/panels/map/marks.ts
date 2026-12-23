@@ -210,7 +210,7 @@ export class Marks {
       ctx.beginPath(); ctx.moveTo(at[0], at[1] - 5); ctx.lineTo(at[0] + 5, at[1] + 4); ctx.lineTo(at[0] - 5, at[1] + 4); ctx.closePath()
       edge(); ctx.fillStyle = bone(0.95); ctx.fill()
     }
-    const sites = d.layer.id === 'resources' ? w.planet.deposits.filter((x) => x.discovered && (d.deposit === '' || x.kind === d.deposit) && seen(x.cell)) : []
+    const sites = d.layer.sites.filter((x) => d.deposit === '' || x.kind === d.deposit)
     // Many sites are drawn smaller until the view is close, and ore and fuel are named before stone and clay.
     const spare = sites.length > 150 ? Math.min(1, 0.5 + zoom * 0.09) : 1
     for (const x of sites.sort((a, b) => depositOrder(b.kind) - depositOrder(a.kind))) {

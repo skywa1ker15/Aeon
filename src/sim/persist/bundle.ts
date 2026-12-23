@@ -3,6 +3,7 @@ import type { HistoricalEvent, Intervention, PersonRecord, World } from '../type
 import { decodeWorld, encodeWorld, SaveError, WORLD_MAGIC } from './codec.ts'
 import { gunzip, gzip } from './compress.ts'
 import { decodeContainer, encodeContainer, hasMagic } from './container.ts'
+import type { InterventionLine } from './layout.ts'
 import { validateWorld } from './validate.ts'
 
 /**
@@ -32,6 +33,8 @@ export interface BundleInput {
   events?: readonly HistoricalEvent[]
   people?: readonly PersonRecord[]
   interventions?: readonly Intervention[]
+  /** The owner log (interventions.jsonl): unlike the list inside the world it has real dates and notes, and restores take nothing from it. */
+  log?: readonly InterventionLine[]
   exportedAt?: string
 }
 export interface WorldBundle {
@@ -41,6 +44,8 @@ export interface WorldBundle {
   events: HistoricalEvent[]
   people: PersonRecord[]
   interventions: Intervention[]
+  /** Empty in bundles made without it. */
+  log: InterventionLine[]
   /** Findings of validateWorld. Empty = the world is consistent and safe to run. */
   problems: string[]
 }
@@ -65,6 +70,7 @@ export function packBundle(o: BundleInput): Promise<Uint8Array> {
     events: merged(o.events ?? [], w.history.pending),
     people: merged(o.people ?? [], w.history.pendingDead),
     interventions: o.interventions ?? w.interventions,
+    ...(o.log?.length ? { log: o.log } : {}),
   }))
 }
 
@@ -73,19 +79,20 @@ export async function openBundle(file: Uint8Array): Promise<WorldBundle> {
   const bytes = await gunzip(file).catch(() => { throw new SaveError('The file is damaged: it cannot be decompressed.') })
   if (hasMagic(bytes, WORLD_MAGIC)) {
     const world = decodeWorld(bytes)
-    return { info: infoOf(world, ''), world, events: merged([], world.history.pending), people: merged([], world.history.pendingDead), interventions: [...world.interventions], problems: validateWorld(world) }
+    return { info: infoOf(world, ''), world, events: merged([], world.history.pending), people: merged([], world.history.pendingDead), interventions: [...world.interventions], log: [], problems: validateWorld(world) }
   }
   const b = decodeContainer(BUNDLE_MAGIC, bytes, 'an AEON world or bundle') as Omit<WorldBundle, 'world' | 'problems'> & { world: Uint8Array }
   if (typeof b !== 'object' || b === null || typeof b.info !== 'object' || !(b.world instanceof Uint8Array)) throw new SaveError('The bundle holds no world.')
   if (!(b.info.format <= BUNDLE_FORMAT)) throw new SaveError(`This bundle uses format ${b.info.format}, but this engine reads formats up to ${BUNDLE_FORMAT}. Update AEON to open it.`)
+  b.log ??= []
   const world = decodeWorld(b.world)
   if (b.info.worldId !== world.meta.id || b.info.tick !== world.tick) throw new SaveError(`The bundle describes world "${b.info.worldId}" at tick ${b.info.tick} but contains "${world.meta.id}" at tick ${world.tick}.`)
   checkRecords(world, b)
-  return { info: b.info, world, events: b.events, people: b.people, interventions: b.interventions, problems: validateWorld(world) }
+  return { info: b.info, world, events: b.events, people: b.people, interventions: b.interventions, log: b.log, problems: validateWorld(world) }
 }
 
 /** The interface renders these records directly, so their shape must be right before anything uses them. */
-function checkRecords(w: World, b: { events: HistoricalEvent[]; people: PersonRecord[]; interventions: Intervention[] }): void {
+function checkRecords(w: World, b: { events: HistoricalEvent[]; people: PersonRecord[]; interventions: Intervention[]; log: InterventionLine[] }): void {
   const types = new Set<string>(EVENT_TYPES)
   const ascending = <T extends { id: number }>(what: string, list: T[], nextId: number, fault: (x: T) => string | false): void => {
     if (!Array.isArray(list)) throw new SaveError(`The bundle has no list of ${what}s.`)
@@ -109,6 +116,8 @@ function checkRecords(w: World, b: { events: HistoricalEvent[]; people: PersonRe
         : ![d.traits, d.personality, d.skills, d.memories].every(Array.isArray) ? 'lacks traits, skills or memories' : w.people.isAlive(d.id) && 'is listed as dead but lives in this world')
   if (!Array.isArray(b.interventions)) throw new SaveError('The bundle has no list of interventions.')
   for (const i of b.interventions) if (typeof i?.command?.kind !== 'string' || !when(i.tick)) throw new SaveError(`The bundle's intervention ${String(i?.id)} has no command or an impossible date.`)
+  const line = (l: InterventionLine): boolean => typeof l === 'object' && l !== null && [l.at, l.by, l.kind, l.result, l.note].every((x) => typeof x === 'string') && typeof l.params === 'object' && l.params !== null && Number.isInteger(l.tick)
+  if (!Array.isArray(b.log) || !b.log.every(line)) throw new SaveError('The owner log in the bundle is malformed.')
 }
 
 /** An independent copy under a new identity. It keeps the seed, so it develops the same way until something is changed. */

@@ -6,6 +6,7 @@
 .cv-lead { color: var(--text-2); max-width: 52ch; line-height: 1.5; margin-top: var(--s2) !important }
 .cv-alert { color: var(--text); padding-left: var(--s3); box-shadow: inset 2px 0 0 var(--bad); line-height: 1.5 }
 .cv-actions { display: flex; flex-wrap: wrap; gap: var(--s2) }
+.cv-after { margin-top: var(--s4) }
 .cv-actions .k-button { padding: 7px 12px; font-size: var(--t-small) }
 
 .cv-tabs { margin: 0 calc(-1 * var(--s2)); border-bottom: 1px solid var(--line); padding-bottom: var(--s2) }

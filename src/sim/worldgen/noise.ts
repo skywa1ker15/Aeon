@@ -1,12 +1,14 @@
 import type { Rng } from '../core/rng.ts'
 
 const fade = (t: number): number => t * t * t * (t * (t * 6 - 15) + 10)
-/** Dot product with one of the 12 cube-edge gradients (Perlin's improved noise). */
+/** The 12 cube-edge gradients of Perlin's improved noise, four of them twice: xyz per hash value. A table has no branches to mispredict. */
+const EDGES = Float64Array.from([
+  1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1, 0, 1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, -1,
+  0, 1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1, 1, 1, 0, 0, -1, 1, -1, 1, 0, 0, -1, -1,
+])
 const grad = (h: number, x: number, y: number, z: number): number => {
-  h &= 15
-  const u = h < 8 ? x : y
-  const v = h < 4 ? y : h === 12 || h === 14 ? x : z
-  return ((h & 1) === 0 ? u : -u) + ((h & 2) === 0 ? v : -v)
+  const i = (h & 15) * 3
+  return EDGES[i]! * x + EDGES[i + 1]! * y + EDGES[i + 2]! * z
 }
 
 const MAX_OCTAVES = 10

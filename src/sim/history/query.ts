@@ -140,7 +140,7 @@ function state(w: World, scope: HistoryScope, records: readonly PersonRecord[]):
       const own = living.filter((s) => s.civId === c.id), end = c.endedTick < 0 ? w.tick : c.endedTick
       m.set('Population', c.endedTick < 0 ? c.population : 0).set('Largest population', Math.max(c.population, ...c.series.population)).set('Settlements', own.length).set('Technologies practised', bitCount(c.known))
         .set('Years of history', yearOf(end - c.foundedTick)).set('Government', spaced(c.government.kind)).set('Area', num(c.area)).set('Yearly output', Math.round(c.output)).set('Output per person', c.population > 0 ? Math.round((c.output / c.population) * 100) / 100 : null)
-        .set('Soldiers', c.soldiers).set('Stability', pct(c.government.stability)).set('Leaders so far', c.leaders.length)
+        .set('Soldiers', c.soldiers).set('Stability', pct(c.government.stability)).set('Leaders so far', c.leaders.length + (c.leadersForgotten ?? 0))
       break
     }
     case 'settlement': {
@@ -162,8 +162,10 @@ function state(w: World, scope: HistoryScope, records: readonly PersonRecord[]):
       const row = w.people.row(scope.id), who = row >= 0 ? row : [...w.history.pendingDead, ...records].find((r) => r.id === scope.id)
       if (who === undefined) break
       const l = lifeOf(w, who), best = Array.from({ length: N_SKILLS }, (_, i) => i).reduce((a, b) => (l.skills[b]! > l.skills[a]! ? b : a))
+      // The record of someone long dead may keep only the outline of the life.
+      const skilled = l.skills.length > best
       m.set(l.died < 0 ? 'Age' : 'Age at death', yearOf((l.died < 0 ? w.tick : l.died) - l.born)).set('Born in year', yearOf(l.born)).set('Children', l.children).set('Occupation', spaced(OCCUPATIONS[l.occupation] ?? 'none'))
-        .set('Best skill', `${SKILLS[best]!} (${l.skills[best]!})`).set('Fame', Math.round(l.fame * 10) / 10)
+        .set('Best skill', skilled ? `${SKILLS[best]!} (${l.skills[best]!})` : null).set('Fame', Math.round(l.fame * 10) / 10)
       break
     }
     case 'family': {
@@ -173,7 +175,17 @@ function state(w: World, scope: HistoryScope, records: readonly PersonRecord[]):
   }
   return m
 }
-/** What the loaded events say about one scope. Rates make scopes of different length comparable. */
+/** The years a scope existed, from its founding or birth to its end or to now. */
+function lifetime(w: World, scope: HistoryScope, records: readonly PersonRecord[]): { from: number; to: number } {
+  const span = (from: number, to: number): { from: number; to: number } => ({ from, to: to < 0 ? w.tick : to })
+  if (scope.kind === 'civ' || scope.kind === 'settlement') { const x = (scope.kind === 'civ' ? w.civs : w.settlements).get(scope.id); if (x) return span(x.foundedTick, x.endedTick) }
+  if (scope.kind === 'person') {
+    const row = w.people.row(scope.id), who = row >= 0 ? row : [...w.history.pendingDead, ...records].find((r) => r.id === scope.id)
+    if (who !== undefined) { const l = lifeOf(w, who); return span(Math.max(0, l.born), l.died) }
+  }
+  return { from: 0, to: w.tick }
+}
+/** What the loaded events say about one scope between two ticks of its own life. The rate makes scopes of different length comparable. */
 function record(events: readonly HistoricalEvent[], from: number, to: number): Map<string, Value> {
   const m = new Map<string, Value>()
   const centuries = Math.max(1, to - from) / 400
@@ -183,13 +195,19 @@ function record(events: readonly HistoricalEvent[], from: number, to: number): M
   return m
 }
 
-/** Same measurements for two scopes: their present state, then what the given events record in the same span of years. */
+/**
+ * Same measurements for two scopes: their present state, then what the given events record of each during its own
+ * lifetime, or the part of it between the two ticks. The past a people shares with the one it split from is not counted as its own.
+ */
 export function compare(
   w: World, events: HistoricalEvent[], a: HistoryScope, b: HistoryScope, o: { records?: readonly PersonRecord[]; fromTick?: number; toTick?: number } = {},
 ): { label: string; a: number | string; b: number | string }[] {
   const records = o.records ?? []
-  const all = ordered(events).filter((e) => e.tick >= (o.fromTick ?? -Infinity) && e.tick <= (o.toTick ?? Infinity))
-  const from = o.fromTick ?? all[0]?.tick ?? 0, to = o.toTick ?? all[all.length - 1]?.tick ?? 0
+  const all = ordered(events)
+  const own = (scope: HistoryScope): Map<string, Value> => {
+    const life = lifetime(w, scope, records), from = Math.max(life.from, o.fromTick ?? 0), to = Math.min(life.to, o.toTick ?? w.tick)
+    return record(eventsFor(w, all, scope, records).filter((e) => e.tick >= from && e.tick <= to && (scope.kind !== 'civ' || e.civs.includes(scope.id))), from, to)
+  }
   const out: { label: string; a: number | string; b: number | string }[] = []
   const join = (x: Map<string, Value>, y: Map<string, Value>, skipZero: boolean): void => {
     for (const [label, va] of x) {
@@ -199,7 +217,7 @@ export function compare(
     }
   }
   join(state(w, a, records), state(w, b, records), false)
-  join(record(eventsFor(w, all, a, records), from, to), record(eventsFor(w, all, b, records), from, to), true)
+  join(own(a), own(b), true)
   return out
 }
 

@@ -10,7 +10,7 @@ import { addStock, takeStock } from '../economy.ts'
 import { hasTech } from '../technology.ts'
 import { explorationState } from './expeditions.ts'
 import { capital, emitNew, list, meet, nameFeatures, num, phrase, relativeTo } from './finds.ts'
-import { chart, fade, mapOf, reconcileMaps, reveal, revealAll, shareAround, shareMap } from './maps.ts'
+import { chart, fade, mapOf, reconcileMaps, reveal, revealAll, shareAround, shareDeposits, shareMap } from './maps.ts'
 import { alongside, frontier, landCraft, seaCraft, travel } from './travel.ts'
 import type { Craft } from './travel.ts'
 
@@ -91,6 +91,8 @@ function sellCharts(ctx: SimContext, r: TradeRoute, seller: Settlement, buyer: S
   if (paid <= 0) return
   addStock(ctx, seller, 'luxuries', paid)
   chart(from, to, sheet, SHEETS, true)
+  // A sheet covers every twelfth word of the map; mines and seams are marked on it.
+  shareDeposits(w, from, to, (cell) => (cell >>> 5) % SHEETS === sheet)
   if (news < 0.02 * w.planet.grid.count) return
   ctx.emit({
     type: 'exploration', importance: 1, title: `${seller.name} sold charts to ${buyer.name}`,

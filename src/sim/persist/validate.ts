@@ -1,6 +1,7 @@
 import { N_GOODS, N_TECHS, TECHS, TICKS_PER_YEAR } from '../constants.ts'
 import { bitEach } from '../core/bitset.ts'
 import type { EntityTable } from '../core/table.ts'
+import { auditStocks } from '../systems/economy/stock.ts'
 import type { HistoricalEvent, World } from '../types.ts'
 import { CELL_LAYERS } from './codec.ts'
 import { checkPeople } from './validate-people.ts'
@@ -70,6 +71,10 @@ function checkSettlements(w: World, report: Report): void {
       const c = w.civs.get(id)
       if (!c) report('settlement references', `${at} ${how} civ ${id}, which does not exist.`)
       else if (longGone(w, c.endedTick)) report('settlement references', `${at} ${how} ${c.name}, which ended at tick ${c.endedTick}.`)
+    }
+    // Land is dealt out anew every year and whenever something changes; until then `ownerStale` is set. Bands on the move may lag behind.
+    if (s.civId && !s.mobile && !w.planet.ownerStale && !longGone(w, w.civs.get(s.civId)?.endedTick ?? 0) && w.tick - (s.arrivedTick ?? s.foundedTick) > TICKS_PER_YEAR && w.planet.owner[s.cell] !== s.civId) {
+      report('territory', `${at} belongs to civ ${s.civId} but lies on land of ${w.planet.owner[s.cell] ? `civ ${w.planet.owner[s.cell]!}` : 'nobody'}.`)
     }
     if (s.besiegedBy) {
       const war = w.wars.get(s.besiegedBy)
@@ -199,6 +204,7 @@ function checkTrade(w: World, report: Report): void {
     if (!w.settlements.has(c.from) || !w.settlements.has(c.to) || (c.routeId && !w.tradeRoutes.has(c.routeId))) report('caravans', `Caravan ${c.id} travels from settlement ${c.from} to ${c.to} on route ${c.routeId}; one of them does not exist.`)
     if (!isAmount(c.amount) || !(c.good >= 0 && c.good < N_GOODS) || c.arriveTick < c.departTick) report('caravans', `Caravan ${c.id} carries ${c.amount} of good ${c.good}, leaving at tick ${c.departTick} and arriving at tick ${c.arriveTick}.`)
   }
+  for (const x of auditStocks(w)) report('goods', `Stores and caravans hold ${x.held} units of ${x.good}, but everything made, used and lost so far adds up to ${x.expected}.`)
   const e = w.economy
   if (!e.prices.every(isAmount) || !Number.isFinite(e.worldOutput) || !Number.isFinite(e.tradeVolume)) report('world economy', `World output is ${e.worldOutput}, trade volume ${e.tradeVolume}, and prices run from ${Math.min(...e.prices)} to ${Math.max(...e.prices)}.`)
 }
@@ -242,11 +248,23 @@ function checkHistory(w: World, report: Report): void {
       if (later !== undefined) report('event causes', `Event ${e.id}, "${e.title}", names event ${later} as a cause, which did not come before it.`)
     }
   }
+  // The dead, ruins and fallen civs keep their ids, so whatever an event names must be known.
+  const named = (list: readonly HistoricalEvent[]): void => {
+    for (const e of list) {
+      const unknown = [
+        ...e.people.filter((id) => !(id > 0 && id < w.people.nextId)).map((id) => `person ${id}`), ...e.settlements.filter((id) => !w.settlements.has(id)).map((id) => `settlement ${id}`),
+        ...e.civs.filter((id) => !w.civs.has(id)).map((id) => `civ ${id}`),
+      ]
+      if (unknown.length) report('event references', `Event ${e.id}, "${e.title}", names ${unknown.join(', ')}, which does not exist.`)
+    }
+  }
   ordered('unsaved history', h.pending)
   ordered('recent history', h.recent)
   ordered('the landmarks', h.landmarks)
   caused(h.pending)
   caused(h.recent)
+  named(h.pending)
+  named(h.recent.filter((e) => e.id < (h.pending[0]?.id ?? Infinity)))
   for (const d of h.pendingDead) {
     if (w.people.isAlive(d.id)) report('the dead', `${d.given} ${d.family} (person ${d.id}) is recorded as dead at tick ${d.died} but is alive.`)
     if (d.died < d.born || d.died > w.tick) report('the dead', `${d.given} ${d.family} (person ${d.id}) was born at tick ${d.born} and died at tick ${d.died}.`)

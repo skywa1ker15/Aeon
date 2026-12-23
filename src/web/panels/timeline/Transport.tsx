@@ -7,7 +7,9 @@ import { getMeasuredSpeed, pause, play, runYears, startSandbox } from '../../wor
 /** Years per real second. The last step is more than any device reaches, so it means "as fast as possible". */
 export const FULL_SPEED = 10_000
 export const SPEEDS = [1, 5, 25, 100, FULL_SPEED] as const
-const RUNS = [10, 100, 1000] as const
+const RUNS = [10, 25, 100, 1000] as const
+/** About the age of parents when their children are born. */
+const GENERATION = 25
 const SEASON = 0.25
 type Act = { kind: 'play'; speed: number } | { kind: 'run'; years: number }
 
@@ -103,7 +105,7 @@ export function TimeControls({ t }: { t: Transport }) {
         <Button className="tl-btn" disabled={t.busy || t.moving} aria-label="Step one season" title="Step one season" onClick={(e) => t.request({ kind: 'run', years: SEASON }, e.currentTarget)}>Step</Button>
         <span className="tl-unit" aria-hidden="true">Run</span>
         <span className="tl-seg">
-          {RUNS.map((v) => <button key={v} type="button" disabled={t.busy || t.moving} aria-label={`Run ${v} years, then stop`} onClick={(e) => t.request({ kind: 'run', years: v }, e.currentTarget)}>{v.toLocaleString('en')}</button>)}
+          {RUNS.map((v) => <button key={v} type="button" disabled={t.busy || t.moving} aria-label={`Run ${v} years${v === GENERATION ? ', about one generation' : ''}, then stop`} title={v === GENERATION ? 'About one generation' : undefined} onClick={(e) => t.request({ kind: 'run', years: v }, e.currentTarget)}>{v.toLocaleString('en')}</button>)}
         </span>
         <span className="tl-unit" aria-hidden="true">years</span>
       </div>
@@ -116,6 +118,7 @@ function StartPrompt({ act, anchor, busy, onStart, onClose }: { act: Act; anchor
   const ref = useRef<HTMLDivElement>(null)
   const name = useStore((s) => s.world?.meta.name ?? '')
   const tick = useStore((s) => s.world?.tick ?? 0)
+  const replay = useStore((s) => s.mode === 'replay')
   const close = useRef(onClose)
   close.current = onClose
   useLayoutEffect(() => {
@@ -135,7 +138,8 @@ function StartPrompt({ act, anchor, busy, onStart, onClose }: { act: Act; anchor
     <div ref={ref} popover="auto" className="tl-prompt" role="dialog" aria-labelledby="tl-prompt-title" aria-describedby="tl-prompt-text">
       <h2 id="tl-prompt-title">Run a private copy of {name}</h2>
       <p id="tl-prompt-text">The copy starts from {formatDate(tick).toLowerCase()} and runs in this browser, on your device. The shared world is not changed and keeps its own time.</p>
-      <p>Closing the page discards the copy unless you save it under Worlds.</p>
+      {replay && <p>It is a new run, not a replay. It can turn out differently from the recorded history: what the owner did after this moment and later changes to the simulation are not repeated in it.</p>}
+      <p>The browser keeps an automatic save while the copy is open. Save it under Worlds to keep it for good.</p>
       <div>
         <Button tone="main" className="tl-btn" disabled={busy} onClick={onStart}>{busy ? 'Copying the world' : verb}</Button>
         <Button tone="quiet" className="tl-btn" onClick={() => ref.current?.hidePopover()}>Not now</Button>

@@ -3,13 +3,13 @@ import { bitCount, bitEach, bitHas, bitUnion, popcount32 } from '../../core/bits
 import { cellSizeKm } from '../../core/geo.ts'
 import { cellsWithin, MAX_NEIGHBORS } from '../../core/grid.ts'
 import { cos } from '../../core/dmath.ts'
-import type { KnowledgeMap, Settlement, SimContext, World } from '../../types.ts'
+import type { Deposit, KnowledgeMap, Settlement, SimContext, World } from '../../types.ts'
 import { hasTech } from '../technology.ts'
 
 const NEIGHBOR_SLOTS = [0, 1, 2, 3, 4, 5] as const
 
 export function createMap(w: World): KnowledgeMap {
-  return w.maps.create((id) => ({ id, cells: new Uint32Array(Math.ceil(w.planet.grid.count / 32)), count: 0 }))
+  return w.maps.create((id) => ({ id, cells: new Uint32Array(Math.ceil(w.planet.grid.count / 32)), count: 0, ores: [] }))
 }
 
 export const knows = (w: World, mapId: number, cell: number): boolean => {
@@ -49,6 +49,42 @@ export function reveal(w: World, mapId: number, cell: number, rings: number): nu
   return n
 }
 
+// ───────── buried resources
+/** Position of a deposit id in the ascending list, or where it belongs. */
+function slotOf(ores: readonly number[], id: number): number {
+  let lo = 0, hi = ores.length
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (ores[mid]! < id) lo = mid + 1; else hi = mid }
+  return lo
+}
+/** True when the people who use a map know that the deposit is there. */
+export function knowsDeposit(w: World, mapId: number, id: number): boolean {
+  const ores = w.maps.get(mapId)?.ores
+  return !!ores && ores[slotOf(ores, id)] === id
+}
+/** The people who use a map learn of a deposit and where it lies. False when they already knew. */
+export function noteDeposit(w: World, mapId: number, d: Deposit): boolean {
+  const m = w.maps.get(mapId)
+  if (!m) return false
+  const ores = (m.ores ??= []), at = slotOf(ores, d.id)
+  if (ores[at] === d.id) return false
+  ores.splice(at, 0, d.id)
+  mark(m, d.cell)
+  d.discovered = true
+  return true
+}
+/** Everyone who has the place on their map learns of a deposit. */
+export function announceDeposit(w: World, d: Deposit): void {
+  d.discovered = true
+  for (const m of w.maps) if (bitHas(m.cells, d.cell)) noteDeposit(w, m.id, d)
+}
+/** Tells the users of one map about the deposits another people knows, as far as `where` allows. */
+export function shareDeposits(w: World, from: KnowledgeMap, to: KnowledgeMap, where: (cell: number) => boolean = () => true): void {
+  for (const id of from.ores ?? []) {
+    const d = w.planet.deposits.get(id)
+    if (d && where(d.cell)) noteDeposit(w, to.id, d)
+  }
+}
+
 /** Everyone on `map` has now met the people of this culture. False when they already had. */
 export function rememberPeople(map: KnowledgeMap, cultureId: number): boolean {
   if (map.met?.includes(cultureId)) return false
@@ -64,6 +100,7 @@ export function shareMap(ctx: SimContext, fromMapId: number, toMapId: number): n
   bitUnion(to.cells, from.cells)
   to.count = bitCount(to.cells)
   for (const culture of from.met ?? []) rememberPeople(to, culture)
+  shareDeposits(ctx.w, from, to)
   return to.count - before
 }
 
@@ -74,6 +111,7 @@ export function copyMap(w: World, mapId: number): KnowledgeMap {
   to.cells.set(from.cells)
   to.count = from.count
   if (from.met) to.met = [...from.met]
+  if (from.ores) to.ores = [...from.ores]
   return to
 }
 
@@ -82,7 +120,9 @@ export function shareAround(w: World, fromMapId: number, toMapId: number, cell: 
   const from = w.maps.get(fromMapId), to = w.maps.get(toMapId)
   if (!from || !to || from === to) return 0
   let n = 0
-  for (const c of cellsWithin(w.planet.grid, cell, rings)) if (bitHas(from.cells, c)) n += mark(to, c)
+  const around = cellsWithin(w.planet.grid, cell, rings)
+  for (const c of around) if (bitHas(from.cells, c)) n += mark(to, c)
+  if (from.ores?.length) shareDeposits(w, from, to, (c) => around.includes(c))
   return n
 }
 
@@ -177,5 +217,7 @@ export function fade(ctx: SimContext, m: KnowledgeMap, homes: readonly Settlemen
   }, i, 1)
   for (const c of lost) m.cells[c >>> 5]! &= ~(1 << (c & 31))
   m.count -= lost.length
+  // What lay in forgotten country is forgotten with it.
+  if (lost.length > 0 && m.ores?.length) m.ores = m.ores.filter((id) => bitHas(m.cells, w.planet.deposits.get(id)?.cell ?? 0))
   return lost.length
 }

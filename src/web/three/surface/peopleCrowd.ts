@@ -1,7 +1,8 @@
 import { ACTIONS, FLAG, MEMORY_KINDS, N_MEMORIES, N_PERSONALITY, PERSONALITY } from '../../../sim/constants.ts'
 import type { Action, HazardKind } from '../../../sim/constants.ts'
-import type { Settlement, World } from '../../../sim/types.ts'
+import type { Army, Settlement, World } from '../../../sim/types.ts'
 import type { Place, ViewContext } from '../types.ts'
+import { armiesAt, holderOf, sideIn } from './armyCamp.ts'
 import { PART } from './peopleBody.ts'
 import type { PartName } from './peopleBody.ts'
 import { CLIP, CLIP_IS_GAIT, CLIP_RATE } from './peopleClips.ts'
@@ -12,13 +13,13 @@ import { LIVE_TEXELS, LOOK_TEXELS } from './peopleMaterial.ts'
 import { NavGrid } from './peopleNav.ts'
 import { DRAWN } from './peopleProps.ts'
 import { Sites } from './peopleSites.ts'
-import type { Home, Site } from './peopleSites.ts'
+import type { Home, Quarters, Site } from './peopleSites.ts'
 
 /**
  * Where everyone is and what they are doing. The season's action of each real resident decides the working day;
  * the clock decides whether they sleep, work, eat or gather; weather, danger, sickness and grief override both.
  */
-const STAGE = { sleep: 0, home: 1, work: 2, social: 3, shelter: 4, flee: 5, siege: 6, mourn: 7, ill: 8, rest: 9 } as const
+const STAGE = { sleep: 0, home: 1, work: 2, social: 3, shelter: 4, flee: 5, siege: 6, mourn: 7, ill: 8, rest: 9, battle: 10, invest: 11, camp: 12 } as const
 type Stage = (typeof STAGE)[keyof typeof STAGE]
 type Tool = Exclude<PartName, 'body'> | 'drawn' | ''
 const FLEE_FROM = new Set<HazardKind>(['flood', 'wildfire', 'eruption', 'earthquake', 'tsunami'])
@@ -32,6 +33,10 @@ const TAU = Math.PI * 2
 export const MAX_PEOPLE = 4096
 
 interface Group { x: number; z: number; members: Agent[]; seated: boolean; r: number; phase: number; dance: boolean }
+/** An army from elsewhere that stands here. Quarters are null when it lives in the houses. */
+interface Unit { state: Army['state']; size: number; quarters: Quarters | null; at: Site }
+/** Two sides of a war facing each other: people per side, metres between the front ranks and the middle. */
+interface Line { x: number; z: number; nx: number; nz: number; files: number; gap: number }
 export interface Agent {
   id: number; row: number; slot: number; age: number; scale: number; action: Action; occ: number; flags: number
   x: number; y: number; z: number; yaw: number; speed: number
@@ -44,6 +49,8 @@ export interface Agent {
   path: number[]; at: number; moving: boolean; indoors: boolean; enter: boolean
   anim: number; phase: number; oldAnim: number; oldPhase: number; blend: number; bits: number
   look: number; ill: boolean; grieving: boolean
+  /** Army of someone who is not at home here, place in it, side in a battle fought here (-1 none) and what they fight with. */
+  unit: Unit | null; rank: number; side: 0 | 1 | -1; arms: Tool
 }
 
 export class Crowd {
@@ -65,6 +72,7 @@ export class Crowd {
   private danger: { x: number; z: number } | null = null
   private storm = false
   private besieged = false
+  private line: Line | null = null
   private festival = false
   private music = false
   private season = 0
@@ -86,20 +94,21 @@ export class Crowd {
   }
   clear(): void { this.agents.length = 0; this.byId.clear(); this.free = []; this.capacity = 0 }
 
-  /** Matches the figures to the residents of this moment: new ones appear, the dead and departed go, changed ones are redrawn. */
+  /** Matches the figures to the residents and the soldiers here at this moment: new ones appear, the dead and departed go, changed ones are redrawn. */
   sync(w: World): void {
-    const place = this.place, s = place ? w.settlements.get(place.settlementId) : undefined
-    if (!place?.layout || !this.sites || !s || s.endedTick >= 0) { this.clear(); return }
+    const place = this.place, found = place ? w.settlements.get(place.settlementId) : undefined, s = found && found.endedTick < 0 ? found : undefined
+    const armies = place ? new Map(armiesAt(w, place.cell).map((a) => [a.id, a])) : new Map<number, Army>()
+    const host = s ?? [...armies.values()].map((a) => w.settlements.get(a.homeId)).find((x) => x !== undefined)
+    if (!place?.layout || !this.sites || !host) { this.clear(); return }
     this.world = w
     const p = w.people, rows: number[] = []
     for (let r = 0; r < p.count && rows.length < MAX_PEOPLE; r++) {
-      if (p.settlement[r] !== s.id || p.dead[r]) continue
-      // Soldiers whose army stands elsewhere are away from home.
+      // Soldiers are where their army stands: enemies and allies may be here, and one's own may be away.
       const army = p.army[r] ? w.armies.get(p.army[r]!) : undefined
-      if (army && army.cell !== place.cell) continue
+      if (p.dead[r] || (army ? army.cell !== place.cell : p.settlement[r] !== s?.id)) continue
       rows.push(r)
     }
-    const dress = (this.dress = wardrobeOf(w, s))
+    this.dress = wardrobeOf(w, host)
     this.conditions(w, s)
     this.reserve(rows.length)
     const here = new Set<number>()
@@ -111,16 +120,33 @@ export class Crowd {
       this.free.push(a.slot)
       this.agents.splice(i, 1)
     }
-    const sway = Math.round(dress.temp / 6) + (dress.sunny ? 100 : 0) + dress.metal * 7, common = `${dress.garment}${dress.cloth.getHex()}${dress.accent.getHex()}${dress.ornament.toFixed(1)}`
-    let key = 0
-    for (let i = 0; i < common.length; i++) key = Math.imul(key ^ common.charCodeAt(i), 0x01000193)
+    // Everyone wears the clothes and carries the arms of their own home.
+    const tailors = new Map<number, { dress: Wardrobe; sway: number; key: number }>()
+    const tailor = (id: number): { dress: Wardrobe; sway: number; key: number } => {
+      let t = tailors.get(id)
+      if (!t) {
+        const home = w.settlements.get(id), dress = !home || home === host ? this.dress! : wardrobeOf(w, home), common = `${dress.garment}${dress.cloth.getHex()}${dress.accent.getHex()}${dress.ornament.toFixed(1)}`
+        let key = 0
+        for (let i = 0; i < common.length; i++) key = Math.imul(key ^ common.charCodeAt(i), 0x01000193)
+        tailors.set(id, (t = { dress, sway: Math.round(dress.temp / 6) + (dress.sunny ? 100 : 0) + dress.metal * 7, key }))
+      }
+      return t
+    }
+    const units = new Map<number, Unit>(), count = new Map<number, number>()
+    for (const a of armies.values()) { const quarters = this.sites.camps.get(a.id) ?? null; units.set(a.id, { state: a.state, size: a.soldiers.length, quarters, at: quarters?.at ?? this.sites.plaza(hash01(a.id, 12)) }) }
     for (const r of rows) {
+      const { dress, sway, key } = tailor(p.settlement[r]!)
       const id = p.id[r]!, { age, scale } = statureOf(w, r)
       let a = this.byId.get(id)
       if (!a) { a = this.make(id); this.agents.push(a); this.byId.set(id, a) }
       a.row = r; a.age = age; a.scale = scale; a.action = ACTIONS[p.action[r]!] ?? 'idle'; a.occ = p.occupation[r]!; a.flags = p.flags[r]!
       a.pace = (age < 14 ? 0.95 + age * 0.03 : age > 58 ? 1.05 - Math.min(0.4, (age - 58) * 0.015) : 1.3) * (0.9 + 0.2 * hash01(id, 90)) * (0.7 + 0.3 * Math.min(1, p.health[r]! * 1.5))
       a.ill = p.health[r]! < 0.32 || (p.infection[r]! > 0 && p.health[r]! < 0.62)
+      const army = p.army[r]!, away = army > 0 && p.settlement[r] !== s?.id
+      a.unit = away ? units.get(army) ?? null : null
+      a.arms = armsOf(dress, army || r)
+      a.rank = army ? count.get(army) ?? 0 : 0
+      if (army) count.set(army, a.rank + 1)
       a.grieving = false
       for (let m = 0; m < N_MEMORIES; m++) { const k = MEMORY_KINDS[p.memKind[r * N_MEMORIES + m]!]; if (k?.startsWith('death') && w.tick - p.memTick[r * N_MEMORIES + m]! <= 1) a.grieving = true }
       const looks = (Math.floor(age * (age < 18 ? 4 : 1)) * 977 + a.occ * 131 + (a.flags & 0x7ff) * 7 + Math.round(p.status[r]! * 5) * 53 + Math.round(p.health[r]! * 4) * 19 + Math.round(p.needs[r * 6]! / 64) * 11 + sway * 3 + key) | 0
@@ -128,12 +154,29 @@ export class Crowd {
     }
     this.households(w)
     this.gatherings(w)
+    this.muster(w, s)
+  }
+  /** Lines up both sides of a battle fought here. Without soldiers of both sides on the spot there is nothing to show but those who remained. */
+  private muster(w: World, s: Settlement | undefined): void {
+    const front = this.sites!.front, war = front ? w.wars.get(front.war) : undefined, held = s ? holderOf(s) : 0
+    this.line = null
+    const sides: [Agent[], Agent[]] = [[], []]
+    for (const a of this.agents) {
+      a.side = -1
+      if (!war || a.carrier || a.ill) continue
+      const army = w.armies.get(w.people.army[a.row]!), side = army ? (army.warId === war.id ? sideIn(war, army.civId) : -1) : a.flags & FLAG.soldier || a.occ === OCC.soldier ? sideIn(war, held) : -1
+      if (side >= 0) sides[side as 0 | 1].push(a)
+    }
+    if (!front || sides[0].length === 0 || sides[1].length === 0) return
+    const shots = sides.filter((l) => l.filter((a) => a.arms === 'rifle').length * 2 > l.length).length
+    this.line = { x: front.x, z: front.z, nx: front.nx, nz: front.nz, files: Math.max(1, Math.min(32, sides[0].length, sides[1].length)), gap: [1.05, 6, 11][shots]! }
+    for (const side of [0, 1] as const) sides[side].sort((a, b) => a.id - b.id).forEach((a, i) => { a.side = side; a.rank = i })
   }
   private make(id: number): Agent {
     return {
       id, row: 0, slot: this.free.pop()!, age: 0, scale: 1, action: 'idle', occ: 0, flags: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0, home: this.sites!.homes[0]!, seat: 0, household: id, wake: 6, start: 8, stop: 17, bed: 21, pace: 1.3,
       group: null, place: 0, carrier: null, stage: -1, turn: 0, think: hash01(id, 1), dwell: 0, tx: 0, tz: 0, tyaw: 0, clip: 'idle', tool: '', walkClip: 'walk', gait: 1, path: [], at: 0, moving: false, indoors: false, enter: false,
-      anim: 0, phase: hash01(id, 2), oldAnim: 0, oldPhase: 0, blend: 0, bits: 0, look: NaN, ill: false, grieving: false,
+      anim: 0, phase: hash01(id, 2), oldAnim: 0, oldPhase: 0, blend: 0, bits: 0, look: NaN, ill: false, grieving: false, unit: null, rank: 0, side: -1, arms: '',
     }
   }
   /** Grows the per-person tables in powers of two, keeping slots. */
@@ -147,7 +190,7 @@ export class Crowd {
     if (this.capacity === 0) { this.free = []; for (let i = cap - 1; i >= 0; i--) this.free.push(i) }
     this.look = look; this.live = live; this.capacity = cap; this.next = new Int32Array(cap); this.lookDirty = true
   }
-  private conditions(w: World, s: Settlement): void {
+  private conditions(w: World, s: Settlement | undefined): void {
     const cell = this.place!.cell
     this.danger = null; this.storm = false
     for (const h of w.hazards) {
@@ -155,9 +198,9 @@ export class Crowd {
       if (FLEE_FROM.has(h.kind)) { const a = hash01(h.id, 5) * TAU; this.danger = { x: Math.cos(a), z: Math.sin(a) } }
       if (HIDE_FROM.has(h.kind)) this.storm = true
     }
-    this.besieged = s.besiegedBy > 0
+    this.besieged = s !== undefined && s.besiegedBy > 0
     this.season = w.tick & 3
-    this.festival = w.cultures.get(s.cultureId)?.celebrations.some((c) => c.season === this.season) ?? false
+    this.festival = w.cultures.get(s?.cultureId ?? 0)?.celebrations.some((c) => c.season === this.season) ?? false
     this.music = this.dress!.has('music')
   }
   /** Families share a home; infants go on a parent's back. Assignment prefers homes with room and changes little from year to year. */
@@ -169,8 +212,15 @@ export class Crowd {
       return mate ? Math.min(a.id, mate.id) : a.id
     }
     const load = new Float32Array(homes.length), homeOf = new Map<number, number>(), seats = new Map<number, number>()
-    for (const a of this.agents) a.household = find(a)
-    const sorted = [...this.agents].sort((a, b) => a.household - b.household || b.age - a.age)
+    const locals: Agent[] = []
+    for (const a of this.agents) {
+      if (!a.unit) { a.household = find(a); locals.push(a); continue }
+      // Soldiers from elsewhere sleep six to a tent, round their fires, or in the houses of the place they hold.
+      const q = a.unit.quarters, beds: Home[] = q ? (q.tents.length > 0 ? q.tents : (q.fires.length > 0 ? q.fires : [q.at]).map((f) => ({ x: f.x, z: f.z, r: 2, yaw: 0, roof: false, size: 10 }))) : homes, n = q?.tents.length ? 6 : 12
+      a.household = a.id; a.home = beds[Math.floor(a.rank / n) % beds.length]!; a.seat = a.rank % n; a.carrier = null
+      a.wake = 5 + hash01(a.id, 11) * 0.8; a.start = a.wake + 0.8; a.stop = 18; a.bed = 20.8 + hash01(a.id, 14) * 1.4
+    }
+    const sorted = locals.sort((a, b) => a.household - b.household || b.age - a.age)
     const grand = homes.findIndex((h) => h.roof && h.size > 900)
     for (const a of sorted) {
       let h = homeOf.get(a.household)
@@ -194,7 +244,7 @@ export class Crowd {
       a.carrier = null
     }
     const busy = new Set<number>()
-    for (const a of this.agents) {
+    for (const a of locals) {
       if (a.age >= CARRIED_UNTIL) continue
       const able = (b: Agent | undefined): b is Agent => b !== undefined && b.age >= 12 && !busy.has(b.id) && !b.ill
       const m = head(p.mother[a.row]!), f = head(p.father[a.row]!)
@@ -213,7 +263,7 @@ export class Crowd {
   private gatherings(w: World): void {
     const sites = this.sites!, p = w.people
     for (const a of this.agents) a.group = null
-    const people = this.agents.filter((a) => a.age >= 5 && !a.carrier && (a.action === 'socialise' || hash01(a.id, 21) < 0.35 + p.personality[a.row * N_PERSONALITY + SOCIABLE]! / 400)).sort((a, b) => hash01(a.household, 22) - hash01(b.household, 22) || a.id - b.id)
+    const people = this.agents.filter((a) => a.age >= 5 && !a.carrier && !a.unit && (a.action === 'socialise' || hash01(a.id, 21) < 0.35 + p.personality[a.row * N_PERSONALITY + SOCIABLE]! / 400)).sort((a, b) => hash01(a.household, 22) - hash01(b.household, 22) || a.id - b.id)
     let i = 0, n = 0
     const count = sites.plazas.map(() => 0), dancing = this.festival && this.music
     while (i < people.length) {
@@ -233,6 +283,17 @@ export class Crowd {
   // ───────── what to do now
   private stageOf(a: Agent, hour: number, wet: number): Stage {
     if (this.danger) return STAGE.flee
+    if (this.line && hour > 6.5 && hour < 19) {
+      if (a.side >= 0) return STAGE.battle
+      if (!a.unit) return STAGE.shelter
+    }
+    if (a.unit) {
+      if (hour < a.wake || hour > a.bed) return hash01(a.id, 31) < 0.14 ? STAGE.camp : STAGE.sleep
+      if (this.storm || wet > 0.72) return STAGE.shelter
+      if (a.ill) return STAGE.ill
+      // Besiegers hold their ranks before the walls in turns of a few hours.
+      return a.unit.state === 'besieging' && hour > 6.5 && hour < 19 && hash01(a.id, 33 + Math.floor(hour / 3)) < 0.6 ? STAGE.invest : STAGE.camp
+    }
     if (this.besieged) return a.flags & FLAG.soldier || a.occ === OCC.soldier ? STAGE.siege : STAGE.shelter
     const guard = a.occ === OCC.soldier && hash01(a.id, 31) < 0.25
     if (hour < a.wake || hour > a.bed) return guard ? STAGE.work : STAGE.sleep
@@ -311,8 +372,42 @@ export class Crowd {
         const x = post.x + col * 1.1 * c - back * s, z = post.z - col * 1.1 * s - back * c
         return this.go(a, x, z, post.yaw, rank % 6 === 0 && this.weapon() === 'spear' ? 'thrust' : 'guard', this.weapon() === 'sword' ? 'spear' : this.weapon(), 60, 1.3)
       }
+      case STAGE.battle: return this.fight(a, h)
+      case STAGE.invest: {
+        // Blocks eight wide face the gates out of bowshot; without walls they stand in an arc round the place.
+        const gates = sites.gates, post = gates.length > 0 ? gates[a.rank % gates.length]! : null, k = post ? Math.floor(a.rank / gates.length) : a.rank, file = k % 8, row = Math.floor(k / 8) % 6
+        const out = post ? post.yaw : a.unit!.at.yaw + Math.PI + (Math.floor(k / 48) - 0.5) * 0.5, from = post ?? { x: sites.center.x + Math.sin(out) * sites.radius, z: sites.center.z + Math.cos(out) * sites.radius }
+        const c = Math.cos(out), s = Math.sin(out), side = (file - 3.5) * 1.15 + Math.floor(k / 48) * 12, back = 36 + row * 1.7, p = { x: from.x + s * back + c * side, z: from.z + c * back - s * side }
+        this.nav!.settle(p, 5)
+        return this.go(a, p.x, p.z, out + Math.PI, a.arms === 'rifle' && row === 0 && h(5) < 0.6 ? 'aimRifle' : 'guard', upright(a.arms), 40 + h(6) * 30, 1.1)
+      }
+      case STAGE.camp: {
+        const at = a.unit!.at, q = a.unit!.quarters, dark = this.clock < a.wake || this.clock > a.bed, k = h(5)
+        if (dark || k < 0.26) {
+          // Sentries look outward from the edge of the camp, or stand at the gates and round the square of a place they hold.
+          const gate = !q && sites.gates.length > 0 ? sites.gates[a.rank % sites.gates.length]! : null, t = gate ? 0 : (a.rank * 2.39996 + h(6) * 0.4) % TAU, r = (q ? at.r + 4 : at.r * 0.95) + h(7) * 3
+          const p = gate ? { x: gate.x + Math.cos(gate.yaw) * (a.rank % 2 ? 3 : -3), z: gate.z - Math.sin(gate.yaw) * (a.rank % 2 ? 3 : -3) } : { x: at.x + Math.sin(t) * r, z: at.z + Math.cos(t) * r }
+          this.nav!.settle(p, 6)
+          return this.go(a, p.x, p.z, gate ? gate.yaw : t, 'guard', upright(a.arms), 45 + h(8) * 40)
+        }
+        const fires = q?.fires.length ? q.fires : null, fire = fires?.[Math.floor(hash01(a.id, 45) * fires.length)]
+        if (k < 0.62 && fire) {
+          const t = hash01(a.id, 46) * TAU, r = 1.7 + (a.rank % 3) * 0.8, p = { x: fire.x + Math.sin(t) * r, z: fire.z + Math.cos(t) * r }
+          this.nav!.settle(p, 3)
+          return this.go(a, p.x, p.z, t + Math.PI, k < 0.36 ? 'sitEat' : k < 0.5 ? 'sitTalk' : 'sit', k < 0.36 ? 'bowl' : '', wait * 2)
+        }
+        return k < 0.8 ? this.spread(a, { ...at, r: at.r * 0.8 }, n, h(6) < 0.4 ? 'talk' : h(6) < 0.7 ? 'listen' : 'idle', '', wait) : door(h(6) < 0.5 ? 'carveSit' : 'sit', h(6) < 0.5 ? 'knife' : '', wait * 1.6)
+      }
       default: return this.work(a, n, h, wait, door)
     }
+  }
+  /** The front ranks of both sides stand face to face, man against man; the others wait behind them. The line sways back and forth. */
+  private fight(a: Agent, h: (k: number) => number): void {
+    const l = this.line!, own = a.side === 0 ? -1 : 1, file = a.rank % l.files, row = Math.floor(a.rank / l.files), sway = (hash01(Math.floor(this.time / 9) * 31 + (file >> 2), 47) - 0.5) * (l.gap > 3 ? 0 : 2.4)
+    const along = (file - (l.files - 1) / 2) * 1.5, deep = own * (l.gap + row * 1.8) + sway, p = { x: l.x + l.nz * along + l.nx * deep, z: l.z - l.nx * along + l.nz * deep }
+    this.nav!.settle(p, 5)
+    const gun = a.arms === 'rifle', press = row === 0 || (gun && row === 1), clip: ClipName = !press || h(5) < 0.16 ? 'guard' : gun ? 'aimRifle' : l.gap > 3 ? 'aimSpear' : a.arms === 'sword' ? 'slash' : 'thrust'
+    this.go(a, p.x, p.z, Math.atan2(-own * l.nx, -own * l.nz), clip, clip === 'slash' ? 'sword' : upright(a.arms), 5 + h(6) * 6, 2.3)
   }
   /** Of three sites drawn for this person, the one nearest home: a day is short. */
   private closest(a: Agent, l: Site[]): Site | undefined {
@@ -320,7 +415,7 @@ export class Crowd {
     for (let k = 0; k < 3; k++) { const s = l[Math.floor(hash01(a.id, 75 + k) * l.length)]; if (!s) break; const d = Math.hypot(s.x - a.home.x, s.z - a.home.z); if (d < near) { near = d; best = s } }
     return best
   }
-  private rankOf(a: Agent): number { let k = 0; for (const b of this.agents) { if (b === a) break; if (b.flags & FLAG.soldier || b.occ === OCC.soldier) k++ } return k }
+  private rankOf(a: Agent): number { let k = 0; for (const b of this.agents) { if (b === a) break; if (!b.unit && b.flags & FLAG.soldier || b.occ === OCC.soldier) k++ } return k }
   private weapon(): Tool { const d = this.dress!; return d.has('firearms') ? 'rifle' : d.metal > 1 && hash01(this.agents.length, 3) < 0.35 ? 'sword' : 'spear' }
   private join(a: Agent): void {
     const g = a.group
@@ -559,6 +654,10 @@ export class Crowd {
     this.start(a, this.clipNow(a))
   }
 }
+/** What a soldier fights with, from what is known at home. */
+function armsOf(d: Wardrobe, seed: number): Tool { return d.has('firearms') ? 'rifle' : d.metal > 1 && hash01(seed, 3) < 0.35 ? 'sword' : 'spear' }
+/** Ranks at rest hold something with a shaft. */
+const upright = (t: Tool): Tool => (t === 'sword' ? 'spear' : t)
 /** Which held pieces show. Some need a posture: a full jar rides on the head only while walking. */
 function toolBits(a: Agent, clip: ClipName): number {
   if (a.tool === '') return clip === 'walkOld' ? 1 << (PART.staff - 24) : 0

@@ -4,12 +4,32 @@ import { altitude, cellAreaKm2, cellSizeKm, isCoastal, isLand } from '../../core
 import { cellsWithin, eachNeighbor } from '../../core/grid.ts'
 import type { Rng } from '../../core/rng.ts'
 import type { Hazard, Planet, SimContext } from '../../types.ts'
+import { soilAt } from '../../worldgen/hydrology.ts'
+import { riverFlow } from '../environment-weather.ts'
 import { landWithin, scour, strike } from './impact.ts'
 import { degrees, percent, plural } from './words.ts'
-import { along, flammability, localSeason, prevailingWind, rainDeficit, stepToward, warmth, wetness, type Weather } from './weather.ts'
+import { along, flammability, localSeason, prevailingWind, rainDeficit, recordRain, stepToward, warmth, wetness, type Weather } from './weather.ts'
 
 /** What starts a hazard: a natural condition, or a hand from outside. */
-export interface Origin { cause: string; causes: readonly number[]; imposed: boolean }
+export interface Origin {
+  cause: string
+  causes: readonly number[]
+  imposed: boolean
+  /** Regions it may reach; all of them when absent. */
+  open?: Reach
+}
+export type Reach = (region: number) => boolean
+/** The same limit as a test on cells. Each region is judged once. */
+export function reachable(p: Planet, open?: Reach): ((cell: number) => boolean) | undefined {
+  if (!open) return undefined
+  const known = new Map<number, boolean>()
+  return (c) => {
+    const r = p.region[c]!
+    let yes = known.get(r)
+    if (yes === undefined) known.set(r, yes = open(r))
+    return yes
+  }
+}
 
 /** Area of some cells in square kilometres, rounded to hundreds. */
 const area = (p: Planet, cells: number): number => Math.round((cells * cellAreaKm2(p)) / 100) * 100
@@ -18,9 +38,9 @@ const nearestLand = (p: Planet, cell: number): number => (isLand(p, cell) ? cell
 // ───────── drought
 export const droughtSeverity = (deficit: number, seasons: number): number => clamp01(0.2 + 1.15 * (deficit - 0.18) + 0.05 * (seasons - 2))
 
-export function startDrought(ctx: SimContext, at: number, severity: number, o: Origin, dryRegion?: (region: number) => boolean): Hazard {
+export function startDrought(ctx: SimContext, at: number, severity: number, o: Origin): Hazard {
   const p = ctx.w.planet, cell = nearestLand(p, at)
-  const cells = landWithin(p, cell, 180 + 260 * severity, 16, dryRegion && ((c) => dryRegion(p.region[c]!)))
+  const cells = landWithin(p, cell, 180 + 260 * severity, 16, reachable(p, o.open))
   const h = strike(ctx, {
     kind: 'drought', cell, cells, force: severity, severity, seasons: o.imposed ? 4 + Math.round(6 * severity) : 2, ...o,
     title: (where) => `Drought ${where}`,
@@ -29,6 +49,8 @@ export function startDrought(ctx: SimContext, at: number, severity: number, o: O
   parch(ctx, h)
   return h
 }
+/** Share of the ground that wind and running water can carry off: fields, and land with less than half a cover of plants. */
+const exposed = (p: Planet, c: number): number => clamp01(p.farmed[c]! + 1 - 2 * p.vegetation[c]!)
 /** Seasonal toll of a drought on the land. An imposed one also holds back rain and soil water, since the weather itself is not dry. */
 export function parch(ctx: SimContext, h: Hazard): void {
   const p = ctx.w.planet, sev = h.severity
@@ -37,11 +59,13 @@ export function parch(ctx: SimContext, h: Hazard): void {
       p.rain[c] = Math.min(p.rain[c]!, Math.round((p.precip[c]! / 4) * (1 - 0.8 * sev)))
       p.moisture[c] = Math.min(p.moisture[c]!, 0.45 * (1 - 0.8 * sev))
     }
+    p.soil[c]! *= 1 - 0.003 * sev * exposed(p, c)
     p.vegetation[c]! *= 1 - 0.07 * sev
-    p.soil[c]! *= 1 - 0.003 * sev
   }
+  // Rivers are fed by the rain on record, so what is held back has to be missing there too.
+  if (h.tally!.imposed) recordRain(ctx.w, new Set(h.cells.map((c) => p.region[c]!)))
 }
-export function watchDrought(ctx: SimContext, wx: Weather, region: number, town: number, rate: number, rng: Rng): void {
+export function watchDrought(ctx: SimContext, wx: Weather, region: number, town: number, rate: number, rng: Rng, open: Reach): void {
   const run = wx.record.dry[region]!
   if (run < 2) return
   const span = Math.min(4, run), lack = rainDeficit(wx, region, span)
@@ -51,19 +75,22 @@ export function watchDrought(ctx: SimContext, wx: Weather, region: number, town:
   if (chance <= 0 || rng.next() >= chance * rate) return
   startDrought(ctx, town, droughtSeverity(lack, run), {
     cause: `Rain was ${percent(lack)} below the 30-year normal for ${plural(span, 'season')} running, and soil moisture had fallen to ${percent(moisture)}`, causes: [], imposed: false,
-  }, (r) => r === region || rainDeficit(wx, r, span) > 0.25)
+    open: (r) => r === region || (rainDeficit(wx, r, span) > 0.25 && open(r)),
+  })
 }
 
 // ───────── flood
+/** How far fresh silt lifts the soil of a valley above its natural state, which already holds the silt of ordinary floods. */
+const SILT = 0.1
 /** The river reach around a cell with the low ground beside it. */
-function floodplain(p: Planet, cell: number, severity: number): { cells: number[]; force: number[] } {
-  const start = strongestRiver(p, cell)
+function floodplain(p: Planet, cell: number, severity: number, open: (cell: number) => boolean = () => true): { cells: number[]; force: number[] } {
+  const main = strongestRiver(p, cell), start = open(main) ? main : cell
   const reach = [start]
   const wider = Math.ceil((60 + 140 * severity) / cellSizeKm(p))
-  for (let c = p.downstream[start]!, n = 0; c >= 0 && n < wider && isLand(p, c) && !reach.includes(c); c = p.downstream[c]!, n++) reach.push(c)
+  for (let c = p.downstream[start]!, n = 0; c >= 0 && n < wider && isLand(p, c) && open(c) && !reach.includes(c); c = p.downstream[c]!, n++) reach.push(c)
   for (let c = start, n = 0; n < Math.ceil(wider / 2); n++) {
     let up = -1
-    eachNeighbor(p.grid, c, (x) => { if (p.downstream[x] === c && !reach.includes(x) && (up < 0 || p.river[x]! > p.river[up]!)) up = x })
+    eachNeighbor(p.grid, c, (x) => { if (p.downstream[x] === c && open(x) && !reach.includes(x) && (up < 0 || p.river[x]! > p.river[up]!)) up = x })
     if (up < 0) break
     reach.push(up)
     c = up
@@ -71,7 +98,7 @@ function floodplain(p: Planet, cell: number, severity: number): { cells: number[
   const cells = [...reach], force = reach.map(() => severity)
   for (const c of reach) {
     eachNeighbor(p.grid, c, (n) => {
-      if (!isLand(p, n) || cells.includes(n) || p.elevation[n]! > p.elevation[c]! + 10 + 40 * severity) return
+      if (!isLand(p, n) || !open(n) || cells.includes(n) || p.elevation[n]! > p.elevation[c]! + 10 + 40 * severity) return
       cells.push(n)
       force.push(severity * 0.6)
     })
@@ -86,7 +113,7 @@ function strongestRiver(p: Planet, cell: number): number {
 }
 export function startFlood(ctx: SimContext, at: number, severity: number, o: Origin): Hazard {
   const p = ctx.w.planet, cell = nearestLand(p, at)
-  const { cells, force } = floodplain(p, cell, severity)
+  const { cells, force } = floodplain(p, cell, severity, reachable(p, o.open))
   const river = p.river[strongestRiver(p, cell)]! > 1
   const h = strike(ctx, {
     kind: 'flood', cell, cells, force, severity, seasons: 2, ...o,
@@ -94,34 +121,38 @@ export function startFlood(ctx: SimContext, at: number, severity: number, o: Ori
     story: (where) => (river ? `The river rose over its banks ${where} and covered the low ground beside it.` : `Water collected faster than the ground could take it ${where}.`),
   })
   scour(p, cells, force, 0.05, 0.2, 0)
-  // Rivers leave silt behind; bare runoff only carries soil away.
-  cells.forEach((c, i) => { if (isLand(p, c)) p.soil[c] = clamp01(p.soil[c]! + (river ? 0.05 : -0.03) * force[i]!) })
+  // Rivers leave silt behind, up to little more than the valley holds by nature; bare runoff only carries soil away.
+  cells.forEach((c, i) => {
+    if (!isLand(p, c)) return
+    const soil = p.soil[c]!, f = force[i]!
+    p.soil[c] = river ? Math.max(soil, Math.min(soil + 0.05 * f, soilAt(p, c) + SILT, 1)) : Math.max(0, soil - 0.03 * f * exposed(p, c))
+  })
   if (river && h.eventId > 0 && severity > 0.4) ctx.consequence(h.eventId, 'The river left fresh silt on the flooded fields')
   return h
 }
-export function watchFlood(ctx: SimContext, wx: Weather, region: number, towns: readonly number[], rate: number, rng: Rng): void {
-  const p = ctx.w.planet
+export function watchFlood(ctx: SimContext, wx: Weather, region: number, banks: () => readonly number[], rate: number, rng: Rng, open: Reach): void {
+  const { w } = ctx, p = w.planet
   const wet = wetness(wx, region), thaw = wx.melt[region]!
   const water = clamp01(smoothstep(1.15, 1.8, wet) + 0.7 * smoothstep(0.1, 0.6, thaw) * smoothstep(0.7, 1.4, wet))
   if (water <= 0) return
   let cell = -1, risk = 0
-  for (const c of towns) {
-    const r = smoothstep(0.5, 15, p.river[strongestRiver(p, c)]!) * (0.4 + 0.6 * p.moisture[c]!)
+  for (const c of banks()) {
+    const r = smoothstep(0.5, 15, riverFlow(w, strongestRiver(p, c))) * (0.4 + 0.6 * p.moisture[c]!)
     if (r > risk) { risk = r; cell = c }
   }
   if (cell < 0 || rng.next() >= water * risk * 0.24 * rate) return
-  const size = Math.round(p.river[strongestRiver(p, cell)]!)
+  const size = Math.round(riverFlow(w, strongestRiver(p, cell)))
   const rain = wet > 1.05 ? `Rain ran ${percent(wet - 1)} above normal for the season` : ''
   const snow = thaw > 0.1 ? `${percent(thaw)} of the snow cover upstream melted at once` : ''
   startFlood(ctx, cell, clamp(0.15 + 0.5 * water + 0.3 * risk * rng.next(), 0.1, 1), {
-    cause: `${[rain, snow].filter(Boolean).join(' while ') || 'The ground was already full of water'}, swelling a river of discharge ${size}`, causes: [], imposed: false,
+    cause: `${[rain, snow].filter(Boolean).join(' while ') || 'The ground was already full of water'}, swelling a river of discharge ${size}`, causes: [], imposed: false, open,
   })
 }
 
 // ───────── heat and cold
 export function startExtreme(ctx: SimContext, kind: 'heatwave' | 'coldwave', at: number, severity: number, o: Origin): Hazard {
   const p = ctx.w.planet, cell = nearestLand(p, at), hot = kind === 'heatwave'
-  const cells = landWithin(p, cell, 140 + 220 * severity, 14)
+  const cells = landWithin(p, cell, 140 + 220 * severity, 14, reachable(p, o.open))
   const h = strike(ctx, {
     kind, cell, cells, force: severity, severity, seasons: o.imposed ? 2 : 1, ...o,
     title: (where) => `${hot ? 'Heatwave' : 'Severe cold'} ${where}`,
@@ -141,7 +172,7 @@ export function swelter(ctx: SimContext, h: Hazard): void {
       : Math.min(p.temp[c]!, Math.max(p.temp[c]! - shift, p.tempMean[c]! - Math.abs(p.tempSwing[c]!) - shift))
   }
 }
-export function watchTemperature(ctx: SimContext, wx: Weather, region: number, town: number, rate: number, rng: Rng): void {
+export function watchTemperature(ctx: SimContext, wx: Weather, region: number, town: number, rate: number, rng: Rng, open: Reach): void {
   const { degrees: off, swings } = warmth(wx, region)
   if (Math.abs(swings) < 1.5 || Math.abs(off) < 1.1) return
   const p = ctx.w.planet, now = p.temp[town]! / 100
@@ -150,14 +181,14 @@ export function watchTemperature(ctx: SimContext, wx: Weather, region: number, t
   const odd = smoothstep(1.5, 2.8, Math.abs(swings))
   if (danger * odd <= 0 || rng.next() >= danger * odd * 2.2 * rate) return
   startExtreme(ctx, off > 0 ? 'heatwave' : 'coldwave', town, clamp(0.2 + 0.45 * odd + 0.35 * danger, 0, 1), {
-    cause: `The season averaged ${degrees(now)}, which is ${degrees(Math.abs(off))} ${off > 0 ? 'warmer' : 'colder'} than the 30-year normal`, causes: [], imposed: false,
+    cause: `The season averaged ${degrees(now)}, which is ${degrees(Math.abs(off))} ${off > 0 ? 'warmer' : 'colder'} than the 30-year normal`, causes: [], imposed: false, open,
   })
 }
 
 // ───────── storms
 export function startStorm(ctx: SimContext, cell: number, severity: number, o: Origin): Hazard {
   const p = ctx.w.planet
-  const cells = cellsWithin(p.grid, cell, Math.min(8, Math.round((50 + 130 * severity) / cellSizeKm(p))))
+  const cells = cellsWithin(p.grid, cell, Math.min(8, Math.round((50 + 130 * severity) / cellSizeKm(p))), reachable(p, o.open))
   const snow = p.temp[cell]! < 0
   const h = strike(ctx, {
     kind: 'storm', cell, cells, force: severity, severity, seasons: 1, ...o,
@@ -167,7 +198,7 @@ export function startStorm(ctx: SimContext, cell: number, severity: number, o: O
   scour(p, cells, severity, 0.05, 0.04, 0)
   return h
 }
-export function watchStorm(ctx: SimContext, wx: Weather, region: number, town: number, rate: number, rng: Rng): void {
+export function watchStorm(ctx: SimContext, wx: Weather, region: number, town: number, rate: number, rng: Rng, open: Reach): void {
   const p = ctx.w.planet, wet = wetness(wx, region)
   const rough = [0.45, 0.2, 0.9, 1][localSeason(p, town, ctx.season)]!
   const belt = smoothstep(0.3, 0.8, Math.abs(p.grid.lat[town]!))
@@ -175,7 +206,7 @@ export function watchStorm(ctx: SimContext, wx: Weather, region: number, town: n
   if (drive <= 0 || rng.next() >= drive * 0.05 * rate) return
   const luck = rng.next()
   startStorm(ctx, town, clamp(0.15 + 0.4 * drive + 0.45 * luck * luck, 0, 1), {
-    cause: `Rain ${percent(Math.max(0, wet - 1))} above normal came in on ${belt > 0.5 ? 'strong westerly winds' : 'unsettled winds'} during the ${['spring', 'summer', 'autumn', 'winter'][localSeason(p, town, ctx.season)]}`, causes: [], imposed: false,
+    cause: `Rain ${percent(Math.max(0, wet - 1))} above normal came in on ${belt > 0.5 ? 'strong westerly winds' : 'unsettled winds'} during the ${['spring', 'summer', 'autumn', 'winter'][localSeason(p, town, ctx.season)]}`, causes: [], imposed: false, open,
   })
 }
 

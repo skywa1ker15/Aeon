@@ -1,11 +1,15 @@
 import { describe, expect, test } from 'vitest'
-import { applyCommand, COMMANDS, parseEnvelope, RUNNER_COMMANDS, validateCommand } from '../../src/sim/god/commands.ts'
+import { applyCommand, COMMANDS, namesIn, parseEnvelope, RUNNER_COMMANDS, validateCommand } from '../../src/sim/god/commands.ts'
 import { godSystem } from '../../src/sim/god/system.ts'
 import { createContext } from '../../src/sim/engine.ts'
-import { GENOME_BYTES, N_TRAITS, TRAITS } from '../../src/sim/constants.ts'
+import { GENOME_BYTES, N_TRAITS, TRAITS, type EventType } from '../../src/sim/constants.ts'
+import { climateDrivers, environmentSystem } from '../../src/sim/systems/environment.ts'
+import { fillDefaults } from '../../src/sim/persist/migrate.ts'
+import type { InterventionLine } from '../../src/sim/persist/layout.ts'
+import { loggedActs } from '../../src/web/panels/god/ownerLog.ts'
 import { hasTech } from '../../src/sim/systems/technology.ts'
 import { checkPeople } from '../../src/sim/persist/validate-people.ts'
-import type { CommandSpec, GodCommand, Intervention, ParamSpec, World } from '../../src/sim/types.ts'
+import type { CommandSpec, GodCommand, HistoricalEvent, Intervention, ParamSpec, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
 type Values = GodCommand['params']
@@ -85,7 +89,9 @@ describe('validation', () => {
     expect(why('rename_world', { world: 'test', name: 'a\u0000b' })).toContain('control')
     expect(why('rename_world', { world: 'test', name: 'a\u202Eb' })).toContain('control')
     expect(why('rename_world', { world: '../../etc/passwd', name: 'x' })).toContain('may only use')
-    expect(why('restore_snapshot', { snapshot: 'a/../../b' })).toContain('may only use')
+    // A snapshot is looked up in a list, so the labels that the runner writes itself must do.
+    for (const label of ['Before "Destroy part of a population"', 'Before returning to year 1,200', 'Harvest (earlier timeline)']) expect(why('restore_snapshot', { snapshot: label }), label).toBe('accepted')
+    expect(why('delete_snapshot', { snapshot: 'a\u0007b' })).toContain('control')
     w.config.maxPopulation = 130
     expect(why('create_people', { settlement: 1, count: 50, who: 'adults' })).toContain('population limit')
   })
@@ -110,6 +116,43 @@ describe('validation', () => {
       '{"v":1,"worldId":"test","note":"","commands":[{"kind":"__proto__","params":{}}]}',
     ]) expect(parseEnvelope(w, json).ok).toBe(false)
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined()
+  })
+
+  test('only the first command of a list must fit the present; the others are judged in their turn', () => {
+    const w = bareWorld()
+    for (const settlement of [1, 2]) act(w, 'create_civilization', { settlement, name: `Land ${settlement}` })
+    act(w, 'start_war', { attacker: 1, defender: 2 })
+    const between = (kind: string): GodCommand => ({ kind, params: { ...defaults(w, spec(kind)), first: 1, second: 2 } }), peace = between('make_peace'), pact = between('form_alliance')
+    const send = (...commands: unknown[]): string => { const r = parseEnvelope(w, JSON.stringify({ v: 1, worldId: 'test', commands })); return r.ok ? `accepted ${r.envelope.commands.length}` : r.errors.join(' | ') }
+    expect(send(pact, peace)).toContain('Command 1: Form an alliance: ')
+    expect(send(peace, pact)).toBe('accepted 2')
+    expect([act(w, 'make_peace', peace.params).ok, act(w, 'form_alliance', pact.params).ok]).toEqual([true, true])
+    // The guide's example: the value is the same today, but not after the return.
+    act(w, 'set_rainfall', { value: 0.9 })
+    const rain = { kind: 'set_rainfall', params: { value: 0.9 } }
+    expect(send({ kind: 'restore_snapshot', params: { snapshot: '1200' } }, rain)).toBe('accepted 2')
+    expect(act(w, 'set_rainfall', { value: 0.9 })).toMatchObject({ ok: false, command: rain })
+    // Form, ranges and ids are checked for every command.
+    expect(send(peace, { kind: 'set_rainfall', params: { value: 90 } })).toContain('Command 2')
+    expect(send(peace, { kind: 'destroy_person', params: { person: 99_999 } })).toContain('Command 2')
+  })
+
+  test('a name that travels with an id keeps a command from hitting somebody else', () => {
+    const w = bareWorld(), copy = bareWorld()
+    const twin = (x: World): number => act(x, 'create_person', x === copy ? { given: 'Kausu', family: 'Nau' } : { given: 'Naiku', family: 'Oro' }).ok ? x.people.id[x.people.count - 1]! : 0
+    const id = twin(copy)
+    expect(twin(w)).toBe(id)
+    const command = { kind: 'destroy_person', params: { person: id } }
+    const named: GodCommand = { ...command, names: namesIn(copy, spec('destroy_person').params, command) }
+    expect(named.names).toEqual({ person: 'Kausu Nau' })
+    const sent = parseEnvelope(w, JSON.stringify({ v: 1, worldId: 'test', commands: [named] }))
+    expect(!sent.ok && sent.errors[0]).toMatch(/person \d+, which is Naiku Oro in this world and not Kausu Nau/)
+    // Also when its turn comes, for example after a return to a snapshot.
+    expect(applyCommand(createContext(w), named, 'owner').ok).toBe(false)
+    expect(w.people.isAlive(id)).toBe(true)
+    expect(validateCommand(copy, named)).toEqual({ ok: true, command: named })
+    expect(validateCommand(copy, { ...named, names: { person: 'Kausu Nau', cell: 'x' } }).ok).toBe(false)
+    expect(applyCommand(createContext(copy), named, 'owner')).toMatchObject({ ok: true, command: named })
   })
 })
 
@@ -159,6 +202,11 @@ describe('applying commands', () => {
     expect(ledger(w)).toBe(living(w))
     expect(w.ledger.created).toBe(40 + 80)
     expect(w.history.pendingDead).toHaveLength(w.ledger.deaths)
+    // A civ counts its people at once, not only when time moves on.
+    act(w, 'create_civilization', { settlement: 1, name: 'Oruland' })
+    act(w, 'transfer_territory', { settlement: 2, civ: 1 })
+    expect(act(w, 'change_population', { population: 90 }).ok).toBe(true)
+    expect(w.civs.must(1).population).toBe(90 + w.settlements.must(2).population)
     w.people.sweep()
     expect(problems(w)).toEqual([])
   })
@@ -247,6 +295,8 @@ describe('applying commands', () => {
     expect([hasTech(s, 'bronze'), hasTech(s, 'copper_working'), hasTech(w.settlements.must(2), 'bronze')]).toEqual([true, true, false])
     expect(act(w, 'remove_technology', { technology: 'bronze', scope: 'the whole world' }).ok).toBe(true)
     expect(hasTech(s, 'bronze')).toBe(false)
+    expect(act(w, 'grant_technology', { technology: 'wheel' }).result).toContain('practises the wheel')
+    expect(act(w, 'remove_technology', { technology: 'wheel' }).result).toContain('lost the wheel')
   })
 })
 
@@ -306,9 +356,82 @@ describe('land, climate and rules', () => {
     expect(w.rules.gravity).toBe(5)
     expect(w.config.rates.fertility).toBe(2)
     expect(w.config.maxPopulation).toBe(4000)
-    expect(w.rules.overrides[0]).toEqual({ rule: 'gravity', from: 9.81, to: 5, tick: w.tick, interventionId: first.id })
+    expect(w.rules.overrides[0]).toEqual({ rule: 'gravity', from: 9.81, to: 5, tick: w.tick, interventionId: first.id, version: 2 })
     expect(act(w, 'set_gravity', { value: 5 }).ok).toBe(false)
-    expect(act(w, 'reset_rules', {}).ok).toBe(true)
+    expect(w.rules.version).toBe(4)
+    // One command, one version, whatever it touches.
+    const reset = act(w, 'reset_rules', {})
+    expect(reset.ok).toBe(true)
     expect([w.rules.gravity, w.config.rates.fertility]).toEqual([9.81, 1])
+    expect([w.rules.version, eventOf(w, reset).data['rulesVersion'], w.rules.overrides.at(-1)!.version, w.rules.overrides.at(-2)!.version]).toEqual([5, 5, 5, 5])
+    // Worlds saved before changes were numbered get the same numbers.
+    const numbers = w.rules.overrides.map((o) => o.version)
+    for (const o of w.rules.overrides) delete o.version
+    w.rules.version = 1
+    fillDefaults(w)
+    expect([w.rules.version, w.rules.overrides.map((o) => o.version)]).toEqual([5, numbers])
+  })
+
+  test('what a changed rule makes more likely goes back to the command that set it, and only that', () => {
+    const w = bareWorld()
+    const dry = act(w, 'set_rainfall', { value: 0.3 }), quakes = act(w, 'set_geological_activity', { value: 3 }), calm = act(w, 'set_rate', { rate: 'conflict', value: 0.5 })
+    w.tick++
+    const ctx = createContext(w), happen = (type: EventType, causes: number[] = []): HistoricalEvent => { const id = ctx.emit({ type, importance: 2, title: `${type} ${causes.length}`, description: '', cause: 'It came about', causes }); return w.history.pending.find((e) => e.id === id)! }
+    const drought = happen('drought'), flood = happen('flood'), eruption = happen('eruption'), raid = happen('raid')
+    const hunger = happen('famine'), after = happen('famine', [drought.id]), siege = happen('siege'), besieged = happen('famine', [siege.id])
+    godSystem.run!(ctx)
+    expect([drought, flood, eruption, raid, hunger, after, besieged].map((e) => e.causes)).toEqual([[dry.eventId], [], [quakes.eventId], [], [dry.eventId], [drought.id], [siege.id]])
+    expect(eventOf(w, dry).consequences).toEqual(['drought 0', 'famine 0'])
+    expect(eventOf(w, calm).consequences).toEqual([])
+    // Nothing is laid at the owner's door once the rule is back where it was.
+    act(w, 'set_rainfall', { value: 1 })
+    w.tick++
+    const later = createContext(w), id = later.emit({ type: 'drought', importance: 2, title: 'A dry year', description: '', cause: 'It came about' })
+    godSystem.run!(later)
+    expect(w.history.pending.find((e) => e.id === id)!.causes).toEqual([])
+  })
+
+  test('warming by a CO2 level or sensitivity that the owner set is never called natural', () => {
+    const w = bareWorld()
+    const warming = (): number => climateDrivers(w, 1).reduce((sum, d) => sum + d.warming, 0)
+    const gas = act(w, 'set_co2', { ppm: 2000 }), natural = (): boolean => climateDrivers(w, 1).some((d) => d.cause.includes('natural CO2'))
+    expect(climateDrivers(w, 1)[0]).toMatchObject({ causes: [gas.eventId] })
+    expect(climateDrivers(w, 1)[0]!.cause).toContain('The owner set CO2 to 2000 ppm, which still adds 1720 ppm')
+    expect(natural()).toBe(false)
+    // The share fades with the excess itself, and the warming it brings names the command.
+    for (let i = 0; i < 100; i++) { w.tick++; environmentSystem.run!(createContext(w)) }
+    expect(w.climate.dynamics!.imposed!).toBeLessThanOrEqual(1720 * Math.pow(1 - 0.25 / 110, 100) + 1e-6)
+    expect(w.climate.dynamics!.imposed!).toBeGreaterThan(w.climate.co2 - 300)
+    expect(natural()).toBe(false)
+    const shifts = w.history.pending.filter((e) => e.type === 'climate_shift' && e.data['stage'] !== undefined)
+    expect(shifts.length).toBeGreaterThan(0)
+    for (const e of shifts) expect([e.causes.includes(gas.eventId), e.cause]).toEqual([true, expect.stringContaining('The owner set CO2') as string])
+    const before = warming(), more = act(w, 'set_climate_sensitivity', { value: 6 })
+    expect(climateDrivers(w, 1).find((d) => d.cause.includes('climate sensitivity to 6'))).toMatchObject({ causes: [more.eventId] })
+    expect(warming() - before).toBeCloseTo(3 * Math.log2(w.climate.co2 / 280), 4)
+    // Taking CO2 out of the air is an act as well.
+    act(w, 'set_co2', { ppm: 150 })
+    expect(climateDrivers(w, -1).find((d) => d.cause.includes('takes away'))).toMatchObject({ causes: [w.interventions.at(-1)!.eventId] })
+  })
+})
+
+describe('the record on the website', () => {
+  const line = (w: World, i: number, at: string, note = ''): InterventionLine => { const x = w.interventions[i]!; return { at, tick: x.tick, by: x.by, kind: x.command.kind, params: x.command.params, ok: x.ok, result: x.result, note } }
+  test('keeps what a return to a snapshot undid, marks it, and links only to events that are left', () => {
+    const w = bareWorld()
+    act(w, 'set_gravity', { value: 5 })
+    act(w, 'heal_settlement', {})
+    const lines = [line(w, 0, '2026-01-01', 'why not'), line(w, 1, '2026-01-02'), { ...line(w, 1, '2026-01-03'), kind: 'save_snapshot', result: 'Saved "x"' }]
+    // The world went back to a moment after the first act, the second was repeated, and a third is too new to judge.
+    const back = w.interventions[1]!
+    lines.push({ ...line(w, 1, '2026-01-04'), kind: 'restore_snapshot', params: { snapshot: 'x' }, result: 'Returned' }, line(w, 1, '2026-01-05'), { ...line(w, 1, '2026-01-09'), result: 'Healed later' })
+    w.interventions.splice(1, 1, { ...back, id: 2, command: { kind: 'restore_snapshot', params: { snapshot: 'x' } }, result: 'Returned', eventId: 77 }, { ...back, id: 3 })
+    const acts = loggedActs(w, lines, '2026-01-06')
+    expect(acts.map((x) => [x.at.slice(-2), x.command.kind, x.undone, x.eventId > 0])).toEqual([
+      ['09', 'heal_settlement', false, false], ['05', 'heal_settlement', false, true], ['04', 'restore_snapshot', false, true], ['03', 'save_snapshot', false, false], ['02', 'heal_settlement', true, false], ['01', 'set_gravity', false, true],
+    ])
+    expect(acts.at(-1)!.note).toBe('why not')
+    // A world from a file remembers acts that this log never saw.
+    expect(loggedActs(w, lines.slice(4), '2026-01-06').map((x) => x.command.kind)).toEqual(['heal_settlement', 'heal_settlement', 'restore_snapshot', 'set_gravity'])
   })
 })

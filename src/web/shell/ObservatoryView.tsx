@@ -8,6 +8,7 @@ import { Header, Nav, VIEWS } from './Header.tsx'
 import { Inspector } from './Inspector.tsx'
 import { SettingControls } from './Menus.tsx'
 import { CameraNotes, Message, ModeStrip, Orientation } from './Notices.tsx'
+import { LeftOver } from './PrivateWorld.tsx'
 import { Search } from './Search.tsx'
 import { Side } from './Side.tsx'
 import { Threshold } from './Threshold.tsx'
@@ -92,6 +93,7 @@ export function ObservatoryView() {
       <Nav moreOpen={sheet === 'more'} onMore={() => setSheet(sheet === 'more' ? null : 'more')} onView={() => { setSheet(null); if (compact) actions.select(null) }} />
       <Header onSearch={() => setSearching(true)} />
       <ModeStrip />
+      <LeftOver className="sh-strip" />
       <Message />
       {Full ? (
         <main ref={stage} className="sh-stage" tabIndex={-1} aria-label={title} key={view}>

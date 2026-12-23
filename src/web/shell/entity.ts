@@ -5,7 +5,7 @@ import type { HistoricalEvent, Settlement, World } from '../../sim/types.ts'
 
 export const sameEntity = (a: Selection | null, b: Selection | null): boolean => a === b || (!!a && !!b && a.kind === b.kind && a.id === b.id)
 
-/** The camera and time can stay with a living person, an inhabited settlement or a standing civilization. */
+/** A living person, an inhabited settlement or a standing civilization can be followed: the camera stays with them and the event list can be limited to them. */
 export function canFollow(w: World, s: Selection): boolean {
   if (s.kind === 'person') return w.people.isAlive(s.id)
   return s.kind === 'settlement' ? w.settlements.get(s.id)?.endedTick === -1 : s.kind === 'civ' && w.civs.get(s.id)?.endedTick === -1
@@ -26,6 +26,15 @@ export function nameOf(w: World, events: HistoricalEvent[], s: Selection): strin
   if (s.kind === 'event') return events.find((e) => e.id === s.id)?.title ?? w.history.landmarks.find((e) => e.id === s.id)?.title ?? null
   if (s.kind === 'cell') return placeName(w, s.id)
   return w[TABLE[s.kind]].get(s.id)?.name || null
+}
+
+/** When a followed settlement or civilization came to an end, and the event that tells of it if it is loaded. Null while it lasts. */
+export function endOf(w: World, events: HistoricalEvent[], s: Selection): { tick: number; event: number } | null {
+  const x = s.kind === 'settlement' ? w.settlements.get(s.id) : s.kind === 'civ' ? w.civs.get(s.id) : undefined
+  if (!x || x.endedTick < 0) return null
+  // The one that ended is named first, before those who inherit from it.
+  const tells = (e: HistoricalEvent): boolean => (s.kind === 'civ' ? /^civ_(collapsed|merged)$/.test(e.type) && e.civs[0] === s.id : /^settlement_(abandoned|destroyed)$/.test(e.type) && e.settlements[0] === s.id)
+  return { tick: x.endedTick, event: (events.findLast(tells) ?? w.history.recent.findLast(tells))?.id ?? 0 }
 }
 
 /** A settlement's name, or the kind of land. */

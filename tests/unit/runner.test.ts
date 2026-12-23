@@ -7,14 +7,16 @@ import { DEATH_CAUSES } from '../../src/sim/constants.ts'
 import { decodeWorld, encodeWorld } from '../../src/sim/persist/codec.ts'
 import { duplicateWorld, openBundle, packBundle } from '../../src/sim/persist/bundle.ts'
 import { validateWorld } from '../../src/sim/persist/validate.ts'
+import { packPeople, unpackPeople } from '../../src/sim/persist/people-block.ts'
 import { emitEvent, killPerson } from '../../src/sim/history/log.ts'
-import type { RunRecord, SnapshotInfo, WorldIndex, WorldManifest } from '../../src/sim/persist/layout.ts'
+import type { InterventionLine, RunRecord, SnapshotInfo, WorldIndex, WorldManifest } from '../../src/sim/persist/layout.ts'
 import type { CommandSpec, GodCommand, HistoricalEvent, PersonRecord, SimContext, World } from '../../src/sim/types.ts'
+import { createContext } from '../../src/sim/engine.ts'
 import type { Engine } from '../../src/runner/engine.ts'
 import { unpack, unpackJson, walk } from '../../src/runner/files.ts'
 import { thinHighlights } from '../../src/runner/history.ts'
 import { acquireLock, LockedError } from '../../src/runner/lock.ts'
-import { command, compact, exportWorld, importWorld, init, publish, restore, runCycle, snapshot, verify, type Env } from '../../src/runner/operations.ts'
+import { command, compact, exportWorld, importWorld, init, logLostRun, publish, restore, runCycle, snapshot, verify, type Env } from '../../src/runner/operations.ts'
 import { writeSummary } from '../../src/runner/report.ts'
 import { retainSnapshots } from '../../src/runner/storage.ts'
 
@@ -83,8 +85,12 @@ const index = (): WorldIndex => read('index.json')
 const dir = (): string => `worlds/${index().active}`
 const manifest = (): WorldManifest => read(`${dir()}/manifest.json`)
 const runs = (): RunRecord[] => read(`${dir()}/runs.json`)
-const blocks = <T>(kind: 'events' | 'people'): T[] => manifest()[kind].blocks.flatMap((b) => unpackJson<T[]>(fs.readFileSync(path.join(root, `${dir()}/${kind}/${b}.json.gz`))))
+const blocks = <T>(kind: 'events' | 'people'): T[] => manifest()[kind].blocks.flatMap((b) => {
+  const data = unpackJson<T[]>(fs.readFileSync(path.join(root, `${dir()}/${kind}/${b}.json.gz`)))
+  return kind === 'people' ? (unpackPeople(data) as T[]) : data
+})
 const current = (): World => decodeWorld(unpack(fs.readFileSync(path.join(root, dir(), 'current.aeon.gz'))))
+const ownerLog = (world: string): InterventionLine[] => fs.readFileSync(path.join(root, `worlds/${world}/interventions.jsonl`), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as InterventionLine)
 const damage = (rel: string): void => { const f = path.join(root, rel), b = fs.readFileSync(f); b[b.length >> 1]! ^= 0xff; fs.writeFileSync(f, b) }
 const contents = (skip: string[] = []): Record<string, string> => Object.fromEntries(walk(root).filter((f) => !skip.some((s) => f.path.endsWith(s))).map((f) => [f.path, fs.readFileSync(path.join(root, f.path), 'base64')]))
 const submit = (hours: number, ...commands: GodCommand[]): ReturnType<typeof command> => command(env(hours), { json: JSON.stringify({ v: 1, worldId: index().active, commands, note: 'why' }) })
@@ -262,6 +268,51 @@ describe('owner commands', () => {
     expect(Date.parse(manifest().clockAt) - T0).toBe(3 * HOUR)
     await sound()
   })
+  it('are named in the log of every world they changed, with their event; so are years asked for by hand', async () => {
+    const first = index().active
+    await submit(1, { kind: 'create_world', params: { name: 'Second Sun', seed: 'x' } }, { kind: 'save_snapshot', params: { label: 'Start' } }, { kind: 'restore_snapshot', params: { snapshot: 'Start' } })
+    const second = index().worlds.find((w) => w.name === 'Second Sun')!.id
+    await submit(1, { kind: 'rename_world', params: { world: second, name: 'Late Sun' } }, { kind: 'archive_world', params: { world: second, archived: true } })
+    await runCycle(env(1), { years: 10 })
+    expect(ownerLog(second).map((l) => [l.kind, l.by, l.note])).toEqual(['create_world', 'rename_world', 'archive_world'].map((k) => [k, 'tester', 'why']))
+    const log = ownerLog(first)
+    expect(log.map((l) => l.kind)).toEqual(['create_world', 'save_snapshot', 'restore_snapshot', 'rename_world', 'archive_world', 'advance_years'])
+    expect(log.at(-1)).toMatchObject({ by: 'tester', ok: true, params: { years: 10 }, result: expect.stringContaining('Simulated 10 years') as string })
+    const event = blocks<HistoricalEvent>('events').find((e) => e.id === log[2]!.event)!
+    expect([event.type, event.title]).toEqual(['intervention', expect.stringContaining('The world returned') as string])
+    expect(current().interventions.find((i) => i.command.kind === 'restore_snapshot')!.eventId).toBe(event.id)
+    // Time that passes by itself is nobody's act.
+    await cycle(6)
+    expect(ownerLog(first)).toHaveLength(log.length)
+    await sound()
+  })
+  it('create a world of the size that was asked for, since a seed grows another planet at another size', async () => {
+    for (const [size, level] of [['small', 4], ['medium', 5], ['full', 6]] as const) {
+      await submit(1, { kind: 'create_world', params: { name: `Size ${size}`, seed: 'x', size, activate: true } })
+      expect([current().meta.name, current().config.gridLevel]).toEqual([`Size ${size}`, level])
+    }
+  })
+  it('refuse a workflow note that could not go into the public log', async () => {
+    const send = (note: string): ReturnType<typeof command> => command(env(1), { json: JSON.stringify({ v: 1, worldId: index().active, commands: [{ kind: 'rain', params: { amount: 1 } }], note: '' }), note })
+    await expect(send('x'.repeat(501))).rejects.toThrow('nothing was changed. The note of the workflow is longer than 500')
+    await expect(send('a\u202Eb')).rejects.toThrow('control or invisible')
+    await send('- too wet')
+    expect(ownerLog(index().active).at(-1)!.note).toBe('- too wet')
+  })
+  it('share one time limit, and what does not fit into it is owed', async () => {
+    const quick = fake(), pause = new Int32Array(new SharedArrayBuffer(4))
+    const engine = fake({ advance: (w, n, o = {}) => quick.advance(w, n, { ...o, onTick: (x) => { Atomics.wait(pause, 0, 0, 5); return o.onTick?.(x) } }) })
+    const start = manifest().tick, more = { kind: 'advance_years', params: { years: 100 } }
+    const began = performance.now()
+    const { run } = await command(env(0, { engine: () => engine }), { json: JSON.stringify({ v: 1, worldId: index().active, commands: [more, more, more, { kind: 'rain', params: { amount: 3 } }], note: '' }), seconds: 1 })
+    expect(performance.now() - began).toBeLessThan(2500)
+    expect(run.commands).toBe(4)
+    const done = manifest().tick - start
+    expect(done).toBeLessThan(1200)
+    expect(current().rules.rainfall).toBe(3)
+    // 100 ticks make a cycle of three hours: the clock was set back by everything that is still missing.
+    expect(T0 - Date.parse(manifest().clockAt)).toBeCloseTo(((1200 - done) / 100) * 3 * HOUR, -1)
+  })
   it('manage several worlds, of which only the active one ages', async () => {
     const first = index().active
     await submit(1, { kind: 'create_world', params: { name: 'Second Sun', seed: 'x' } }, { kind: 'duplicate_world', params: { name: 'Twin' } }, { kind: 'archive_world', params: { world: first } })
@@ -279,27 +330,107 @@ describe('owner commands', () => {
 })
 
 describe('restoring', () => {
+  /** Everything the files say about the past, to compare one moment with another. */
+  const story = (): { events: HistoricalEvent[]; people: PersonRecord[]; major: HistoricalEvent[] } => ({
+    events: blocks<HistoricalEvent>('events'), people: blocks<PersonRecord>('people'), major: unpackJson<HistoricalEvent[]>(fs.readFileSync(path.join(root, dir(), 'highlights.json.gz'))),
+  })
+  /** The same past, followed by the event that reports the return. */
+  const expectPast = (was: ReturnType<typeof story>): void => {
+    const now = story(), returned = now.events.pop()!
+    expect(returned.title).toContain('The world returned')
+    expect(now.events).toEqual(was.events)
+    expect(now.people).toEqual(was.people)
+    expect(now.major.filter((e) => e.id !== returned.id)).toEqual(was.major)
+  }
+  const backups = (): SnapshotInfo[] => manifest().snapshots.filter((s) => s.kind === 'backup')
+  const archives = (): string[] => [...new Set(walk(path.join(root, dir(), 'archive')).map((f) => f.path.split('/')[0]!))]
+
   it('returns to a snapshot without mixing two pasts, and can itself be undone', async () => {
     for (const h of [3, 6]) await cycle(h)
     await snapshot(env(6), 'Midway')
-    const mid = { tick: manifest().tick, next: manifest().events.nextId, dead: blocks('people').length }
+    const mid = { tick: manifest().tick, next: manifest().events.nextId, story: story() }
     for (const h of [9, 12]) await cycle(h)
-    const end = { tick: manifest().tick, next: manifest().events.nextId }
+    await snapshot(env(12), 'Harvest')
+    const end = { tick: manifest().tick, next: manifest().events.nextId, story: story() }
     await restore(env(12), 'midway')
     expect(manifest().tick).toBe(mid.tick)
-    expect(blocks('people')).toHaveLength(mid.dead)
-    const last = blocks<HistoricalEvent>('events').at(-1)!
-    expect([last.id, last.type]).toEqual([mid.next, 'intervention'])
-    const archive = walk(path.join(root, dir(), 'archive')).filter((f) => f.path.endsWith('events.json.gz'))
-    expect(unpackJson<unknown[]>(fs.readFileSync(path.join(root, dir(), 'archive', archive[0]!.path)))).toHaveLength(end.next - mid.next)
-    await cycle(15)
-    const ids = blocks<HistoricalEvent>('events').map((e) => e.id)
-    expect(new Set(ids).size).toBe(ids.length)
+    expectPast(mid.story)
+    expect(blocks<HistoricalEvent>('events').at(-1)!.id).toBe(mid.next)
+    expect(manifest().snapshots.map((s) => [s.label, s.past?.fromEventId])).toEqual([
+      ['Genesis', undefined], ['Year 125', undefined], ['Year 150', undefined], ['Midway', undefined], ['Harvest (earlier timeline)', mid.next], ['Before returning to year 150', mid.next],
+    ])
+    const archived = unpackJson<HistoricalEvent[]>(fs.readFileSync(path.join(root, dir(), 'archive', archives()[0]!, 'events.json.gz')))
+    expect(archived.filter((e) => e.id >= mid.next)).toHaveLength(end.next - mid.next)
     await sound()
-    // The state that was left is kept as a backup.
-    await restore(env(15), manifest().snapshots.find((s) => s.kind === 'backup')!.file)
+
+    // Another timeline goes on from there and reuses the numbers of the events that were taken out.
+    await cycle(15)
+    const other = { tick: manifest().tick, story: story() }
+    expect(new Set(other.story.events.map((e) => e.id)).size).toBe(other.story.events.length)
+    expect(other.story.events.some((e) => e.id >= mid.next && e.id < end.next && e.title !== end.story.events[e.id - 1]!.title)).toBe(true)
+    await sound()
+
+    // The state that was left is kept as a backup, with the history that led to it.
+    const { run } = await restore(env(15), backups()[0]!.file)
+    expect(run).toMatchObject({ status: 'ok', problems: [] })
     expect(manifest().tick).toBe(end.tick)
-    await expect(restore(env(15), 'never made')).rejects.toThrow('No snapshot matches')
+    expectPast(end.story)
+    expect(manifest().snapshots.find((s) => s.label.startsWith('Harvest'))).toMatchObject({ label: 'Harvest', nextEventId: end.next })
+    expect(manifest().snapshots.find((s) => s.label === 'Harvest')!.past).toBeUndefined()
+    expect(archives()).toHaveLength(1)
+    await sound()
+    // And so is the second timeline: every return can be undone.
+    await restore(env(15), backups().at(-1)!.file)
+    expect(manifest().tick).toBe(other.tick)
+    expectPast(other.story)
+    await cycle(18)
+    await sound()
+    await expect(restore(env(18), 'never made')).rejects.toThrow('No snapshot matches')
+  })
+  it('finds the way through several timelines that branch off each other, even at the same moment', async () => {
+    await cycle(3)
+    await submit(3, { kind: 'save_snapshot', params: { label: 'Fork' } }, { kind: 'rain', params: { amount: 0.5 } }, { kind: 'save_snapshot', params: { label: 'Dry' } })
+    await cycle(6)
+    const a = story()
+    // Two returns in one submission, both to the same year: "Dry" has one event more than "Fork".
+    await submit(6, { kind: 'restore_snapshot', params: { snapshot: 'Dry' } }, { kind: 'restore_snapshot', params: { snapshot: 'Fork' } })
+    expect(archives()).toHaveLength(2)
+    expect(manifest().snapshots.find((s) => s.label.startsWith('Dry'))!.past).toBeDefined()
+    await cycle(9)
+    const b = story()
+    const endOfA = backups().find((x) => x.label.startsWith('Before returning'))!
+    await restore(env(9), 'fork')
+    const endOfB = backups().at(-1)!
+    await cycle(12)
+    const c = story()
+    await restore(env(12), endOfA.file)
+    const endOfC = backups().at(-1)!
+    expectPast(a)
+    await restore(env(12), endOfB.file)
+    expectPast(b)
+    await restore(env(12), endOfC.file)
+    expectPast(c)
+    await sound()
+    // The manifest is lost: which snapshot belongs to which past is still known.
+    fs.rmSync(path.join(root, dir(), 'manifest.json'))
+    await cycle(15)
+    await restore(env(15), endOfA.file)
+    expectPast(a)
+    await sound()
+  })
+  it('says what cannot come back when the archive is gone, and never fills the gap with another timeline', async () => {
+    for (const h of [3, 6, 9]) await cycle(h)
+    const end = { tick: manifest().tick, next: manifest().events.nextId }, last = blocks<HistoricalEvent>('events')
+    await restore(env(9), '125')
+    await cycle(12)
+    fs.rmSync(path.join(root, dir(), 'archive'), { recursive: true })
+    const { run } = await restore(env(12), backups()[0]!.file)
+    const fromEventId = manifest().lost![0]!.from
+    expect(run.problems.join()).toMatch(/Events \d+ to [\d,]+ of this timeline .* are lost: their archive .* is missing/)
+    expect(manifest().tick).toBe(end.tick)
+    expect(blocks<HistoricalEvent>('events').slice(0, -1).map((e) => e.id)).toEqual(last.filter((e) => e.id < fromEventId).map((e) => e.id))
+    expect(manifest().storage.notes.join()).toContain('were lost or are incomplete')
+    expect(await verify(env(12), true)).toMatchObject({ errors: [], lost: [expect.stringContaining(` to ${(end.next - 1).toLocaleString('en')} were lost`) as string] })
   })
 })
 
@@ -340,8 +471,12 @@ describe('moving worlds around', () => {
     for (const h of [3, 6]) await cycle(h)
     const file = path.join(root, '..', `${path.basename(root)}.bundle`), site = `${root}-site`, summary = `${root}-summary.md`
     try {
+      await submit(6, { kind: 'rain', params: { amount: 1.5 } })
+      const log = ownerLog(index().active)
       await exportWorld(env(6), file)
       const { manifest: copy } = await importWorld(env(7), file, { name: 'Copy', activate: true })
+      expect(log.at(-1)!.note).toBe('why')
+      expect(ownerLog(copy!.worldId)).toEqual([...log, expect.objectContaining({ kind: 'import_world' })])
       expect(index().active).toBe(copy!.worldId)
       expect(index().worlds).toHaveLength(2)
       expect(blocks<HistoricalEvent>('events')).toHaveLength(copy!.events.nextId - 1)
@@ -360,5 +495,279 @@ describe('moving worlds around', () => {
       writeSummary('Run', outcome.run, outcome.manifest, summary)
       expect(fs.readFileSync(summary, 'utf8')).toContain('| Result | Recovered from damaged files |')
     } finally { for (const f of [file, site, summary]) fs.rmSync(f, { recursive: true, force: true }) }
+  })
+})
+
+describe('a season the simulation cannot compute', () => {
+  /** Fails while the season `at` is computed, by an error or by people out of thin air, unless chance has taken `turns` other courses. */
+  const cursed = (at: number, turns: number, how: 'throws' | 'breaks'): Engine => {
+    const whole = fake()
+    return fake({
+      advance(w, ticks, o = {}) {
+        for (let i = 0; i < ticks; i++) {
+          if (w.tick + 1 === at && (w.meta.detour ?? 0) < turns) {
+            if (how === 'throws') { w.tick++; throw new Error('No road leads from here') }
+            w.ledger.births += 5
+          }
+          whole.advance(w, 1)
+          if (o.onTick?.(w) === false) return i + 1
+        }
+        return ticks
+      },
+    })
+  }
+  it('is passed on another course, which is saved with the world, told in the run log and leaves no gap in history', async () => {
+    const start = manifest().tick
+    for (const [how, turns, why] of [['throws', 1, 'No road leads from here'], ['breaks', 2, 'failed its consistency check']] as const) {
+      fs.rmSync(root, { recursive: true })
+      await init(env(0), { seed: 'river', name: 'Oru' })
+      const { run } = await cycle(3, { engine: () => cursed(start + 71, turns, how) })
+      expect([run.status, run.toTick - run.fromTick, run.births, run.deaths]).toEqual(['ok', 100, 25, 25])
+      expect(run.problems).toHaveLength(turns)
+      expect(run.problems[0]).toContain(`(${how === 'throws' ? why : `The world ${why}`}`)
+      expect(run.problems[0]).toMatch(/Chance takes another course from year 117$/)
+      expect(current().meta.detour).toBe(turns)
+      await cycle(6)
+      const events = blocks<HistoricalEvent>('events')
+      expect(events.map((e) => e.id)).toEqual(Array.from({ length: manifest().events.nextId - 1 }, (_, i) => i + 1))
+      // What was led to after going back still reaches the saved events.
+      for (const e of events) for (const c of e.causes) expect(events[c - 1]!.consequences).toContain(`Led to event ${e.id - 1}`)
+      expect(blocks('people')).toHaveLength(50)
+      await sound()
+    }
+  })
+  it('stops the world just before it when no other course helps, and fails only when nothing at all could be done', async () => {
+    const start = manifest().tick, engine = (): Engine => cursed(start + 71, 99, 'breaks')
+    const { run } = await cycle(3, { engine })
+    expect([run.status, run.toTick - run.fromTick]).toEqual(['partial', 70])
+    expect(run.problems.join()).toContain('17.5 years of the 25 years due before the simulation failed')
+    expect(current().meta.detour).toBeUndefined()
+    await sound()
+    await expect(cycle(6, { engine })).rejects.toThrow('was not saved')
+    expect(manifest().tick - start).toBe(70)
+  })
+  it('gives chance another course only from there on', () => {
+    const w = bareWorld({ seed: 'river', size: 14, level: 3 }), draw = (): number => createContext(w).rng('weather').next()
+    const usual = draw()
+    w.meta.detour = 1
+    expect(draw()).not.toBe(usual)
+    expect(draw()).toBe(draw())
+    w.meta.detour = 0
+    expect(draw()).toBe(usual)
+  })
+})
+
+describe('repeated and failed runs', () => {
+  it('apply a submission once, however often it arrives', async () => {
+    const json = JSON.stringify({ v: 1, worldId: index().active, commands: [{ kind: 'advance_years', params: { years: 5 } }], note: '' }), from = manifest().tick
+    const send = (request: string): ReturnType<typeof command> => command(env(0, { request }), { json })
+    expect((await send('71')).saved).toBe(true)
+    expect((await send('71')).saved).toBe(false)
+    expect(manifest().tick - from).toBe(20)
+    await send('72')
+    await runCycle(env(0, { request: '73' }), { years: 5 })
+    expect((await runCycle(env(0, { request: '73' }), { years: 5 })).saved).toBe(false)
+    expect(manifest().tick - from).toBe(60)
+    await expect(runCycle(env(0), { years: 401 })).rejects.toThrow('at most 400 years')
+  })
+  it('share one time limit between all commands of a submission, and say what is left', async () => {
+    const pause = new Int32Array(new SharedArrayBuffer(4)), quick = fake()
+    const slow = fake({ advance: (w, n, o = {}) => quick.advance(w, n, { ...o, onTick: (x) => { Atomics.wait(pause, 0, 0, 5); return o.onTick?.(x) } }) })
+    const commands = Array.from({ length: 3 }, () => ({ kind: 'advance_years', params: { years: 100 } }))
+    const { run } = await command(env(0, { engine: () => slow }), { json: JSON.stringify({ v: 1, worldId: index().active, commands, note: '' }), seconds: 0.3 })
+    expect(run.simSeconds).toBeLessThan(0.6)
+    expect(run.status).toBe('partial')
+    expect(run.problems.join()).toMatch(/the other .* years are left for the next runs/)
+    expect(Date.parse(manifest().clockAt)).toBeLessThan(T0 - 30 * HOUR)
+  })
+  it('that failed in every attempt are in the run log, with the reason of an attempt that was repeated', async () => {
+    await cycle(3)
+    const state = contents(['runs.json'])
+    logLostRun(env(6), { trigger: 'schedule', reason: 'GitHub could not be reached', startedAt: new Date(T0 + 5 * HOUR) })
+    expect(contents(['runs.json'])).toEqual(state)
+    expect(runs().at(-1)).toMatchObject({ status: 'failed', trigger: 'schedule', error: 'GitHub could not be reached', startedAt: '2026-03-01T05:00:00.000Z', finishedAt: '2026-03-01T06:00:00.000Z', fromTick: manifest().tick })
+    expect(() => logLostRun(env(6, { world: 'nowhere' }), { trigger: 'command', reason: '' })).toThrow('There is no world "nowhere"')
+    const { run } = await cycle(6, { afterFailure: 'Too slow' })
+    expect([run.status, run.problems]).toEqual(['ok', ['An earlier attempt failed and this one started over: Too slow']])
+  })
+})
+
+describe('damaged history', () => {
+  const at = (rel: string): string => path.join(root, dir(), rel)
+  const cut = (rel: string): Buffer => { const whole = fs.readFileSync(at(rel)); fs.writeFileSync(at(rel), whole.subarray(0, whole.length >> 1)); return whole }
+  /** Long enough for several blocks of events: 400 years a run, about 2.8 events a season. */
+  const age = async (): Promise<void> => { for (let i = 0; i < 2; i++) await cycle(400) }
+  const kept = (): string[] => walk(path.join(root, 'quarantine')).map((f) => f.path)
+
+  it('does not stop the world: what is missing or unreadable is named, kept, partly put back and remembered', async () => {
+    await age()
+    const before = blocks<HistoricalEvent>('events'), dead = blocks<PersonRecord>('people'), { nextId } = manifest().events
+    expect(manifest().events.blocks).toEqual([0, 1, 2])
+    fs.rmSync(at('events/1.json.gz'))
+    const bytes = [cut('events/2.json.gz'), cut('people/0.json.gz')].map((b) => b.subarray(0, b.length >> 1))
+    const damaged = await verify(env(400), true)
+    expect(damaged.errors.join()).toMatch(/events block 1 is missing.*events\/2\.json\.gz cannot be read \(unexpected end of file\).*people\/0\.json\.gz cannot be read/)
+    expect(kept()).toEqual([])
+
+    const { run } = await runCycle(env(400), { years: 5 })
+    expect(run.status).toBe('recovered')
+    const said = run.problems.join('\n')
+    expect(said).toMatch(/events\/1\.json\.gz with events 2,048 to 4,095 is missing\. [\d,]+ of them were put back/)
+    expect(said).toMatch(/events\/2\.json\.gz with events 4,096 to [\d,]+ is damaged: unexpected end of file \(kept as quarantine\/.*-events-2\.json\.gz\)/)
+    expect(said).toMatch(/people\/0\.json\.gz with the records of the dead among people 1 to \d+ is damaged.*What it held is lost/)
+    for (const b of bytes) expect(kept().some((f) => fs.readFileSync(path.join(root, 'quarantine', f)).equals(b))).toBe(true)
+    // Major events come from the highlights, lesser ones from the memory of the snapshots taken since. None is made up.
+    const after = new Map(blocks<HistoricalEvent>('events').map((e) => [e.id, e]))
+    for (const e of before) {
+      const now = after.get(e.id)
+      if (e.id < 2048 || e.importance >= 3) expect(now?.title, `event ${e.id}`).toBe(e.title)
+      if (now) expect([now.tick, now.title]).toEqual([e.tick, e.title])
+    }
+    expect(before.filter((e) => e.id >= 2048 && after.has(e.id)).length).toBeGreaterThan(300)
+    expect(blocks<PersonRecord>('people').length).toBeLessThan(dead.length)
+    expect(manifest().lost!.map((x) => [x.kind, x.from, x.to])).toEqual([['events', 2048, 4095], ['events', 4096, nextId - 1], ['people', 1, expect.any(Number) as number]])
+
+    // Later runs go on normally, but the loss stays on record.
+    const next = await runCycle(env(400), { years: 5 })
+    expect([next.run.status, next.run.problems]).toEqual(['ok', []])
+    expect(next.manifest!.storage.notes.filter((n) => n.includes('were lost or are incomplete'))).toHaveLength(3)
+    const report = await verify(env(400), true)
+    expect([report.errors, report.lost.length]).toEqual([[], 3])
+  })
+  it('is found by upkeep and export too, and the list of major events is put together again', async () => {
+    await age()
+    const major = unpackJson<HistoricalEvent[]>(fs.readFileSync(at('highlights.json.gz')))
+    cut('highlights.json.gz')
+    cut('events/0.json.gz')
+    const { run } = await compact(env(400))
+    expect(run.status).toBe('recovered')
+    expect(runs().at(-1)!.status).toBe('recovered')
+    expect(run.problems.join()).toContain('events/0.json.gz with events 1 to 2,047 is damaged')
+    await cycle(403)
+    const now = unpackJson<HistoricalEvent[]>(fs.readFileSync(at('highlights.json.gz')))
+    // Block 0 and the highlights were damaged at once: only the memory of the snapshots is left of that time.
+    expect(now.filter((e) => e.id >= 2048).map((e) => e.id)).toEqual(expect.arrayContaining(major.filter((e) => e.id >= 2048).map((e) => e.id)))
+    fs.rmSync(at('highlights.json.gz'))
+    expect((await cycle(406)).run.problems.join()).toMatch(/list of major events was missing\. It was put together again from the event files and has \d+ entries/)
+    expect(unpackJson<HistoricalEvent[]>(fs.readFileSync(at('highlights.json.gz'))).slice(0, now.length)).toEqual(now)
+  })
+  it('of the runner itself is kept and reported: run log, bookkeeping, manifest and index', async () => {
+    await cycle(3)
+    const files = ['runs.json', 'runner.json'].map((f) => `${dir()}/${f}`)
+    for (const f of files) fs.writeFileSync(path.join(root, f), '[{"id":')
+    expect((await verify(env(3))).errors).toHaveLength(2)
+    const failing = fake({ advance: () => { throw new Error('No season today') } })
+    await expect(cycle(6, { engine: () => failing })).rejects.toThrow('No season today')
+    expect(fs.readFileSync(path.join(root, files[0]!), 'utf8')).toBe('[{"id":')
+    const { run } = await cycle(6)
+    expect(run.status).toBe('recovered')
+    expect(run.problems.join()).toMatch(/runner\.json of .* is unreadable \(kept as quarantine.*runs\.json of .* is unreadable \(kept as quarantine/)
+    expect(runs()).toHaveLength(1)
+    // The index comes back from the manifests, and a manifest from the files of its world.
+    const whole = fs.readFileSync(path.join(root, 'index.json')), home = dir(), { tick, snapshots } = manifest()
+    fs.writeFileSync(path.join(root, 'index.json'), '{"worlds"')
+    const second = await cycle(9)
+    expect([second.run.status, index().active, manifest().tick]).toEqual(['recovered', path.basename(home), tick + 100])
+    expect(second.run.problems.join()).toMatch(/index\.json was unreadable \(kept as quarantine\/index\/.*Its world is active/)
+    fs.writeFileSync(path.join(root, 'index.json'), whole)
+    fs.writeFileSync(at('manifest.json'), 'gone')
+    const third = await cycle(12)
+    expect(third.run.problems.join()).toMatch(/manifest of .* was unreadable \(kept as quarantine\/.*manifest\.json\) and has been rebuilt/)
+    expect(manifest().tick).toBe(tick + 200)
+    expect(manifest().snapshots.length).toBeGreaterThan(snapshots.length)
+    expect(kept().map((f) => path.basename(f).replace(/^\w+-/, '')).sort()).toEqual(['index.json', 'manifest.json', 'runner.json', 'runs.json'])
+    await sound()
+  })
+  it('makes an export say that it is incomplete', async () => {
+    for (const h of [3, 6]) await cycle(h)
+    const file = `${root}.bundle`
+    try {
+      expect(await exportWorld(env(6), file)).toMatchObject({ complete: true, problems: [], tick: manifest().tick, expectedTick: manifest().tick })
+      cut('current.aeon.gz')
+      const old = await exportWorld(env(6), file)
+      expect(old).toMatchObject({ complete: false, tick: manifest().tick - 100, expectedTick: manifest().tick })
+      expect(old.problems.join()).toContain('Continued from the previous state')
+      await cycle(9)
+      cut('events/0.json.gz')
+      expect(await exportWorld(env(9), file)).toMatchObject({ complete: false, tick: manifest().tick, problems: [expect.stringContaining('events/0.json.gz')] as string[] })
+      // Exporting changes nothing: the next run finds the damage again and repairs it.
+      expect((await cycle(12)).run.problems.join()).toContain('events/0.json.gz')
+    } finally { fs.rmSync(file, { force: true }) }
+  })
+})
+
+describe('what storage upkeep keeps', () => {
+  it('the events behind notable ones and those the world points to, however old and small', async () => {
+    const quiet = fake()
+    // Every 200 seasons a small event leads to another small one, and that to a notable one.
+    const engine = fake({
+      advance(w, ticks, o = {}) {
+        for (let i = 0; i < ticks; i++) {
+          quiet.advance(w, 1)
+          if (w.tick % 200 === 100) {
+            const [first, second] = ['Spark', 'Smoke'].map((title, k) => [title, k] as const).reduce<number[]>((ids, [title]) => [...ids, emitEvent(w, { type: 'festival', importance: title === 'Spark' ? 0 : 1, title, description: title, cause: 'Embers', causes: ids.slice(-1) })], [])
+            void first
+            emitEvent(w, { type: 'wildfire', importance: 2, title: 'Fire', description: 'Fire.', cause: 'Smoke', causes: [second!] })
+          }
+          if (o.onTick?.(w) === false) return i + 1
+        }
+        return ticks
+      },
+    })
+    const run = (hours: number): ReturnType<typeof cycle> => cycle(hours, { engine: () => engine })
+    for (let i = 0; i < 3; i++) await run(400)
+    const all = blocks<HistoricalEvent>('events')
+    await compact(env(400), 'critical')
+    const events = new Map(blocks<HistoricalEvent>('events').map((e) => [e.id, e])), old = current().tick - 700 * 4
+    const gone = all.filter((e) => !events.has(e.id))
+    expect(gone.length).toBeGreaterThan(500)
+    expect(gone.filter((e) => ['Spark', 'Smoke', 'Fire'].includes(e.title))).toEqual([])
+    const fires = [...events.values()].filter((e) => e.title === 'Fire' && e.tick < old)
+    expect(fires.length).toBeGreaterThan(3)
+    for (const f of fires) expect(events.get(events.get(f.causes[0]!)!.causes[0]!)!.title).toBe('Spark')
+    // Notable events have small causes of their own in this world too; none of them points into nothing.
+    for (const e of events.values()) if (e.importance >= 2) for (const c of e.causes) expect(events.has(c)).toBe(true)
+  })
+  it('everyone who ever lived: old records lose their inner detail and are packed, not deleted', async () => {
+    // Ids start high, so that the first block of people closes early.
+    fs.rmSync(root, { recursive: true })
+    const plain = fake(), engine = (): Engine => fake({ create: (o) => { const w = plain.create(o); w.people.nextId = 4000; return w } })
+    await init(env(0, { engine }), { seed: 'river', name: 'Oru' })
+    for (let i = 0; i < 4; i++) await cycle(400)
+    const before = blocks<PersonRecord>('people'), size = fs.statSync(path.join(root, dir(), 'people/0.json.gz')).size
+    expect(manifest().people.blocks).toEqual([0, 1])
+    const { manifest: m } = await compact(env(400), 'critical')
+    expect(m!.storage.notes.join()).toMatch(/Reduced \d+ records .* to name, life and family, without their traits, skills and memories/)
+    // Everything but the inner detail is still there, for families above all.
+    const inner = { traits: [], personality: [], skills: [], memories: [] }
+    expect(blocks<PersonRecord>('people')).toEqual(before.map((p) => (p.id < 4096 && p.fame < 1 ? { ...p, ...inner } : p)))
+    expect(fs.statSync(path.join(root, dir(), 'people/0.json.gz')).size).toBeLessThan(size / 2)
+    await sound()
+    // Only what cannot be published at all any more is given up, and that is said for good.
+    const last = await compact(env(400, { budget: 20_000 }), 'critical')
+    expect(last.manifest!.storage.notes.join()).toMatch(/Removed \d+ records of ordinary people who died over 1,000 years ago because the data was over budget/)
+  })
+  it('packs records without loss and refuses what it does not understand', () => {
+    const w = bareWorld({ seed: 'river', size: 14, level: 3 })
+    for (const r of [0, 3, 4, 9]) killPerson({ w } as SimContext, r, DEATH_CAUSES[0])
+    const dead = w.history.pendingDead.sort((a, b) => a.id - b.id), bare = dead.map((p, i) => (i === 1 ? p : { ...p, traits: [], personality: [], skills: [], memories: [] }))
+    expect(packPeople(dead)).toBe(dead)
+    const packed = packPeople(bare)
+    expect(Array.isArray(packed)).toBe(false)
+    expect(packed).toMatchObject({ rest: [dead[1]] })
+    expect(unpackPeople(JSON.parse(JSON.stringify(packed)))).toEqual(bare)
+    expect(() => unpackPeople({ v: 2 })).toThrow('not a list of people')
+    const short = JSON.parse(JSON.stringify(packed)) as { columns: Record<string, unknown[]> }
+    short.columns['mother']!.pop()
+    expect(() => unpackPeople(short)).toThrow('its column "mother" does not have 3 entries')
+  })
+})
+
+describe('worlds and seeds', () => {
+  it('refuses a second world from a seed that is in use, and points to the copy command', async () => {
+    const { run } = await submit(1, { kind: 'create_world', params: { name: 'Again', seed: ' river ' } }, { kind: 'duplicate_world', params: { name: 'Twin' } })
+    expect(run).toMatchObject({ status: 'partial', problems: [expect.stringMatching(/Oru \(oru-\w+\) already has the seed "river".*duplicate_world/)] as string[] })
+    expect(index().worlds.map((w) => w.name)).toEqual(['Oru', 'Twin'])
+    await expect(init(env(2), { seed: 'river' })).rejects.toThrow('already has the seed')
   })
 })

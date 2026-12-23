@@ -5,6 +5,9 @@ on:
   schedule:
     # Every three hours. Minute 17 avoids the start of the hour, when GitHub delays schedules most.
     - cron: '17 */3 * * *'
+  # The first push to main creates the world, so a new repository needs no further start. Later pushes end at once.
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       years:
@@ -41,30 +44,48 @@ jobs:
       contents: write
     outputs:
       reason: ${{ steps.run.outputs.reason }}
+      # "yes" when there was nothing to do: a push, and the world exists already.
+      idle: ${{ steps.run.outputs.idle }}
+      # "yes" when the person or the values in the form were turned away. The world itself is fine.
+      refused: ${{ steps.who.outputs.refused || steps.run.outputs.refused }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
           persist-credentials: false
+      - id: who
+        name: Check who is asking
+        if: github.event_name == 'workflow_dispatch'
+        run: bash scripts/ci/authorise.sh
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+          ADMINS: ${{ vars.AEON_ADMINS }}
       # The runner has no dependencies, so there is nothing to install here.
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           package-manager-cache: false
+      # Shorter than the limit of the job: a step that takes too long fails and is reported, a job only counts as cancelled.
       - id: run
         run: bash scripts/ci/simulate.sh
+        timeout-minutes: 80
         env:
           GH_TOKEN: ${{ github.token }}
-          TRIGGER: ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }}
+          TRIGGER: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
           YEARS: ${{ inputs.years }}
           SEED: ${{ inputs.seed }}
           WORLD_NAME: ${{ inputs.world_name }}
           BURN_IN: ${{ inputs.burn_in }}
 
   # Pushes made with the workflow's own token never start other workflows, so the site is deployed from here.
+  # A failed run is published too, because it is listed in the public run log.
   site:
     name: Website
     needs: world
+    if: ${{ !cancelled() && needs.world.outputs.idle != 'yes' && needs.world.outputs.refused != 'yes' }}
     permissions:
       contents: read
       pages: write
@@ -74,7 +95,7 @@ jobs:
   report:
     name: Report
     needs: [world, site]
-    if: always()
+    if: ${{ always() && needs.world.outputs.idle != 'yes' && needs.world.outputs.refused != 'yes' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -83,7 +104,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
           persist-credentials: false
           sparse-checkout: scripts/ci
       - run: bash scripts/ci/incident.sh
@@ -94,3 +115,8 @@ jobs:
           SITE_RESULT: ${{ needs.site.result }}
           REASON: ${{ needs.world.outputs.reason }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      - run: bash scripts/ci/repo-size.sh
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

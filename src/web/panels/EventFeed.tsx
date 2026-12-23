@@ -5,6 +5,7 @@ import type { World } from '../../sim/types.ts'
 import { actions, useStore } from '../state/store.ts'
 import { loadEvents } from '../state/data.ts'
 import { Button, Empty, Field } from '../ui/kit.tsx'
+import { nameOf } from '../shell/entity.ts'
 import { FAMILIES, FamilyMark, IMPORTANCE, familyLabel, familyOf } from './timeline/kinds.tsx'
 import type { EventFamily } from './timeline/kinds.tsx'
 import { cellOf, coverageStart, eventsShown, feedRows, placeOf, rowAt, rowOffsets } from './timeline/feedModel.ts'
@@ -25,14 +26,16 @@ function Feed({ world }: { world: World }) {
   const loaded = useStore((s) => s.events)
   const manifest = useStore((s) => s.manifest)
   const selection = useStore((s) => s.selection)
-  const [family, setFamily] = useState<EventFamily | 'all'>('all')
+  const follow = useStore((s) => s.follow)
+  const [show, setShow] = useState<EventFamily | 'all' | 'followed'>('all')
+  const about = show === 'followed' ? follow : null, family = show === 'followed' ? 'all' : show
   const [chosen, setChosen] = useState<number | null>(null)
-  // Births and deaths are mostly routine, so that filter starts one level lower.
-  const least = chosen ?? (family === 'life' ? 0 : 1)
+  // Births and deaths are mostly routine, so that filter starts one level lower. So does the life of one person.
+  const least = chosen ?? (family === 'life' || about?.kind === 'person' ? 0 : 1)
   const open = selection?.kind === 'event' ? selection.id : 0
 
   const events = useDeferredValue(useMemo(() => eventsShown(world, loaded), [world, rev, loaded]))
-  const rows = useMemo(() => feedRows(events, family, least), [events, family, least])
+  const rows = useMemo(() => feedRows(events, family, least, about), [events, family, least, about?.kind, about?.id])
   const tops = useMemo(() => rowOffsets(rows, open), [rows, open])
   const newest = events.at(-1)?.id ?? 0
 
@@ -159,8 +162,9 @@ function Feed({ world }: { world: World }) {
     <section className="feed" aria-label="Events">
       <div className="feed-filters">
         <Field label="Show">
-          <select value={family} onChange={(e) => filter(() => setFamily(e.target.value as EventFamily | 'all'))}>
+          <select value={about ? 'followed' : family} onChange={(e) => filter(() => setShow(e.target.value as typeof show))}>
             <option value="all">All events</option>
+            {follow && <option value="followed">Only {nameOf(world, loaded, follow) ?? 'whom you follow'}</option>}
             {FAMILIES.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
           </select>
         </Field>
@@ -180,7 +184,7 @@ function Feed({ world }: { world: World }) {
         <div className="feed-list" ref={list} onScroll={measure} onKeyDown={onKeyDown} tabIndex={-1}
           onPointerEnter={() => { reading.current = true }} onPointerLeave={() => { reading.current = false; measure() }} onFocus={() => { reading.current = true }} onBlur={() => { reading.current = false }}>
           {rows.length === 0
-            ? <Empty>{events.length === 0 ? 'Nothing has been recorded in this world yet.' : 'None of the loaded events match these filters.'}</Empty>
+            ? <Empty>{events.length === 0 ? 'Nothing has been recorded in this world yet.' : about ? `None of the loaded events names ${nameOf(world, loaded, about) ?? 'whom you follow'}.` : 'None of the loaded events match these filters.'}</Empty>
             : <div style={{ height: tops[rows.length]! }}>{shown.map((r, k) => renderRow(r, first + k))}</div>}
         </div>
       </div>

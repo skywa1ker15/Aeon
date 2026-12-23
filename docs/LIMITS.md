@@ -9,15 +9,15 @@ As stated in GitHub's documentation in December 2026, for a public repository on
 
 | Limit | Value | What AEON does |
 |---|---|---|
-| Actions minutes | Free on standard runners | Eight runs a day, normally a few minutes each. A world with many people takes longer |
-| Length of a job | 6 hours | The simulation stops computing after 15 minutes and carries the rest over |
+| Actions minutes | Free on standard runners | Eight runs a day, normally a few minutes each. A world with many people takes longer. The **Calibrate** workflow is far heavier, but it only starts by hand or from a `claude/` branch |
+| Length of a job | 6 hours | The simulation stops computing after 15 minutes and carries the rest over. The commands of one submission share these 15 minutes |
 | Start of schedules | May be late, and may be skipped when GitHub is busy | Runs at minute 17, away from the busy start of the hour, and makes up for lost time |
 | Schedules without repository activity | Switched off after 60 days | Its data commits are activity; see [OPERATIONS.md](OPERATIONS.md#the-60-day-rule) |
 | Size of the website | 1 GB | Keeps its data below 700 MB. The build warns above 900 MB |
 | Website traffic | 100 GB a month (soft limit) | Compressed files, loaded as they are needed. Nothing slows or stops visitors; with very many of them GitHub may ask you to reduce traffic |
 | Publishing a website | 10 minutes at most | Tries a second time if it fails |
 | Size of a file | 100 MB | Splits history into blocks, and refuses to save a file above 95 MB |
-| Size of a repository | 10 GB; 1 GB is recommended for Pages | Replaces the history of the data branch with one commit about every 60 commits |
+| Size of a repository | 10 GB; 1 GB is recommended for Pages | Replaces the history of the data branch with one commit about every 60 commits. GitHub normally keeps the old versions all the same, so the repository may pass 10 GB after one or two years. Each run measures it and warns from 5 GB on; see [OPERATIONS.md](OPERATIONS.md#when-the-repository-grows-too-large) |
 | Text of a manual workflow | 65,535 characters | A submission of god commands may have 50 commands and 64 KB |
 
 **Private repositories:** a free account cannot publish Pages from them, and its Actions use is limited (an
@@ -64,6 +64,8 @@ website shows a finished state. What moves on the screen in that time is an illu
 **It is a website without a server.** Pages hands out files and nothing else. Visitors cannot talk to each
 other or change the shared world. AEON keeps no record of visitors; GitHub logs their addresses for its own
 security. Private worlds run on the visitor's own computer, at its speed, and are stored only in that browser.
+One that is open and not saved is written there by itself about once a minute and whenever it stands still, so
+that a closed page or a crash usually costs no more than the last minute.
 
 **There is no login, on purpose.** Whatever a static page knows, every visitor can read. A password check
 would run in the visitor's browser, where it can be skipped, and a key hidden in the page would be public. So

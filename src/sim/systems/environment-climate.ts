@@ -47,6 +47,12 @@ export function naturalCycle(w: World): number {
   const years = w.tick * DT, { cycleAmplitude, cyclePhase } = w.climate
   return cycleAmplitude * sin(TAU * cyclePhase) + 0.22 * sin(TAU * (years / 930 + phase('long wander'))) + 0.16 * sin(TAU * (years / 347 + phase('short wander')))
 }
+/** Sets the CO2 level from outside. How far it moved is booked as a share of its own, so that the warming it brings is never taken for a natural one. */
+export function imposeCo2(w: World, ppm: number): void {
+  const d = dynamicsOf(w)
+  d.imposed = (d.imposed ?? 0) + ppm - w.climate.co2
+  w.climate.co2 = ppm
+}
 /** Ice volume (1 = at worldgen) that a lasting temperature change would settle at. */
 export const settledIce = (warming: number): number => (warming < 0 ? 1 - 0.3 * warming : 1 / (1 + 0.25 * warming))
 
@@ -74,7 +80,7 @@ export function runClimate(ctx: SimContext): void {
   announceStage(ctx, d)
 }
 
-const greenhouse = (w: World): number => w.rules.climateSensitivity * log2(Math.max(50, w.climate.co2) / CO2_REFERENCE)
+const greenhouse = (w: World, sensitivity = w.rules.climateSensitivity): number => sensitivity * log2(Math.max(50, w.climate.co2) / CO2_REFERENCE)
 
 /** Sources against sinks. Forest growth is booked by growForest as it happens; what others cut or burnt is found once a year. */
 function updateCarbon(ctx: SimContext, d: Dynamics): void {
@@ -97,6 +103,11 @@ function updateCarbon(ctx: SimContext, d: Dynamics): void {
   // The sinks draw on every source alike, so each keeps its own fading share of today's excess.
   d.volcanoes += volcanoes - OUTGASSING * dt - d.volcanoes * share
   d.burning += burning - d.burning * share
+  if (d.imposed) {
+    // What growing forests have drawn from an imposed excess is gone from it too: the share never exceeds what is left in the air.
+    const left = climate.co2 - CO2_REFERENCE - d.volcanoes - d.burning - d.clearing, faded = d.imposed * (1 - share)
+    d.imposed = faded > 0 ? clamp(faded, 0, Math.max(0, left)) : clamp(faded, Math.min(0, left), 0)
+  }
   d.clearing = Math.max(0, d.clearing + clearing - d.clearing * share)
 }
 
@@ -120,7 +131,10 @@ export const lastShift = (w: World): number[] => {
   const e = w.history.landmarks.findLast((l) => l.type === 'climate_shift')
   return e ? [e.id] : []
 }
-const ruleChange = (w: World, rules: readonly string[]): number[] => {
+/** The value a rule had before the owner first changed it. */
+const originalOf = (w: World, rule: 'climateSensitivity' | 'geologicalActivity'): number => w.rules.overrides.find((x) => x.rule === rule)?.from ?? w.rules[rule]
+/** The owner's last change of any of these rules. */
+export const ruleChange = (w: World, rules: readonly string[]): number[] => {
   const o = w.rules.overrides.findLast((x) => rules.includes(x.rule))
   const id = o ? (w.interventions.find((i) => i.id === o.interventionId)?.eventId ?? 0) : 0
   return id ? [id] : []
@@ -128,15 +142,21 @@ const ruleChange = (w: World, rules: readonly string[]): number[] => {
 
 /** What pushes the global temperature in the given direction, strongest first. */
 export function climateDrivers(w: World, direction: 1 | -1): { warming: number; cause: string; causes: number[] }[] {
-  const { co2, dynamics: d } = w.climate
-  const gas = greenhouse(w), perPpm = Math.abs(co2 - CO2_REFERENCE) > 0.5 ? gas / (co2 - CO2_REFERENCE) : 0
-  const burning = (d?.burning ?? 0) * perPpm, clearing = (d?.clearing ?? 0) * perPpm, volcanoes = (d?.volcanoes ?? 0) * perPpm
+  const { co2, dynamics: d } = w.climate, { climateSensitivity } = w.rules, sensitivity = originalOf(w, 'climateSensitivity')
+  // What the CO2 is worth at the planet's own sensitivity; the owner answers for the difference.
+  const doublings = greenhouse(w, 1), gas = sensitivity * doublings, stretched = (climateSensitivity - sensitivity) * doublings
+  const perPpm = Math.abs(co2 - CO2_REFERENCE) > 0.5 ? gas / (co2 - CO2_REFERENCE) : 0
+  const burning = (d?.burning ?? 0) * perPpm, clearing = (d?.clearing ?? 0) * perPpm, volcanoes = (d?.volcanoes ?? 0) * perPpm, imposed = (d?.imposed ?? 0) * perPpm
+  const set = imposed ? w.interventions.findLast((i) => i.ok && i.command.kind === 'set_co2') : undefined
+  const stirred = w.rules.geologicalActivity > originalOf(w, 'geologicalActivity')
   const cycle = naturalCycle(w), level = `CO2 stands at ${Math.round(co2)} ppm`
   return [
     { warming: burning, cause: `Coal, oil and industry have added ${Math.round(d?.burning ?? 0)} ppm of CO2; ${level}`, causes: techEvent(w, 'coal_mining', 'steam_engine', 'factories', 'oil_refining') },
     { warming: clearing, cause: `Cleared and burnt forests have released ${Math.round(d?.clearing ?? 0)} ppm of CO2; ${level}`, causes: techEvent(w, 'agriculture') },
-    { warming: volcanoes, cause: `Volcanic gas has added ${Math.round(d?.volcanoes ?? 0)} ppm of CO2; ${level}`, causes: recentEvent(w, 'eruption') },
-    { warming: gas - burning - clearing - volcanoes, cause: `The natural CO2 level is ${co2 < CO2_REFERENCE ? 'low' : 'high'}: ${level}`, causes: [] },
+    { warming: volcanoes, cause: `Volcanic gas has added ${Math.round(d?.volcanoes ?? 0)} ppm of CO2${stirred ? ', more than before the owner raised geological activity' : ''}; ${level}`, causes: [...recentEvent(w, 'eruption'), ...(stirred ? ruleChange(w, ['geologicalActivity']) : [])] },
+    { warming: imposed, cause: `The owner set CO2 to ${Math.round(Number(set?.command.params['ppm'] ?? co2))} ppm, which still ${(d?.imposed ?? 0) < 0 ? 'takes away' : 'adds'} ${Math.round(Math.abs(d?.imposed ?? 0))} ppm; ${level}`, causes: set?.eventId ? [set.eventId] : [] },
+    { warming: stretched, cause: `The owner set climate sensitivity to ${climateSensitivity} °C per doubling of CO2 instead of ${sensitivity}, worth ${signed(stretched)} °C; ${level}`, causes: ruleChange(w, ['climateSensitivity']) },
+    { warming: gas - burning - clearing - volcanoes - imposed, cause: `The natural CO2 level is ${co2 < CO2_REFERENCE ? 'low' : 'high'}: ${level}`, causes: [] },
     { warming: cycle, cause: `The planet's slow natural climate cycle is in a ${cycle < 0 ? 'cold' : 'warm'} phase worth ${signed(cycle)} °C`, causes: [] },
     { warming: ruleForcing(w.rules).warming, cause: `The owner's changes to sunlight and temperature are worth ${signed(ruleForcing(w.rules).warming)} °C`, causes: ruleChange(w, ['temperatureOffset', 'solarConstant']) },
   ].filter((x) => x.warming * direction > 0.15).sort((a, b) => direction * (b.warming - a.warming))

@@ -202,6 +202,27 @@ describe('health: conditions and medicine', () => {
     expect(d.totalCases).toBe(total)
   })
 
+  it('ends where it was last seen, and closes the account of the whole wave', () => {
+    const link = (w: World): void => { w.tradeRoutes.create((id) => ({ id, from: 1, to: 2, path: [], volume: 900, goods: [], openedTick: 0, closedTick: -1, bySea: false, blockedBy: 0 })) }
+    let told = 0
+    for (let k = 0; k < 6; k++) {
+      const { w, d } = outbreak({ seed: `wave${k}`, size: 200, prepare: link })
+      d.reservoirSpecies = 0
+      let reached = 0
+      seasons(w, 60, () => { reached = Math.max(reached, d.wave?.reached ?? 0) })
+      expect(d.extinctTick).toBeGreaterThan(0)
+      const end = w.history.recent.findLast((e) => e.type === 'disease_ended')!
+      const last = w.settlements.must(d.places!.at(-1)!)
+      expect(end.settlements[0]).toBe(last.id)
+      expect(end.cell).toBe(last.cell)
+      const sums = w.history.recent.flatMap((e) => e.consequences).filter((c) => c.startsWith('In all '))
+      if (reached < 2) { expect(sums).toEqual([]); continue }
+      told++
+      expect(sums).toContain(`In all ${d.totalCases} people fell ill in ${reached} outbreaks and ${d.totalDeaths} died.`)
+    }
+    expect(told).toBeGreaterThan(1)
+  })
+
   it('lets infections jump from real herds, and only to people who live with them', () => {
     const w = bareWorld({ size: 200, seed: 'herds' }), deer = w.species.all()[0]!
     const wild = exposureOf(w, w.settlements.must(1))

@@ -1,8 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { HistoryScope } from '../../sim/history/query.ts'
-import type { World } from '../../sim/types.ts'
-import { findPerson } from '../state/data.ts'
-import { Field, humanize } from '../ui/kit.tsx'
+import type { HistoricalEvent, World } from '../../sim/types.ts'
+import { eventCoverage, findPerson, loadEvents } from '../state/data.ts'
+import { useDead } from '../state/dead.ts'
+import type { DeadName } from '../state/dead.ts'
+import { useStore } from '../state/store.ts'
+import { Button, Field, humanize } from '../ui/kit.tsx'
 import './history.css'
 
 export const yearNumber = (tick: number): string => Math.floor(tick / 4).toLocaleString('en')
@@ -16,8 +19,18 @@ export const SCOPES: { id: ScopeKind; label: string }[] = [
 export const scopeId = (s: HistoryScope): number => (s.kind === 'planet' ? 0 : s.id)
 
 export interface Choice { id: number; label: string; detail: string }
-/** Regions have no names of their own, so a mapped landmark or a town inside stands for them. */
-export function regionChoices(w: World): Choice[] {
+/** Events per region, placed as the chronicle places them: by their own cell, else by the settlements they name. */
+function regionEvents(w: World, events: readonly HistoricalEvent[]): Map<number, number> {
+  const at = w.planet.region, n = new Map<number, number>()
+  for (const e of events) {
+    const where = e.cell >= 0 ? [at[e.cell]!] : new Set(e.settlements.flatMap((id) => { const s = w.settlements.get(id); return s ? [at[s.cell]!] : [] }))
+    for (const r of where) n.set(r, (n.get(r) ?? 0) + 1)
+  }
+  return n
+}
+/** Every region, the ones with most loaded events first. Regions have no names of their own, so a mapped landmark or a town inside stands for them. */
+export function regionChoices(w: World, events: readonly HistoricalEvent[] = []): (Choice & { marine: boolean })[] {
+  const told = regionEvents(w, events)
   const at = w.planet.region
   const landmark = new Map<number, string>(), town = new Map<number, { name: string; population: number }>()
   for (const f of w.planet.features) if (f.name && !landmark.has(at[f.cell]!)) landmark.set(at[f.cell]!, f.name)
@@ -25,28 +38,30 @@ export function regionChoices(w: World): Choice[] {
     const r = at[s.cell]!
     if (s.endedTick < 0 && s.population > (town.get(r)?.population ?? -1)) town.set(r, s)
   }
-  return w.planet.regions.filter((r) => !r.marine).map((r) => {
+  return w.planet.regions.map((r) => {
     const near = town.get(r.index)?.name ?? landmark.get(r.index)
     const lat = w.planet.grid.lat[r.cells[0] ?? 0] ?? 0
-    return { id: r.index, label: `${humanize(r.biome)}${near ? ` around ${near}` : `, ${lat >= 0 ? 'north' : 'south'} (${r.index})`}`, detail: town.has(r.index) ? 'Inhabited' : 'No settlement', near: town.has(r.index) }
-  }).sort((a, b) => Number(b.near) - Number(a.near))
+    const n = told.get(r.index) ?? 0, lived = town.has(r.index)
+    return { id: r.index, marine: r.marine, label: `${humanize(r.biome)}${near ? ` around ${near}` : `, ${lat >= 0 ? 'north' : 'south'} (${r.index})`}`, detail: [lived ? 'Inhabited' : '', n ? `${n.toLocaleString('en')} ${n === 1 ? 'event' : 'events'} loaded` : 'no events loaded'].filter(Boolean).join(', '), n, lived }
+  }).sort((a, b) => b.n - a.n || Number(b.lived) - Number(a.lived) || a.id - b.id)
 }
 
 const LIMIT = 40
-/** Entities of one kind whose name contains the text; the most important first. */
-export function choices(w: World, kind: ScopeKind, q: string): Choice[] {
+/** Entities of one kind whose name contains the text; the most important first. `dead` adds people of the past, `events` tells which regions have a history. */
+export function choices(w: World, kind: ScopeKind, q: string, { dead = [], events = [] }: { dead?: readonly DeadName[]; events?: readonly HistoricalEvent[] } = {}): Choice[] {
   const has = (name: string): boolean => name.toLowerCase().includes(q)
   const lived = <T extends { id: number; name: string; foundedTick: number; endedTick: number }>(all: readonly T[], size: (x: T) => number): Choice[] => all.filter((x) => has(x.name))
     .sort((a, b) => Number(a.endedTick >= 0) - Number(b.endedTick >= 0) || size(b) - size(a)).slice(0, LIMIT).map((x) => ({ id: x.id, label: x.name, detail: spanText(x.foundedTick, x.endedTick, w.tick) }))
   if (kind === 'civ') return lived(w.civs.all(), (c) => c.population)
   if (kind === 'settlement') return lived(w.settlements.all(), (s) => (s.endedTick < 0 ? s.population : s.peakPopulation))
-  if (kind === 'region') return regionChoices(w).filter((r) => has(r.label)).slice(0, LIMIT)
+  if (kind === 'region') return regionChoices(w, events).filter((r) => !r.marine && has(r.label)).slice(0, LIMIT)
   if (kind === 'planet') return []
   const p = w.people
-  const rows: number[] = []
-  for (let r = 0; r < p.count; r++) if (!p.dead[r] && has(p.fullName(r))) rows.push(r)
-  return rows.sort((a, b) => p.fame[b]! - p.fame[a]!).slice(0, LIMIT)
-    .map((r) => ({ id: p.id[r]!, label: p.fullName(r), detail: `${Math.floor(p.ageYears(r, w.tick))}, ${w.settlements.get(p.settlement[r]!)?.name ?? ''}` }))
+  const found: { fame: number; choice: () => Choice }[] = []
+  const home = (id: number): string => w.settlements.get(id)?.name ?? ''
+  for (let r = 0; r < p.count; r++) if (!p.dead[r] && has(p.fullName(r))) found.push({ fame: p.fame[r]!, choice: () => ({ id: p.id[r]!, label: p.fullName(r), detail: `${Math.floor(p.ageYears(r, w.tick))}, ${home(p.settlement[r]!)}` }) })
+  for (const d of dead) if (has(d.name)) found.push({ fame: d.fame, choice: () => ({ id: d.id, label: d.name, detail: `died ${yearNumber(d.died)}, ${home(d.settlement)}` }) })
+  return found.sort((a, b) => b.fame - a.fame).slice(0, LIMIT).map((x) => x.choice())
 }
 
 export interface ScopeFacts { name: string; from: number; to: number; ended: boolean }
@@ -78,6 +93,7 @@ export function useScopeFacts(w: World, scope: HistoryScope, rev: number): Scope
   }, [w, scope, id, dead, rev])
 }
 
+const NONE: readonly HistoricalEvent[] = []
 /** Text field that searches one kind of entity and offers the matches. */
 export function EntityPicker({ world, kind, value, name, label, onPick }: { world: World; kind: ScopeKind; value: number; name: string; label: string; onPick: (id: number) => void }) {
   const [text, setText] = useState<string | null>(null)
@@ -85,7 +101,9 @@ export function EntityPicker({ world, kind, value, name, label, onPick }: { worl
   const id = useId()
   const list = useRef<HTMLUListElement>(null)
   const open = text !== null
-  const found = useMemo(() => (open ? choices(world, kind, text.trim().toLowerCase()) : []), [world, kind, text, open])
+  const past = useDead(open && (kind === 'person' || kind === 'family'))
+  const events = useStore((s) => (open && kind === 'region' ? s.events : NONE))
+  const found = useMemo(() => (open ? choices(world, kind, text.trim().toLowerCase(), { dead: past.list, events }) : []), [world, kind, text, open, past.list, events])
   const pick = (c: Choice | undefined): void => { if (c) { onPick(c.id); setText(null) } }
   useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }) }, [at, found])
   return (
@@ -107,11 +125,43 @@ export function EntityPicker({ world, kind, value, name, label, onPick }: { worl
               <span>{c.label}</span><small>{c.detail}</small>
             </li>
           ))}
-          {found.length === 0 && <li className="hist-none">Nothing here has that name.</li>}
+          {found.length === 0 && !past.busy && <li className="hist-none">Nothing here has that name.</li>}
+          {past.busy && <li className="hist-none">Reading the names of the dead.</li>}
+          {past.error && <li className="hist-none">The names of the dead could not be read. {past.error}</li>}
+          {!past.busy && past.unread > 0 && <li className="hist-none" onPointerDown={(e) => e.preventDefault()}>Names of the dead are in {past.unread} more files. <Button onClick={past.read}>Read them</Button></li>}
         </ul>
       )}
     </div>
   )
+}
+
+/** More stored files than this are read only when asked for. */
+const AUTO_LOAD_FILES = 6
+export interface Stored { /** Files of smaller events that are not in memory yet. */ missing: number; busy: boolean; error: string; load: () => void }
+/** Reads the stored events of the chosen years. Major events are already loaded with the world. */
+export function useStoredEvents(from: number, to: number, wanted = true): Stored {
+  const loaded = useDeferredValue(useStore((s) => s.events))
+  const missing = useMemo(() => { if (!wanted) return 0; const c = eventCoverage(from, to); return c.needed - c.loaded }, [from, to, wanted, loaded])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const load = useCallback((): void => {
+    setBusy(true)
+    setError('')
+    loadEvents(from, to).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false))
+  }, [from, to])
+  useEffect(() => setError(''), [from, to, wanted])
+  useEffect(() => {
+    if (!missing || missing > AUTO_LOAD_FILES || busy || error) return
+    // Waits until the slider rests.
+    const t = setTimeout(load, 300)
+    return () => clearTimeout(t)
+  }, [missing, busy, error, load])
+  return { missing, busy, error, load }
+}
+export function StoredStatus({ stored }: { stored: Stored }) {
+  if (stored.busy) return <p>Reading the stored events of these years.</p>
+  if (stored.error) return <p>{stored.error} <Button onClick={stored.load}>Try again</Button></p>
+  return stored.missing > AUTO_LOAD_FILES ? <p>Smaller events of these years are in {stored.missing} more files. <Button onClick={stored.load}>Read them</Button></p> : null
 }
 
 export interface Curve { label: string; tick: readonly number[]; value: readonly number[] }

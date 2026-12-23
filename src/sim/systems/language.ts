@@ -12,6 +12,7 @@ export { createLanguage, INTELLIGIBLE } from './language/create.ts'
 export { ancestry, BASIC, borrowWord, CORE, languageDistance, word } from './language/lexicon.ts'
 export { describeName, familyCustom, familyName, personName, placeName } from './language/names.ts'
 export { secondSpeakers, signCount } from './language/life.ts'
+export { isUnfitName } from './language/taboo.ts'
 
 /** 0 they understand each other .. 1 no common word, after counting people who speak the other side's language or a shared second one. */
 export function speechBarrier(w: World, a: Settlement, b: Settlement): number {

@@ -6,7 +6,8 @@ import { nearestCell } from '../../src/sim/core/grid.ts'
 import { Rng } from '../../src/sim/core/rng.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import { createCulture, culturalSimilarityOfSettlements, cultureDistance, cultureSystem, refreshCulture } from '../../src/sim/systems/culture.ts'
-import type { Culture, HistoricalEvent, Settlement, War, World } from '../../src/sim/types.ts'
+import { kmBetween } from '../../src/sim/systems/culture/means.ts'
+import type { Civ, Culture, HistoricalEvent, Settlement, War, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
 const ax = (a: (typeof CULTURE_AXES)[number]): number => CULTURE_AXES.indexOf(a)
@@ -112,6 +113,28 @@ describe('culture', () => {
     }
     expect(culturalSimilarityOfSettlements(w, a, b)).toBeLessThan(culturalSimilarityOfSettlements(w, a, a))
   })
+
+  it('grows two peoples out of one where two states share a crowded land, and none where one state rules it all', () => {
+    const splits = (states: number, seed: string): HistoricalEvent[] => {
+      const w = bareWorld({ seed, level: 5 }), g = w.planet.grid
+      const [a] = onePeople(w)
+      const near = Array.from({ length: g.count }, (_, c) => c).filter((c) => w.planet.water[c] === 0 && !w.planet.settlementAt[c] && kmBetween(w, c, a.cell) < 320)
+      for (let i = 0; i < 28; i++) {
+        const cell = near[Math.floor((i * near.length) / 28)]!
+        const s = w.settlements.create((id) => ({ ...structuredClone(a), id, name: `Place ${id}`, cell, foundedTick: 0 }))
+        w.planet.settlementAt[cell] = s.id
+      }
+      for (const s of w.settlements) { s.civId = states === 2 && g.pos[s.cell * 3 + 2]! > g.pos[a.cell * 3 + 2]! ? 2 : 1; work(s, 'farmer') }
+      for (const id of [1, 2]) w.civs.create(() => ({ id, name: ['Tevar', 'Orun'][id - 1]!, cultureId: 1, capitalId: w.settlements.find((s) => s.civId === id)?.id ?? 0, foundedTick: 0, endedTick: -1 }) as unknown as Civ)
+      expect(w.settlements.filter((s) => s.civId === 2).length > 5).toBe(states === 2)
+      return run(w, 900).filter((e) => e.type === 'culture_split')
+    }
+    const seeds = ['a', 'b', 'c'], two = seeds.map((x) => splits(2, x)), one = seeds.map((x) => splits(1, x))
+    expect(two.filter((x) => x.length > 0).length).toBeGreaterThanOrEqual(2)
+    expect(two.flat().length).toBeGreaterThan(one.flat().length + 1)
+    for (const x of two) expect(x.length).toBeLessThan(8)
+    expect(two.flat()[0]!.cause).toMatch(/ruled one and .* the other/)
+  }, 60_000)
 
   it('keeps close neighbours one people for far longer than distant ones', () => {
     const splits = (near: boolean): number => ['a', 'b', 'c', 'd'].filter((seed) => {

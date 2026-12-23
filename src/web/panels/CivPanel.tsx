@@ -2,16 +2,20 @@ import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { GOODS, TECHS } from '../../sim/constants.ts'
 import type { Civ, Government, Relation, Settlement, Treaty, War, World } from '../../sim/types.ts'
+import { civSummary } from '../../sim/history/narrative.ts'
 import { TECH_DEFS } from '../../sim/systems/technology.ts'
 import { useStore } from '../state/store.ts'
 import { Bars, Button, Empty, EntityLink, Note, Rows, Section, Tabs, cssColor, formatNumber, formatPercent, formatYear, humanize } from '../ui/kit.tsx'
 import {
-  goodsOf, isLiving, knownList, lacksOf, landOf, membersOf, notable, occupationName, otherIn, relationsOf, routesOf, summarizePeople, techName, treatyActive, warsOf, withinReach,
+  aimOf, figuresOf, goodsOf, isLiving, knownList, lacksOf, landOf, membersOf, notable, occupationName, otherIn, relationsOf, routesOf, summarizePeople, techName, treatyActive, warsOf, withinReach,
 } from './civData.ts'
-import type { PeopleSummary } from './civData.ts'
+import type { Aim, PeopleSummary } from './civData.ts'
 import {
-  Chart, EventHistory, Gauge, Gauges, GoodsTable, Header, Item, Knowledge, MixLine, More, Notables, PersonRef, Ref, Routes, joined, plural, sentence, share, visit, yearOf,
+  Chart, EventHistory, Figures, Gauge, Gauges, GoodsTable, Header, Item, Knowledge, MixLine, More, Notables, PersonRef, Ref, Routes, joined, plural, sentence, share, techNames, visit, yearOf,
 } from './civParts.tsx'
+import { openDirectory } from './directoryFilters.ts'
+import { openHistory } from './historyReading.ts'
+import { materials } from './techWords.ts'
 
 type Tab = 'state' | 'society' | 'economy' | 'knowledge' | 'relations' | 'history'
 const TABS: { id: Tab; label: string }[] = [
@@ -124,12 +128,13 @@ function State({ w, rev, civ, members, people }: Props) {
         ) : <Empty>{living ? 'Nobody leads it right now.' : 'Nobody led it at the end.'}</Empty>}
         {past.length > 0 && (
           <>
-            <h4>{plural(past.length, 'earlier leader')}</h4>
+            <h4>{plural(past.length + (civ.leadersForgotten ?? 0), 'earlier leader')}</h4>
             <More items={past} first={4} noun="leaders" tight>{(l) => (
               <Item key={`${l.personId}-${l.fromTick}`} title={<PersonRef w={w} id={l.personId} name={l.name} />} value={l.toTick >= 0 ? `Year ${yearOf(l.fromTick)} to ${yearOf(l.toTick)}` : `From year ${yearOf(l.fromTick)}`}>
                 {[sentence(l.how), sentence(l.end)].filter(Boolean).join(' ')}
               </Item>
             )}</More>
+            {!!civ.leadersForgotten && <Note>The founder and the latest leaders are listed. {civ.leadersForgotten} between them are told of only by their events.</Note>}
           </>
         )}
       </Section>
@@ -159,10 +164,12 @@ function State({ w, rev, civ, members, people }: Props) {
 }
 
 // ───────── society
-function Society({ w, civ, members, people }: Props) {
+function Society({ w, rev, civ, members, people }: Props) {
   const total = people.rows.length
   const culture = w.cultures.get(civ.cultureId), language = w.languages.get(civ.languageId), religion = w.religions.get(civ.religionId), ideology = w.ideologies.get(civ.ideologyId)
   const known = useMemo(() => notable(w, people.rows, 8), [w, people])
+  const events = useStore((s) => s.events)
+  const figures = useMemo(() => figuresOf(w, civ, members, events), [w, rev, civ, members, events])
   const work = people.occupations.slice(0, 7)
   return (
     <>
@@ -172,6 +179,7 @@ function Society({ w, civ, members, people }: Props) {
             <Item key={s.id} title={<><Ref w={w} kind="settlement" id={s.id} /><span className="cv-aside">{s.kind}{s.id === civ.capitalId && ', the capital'}{s.occupierId > 0 && s.occupierId !== civ.id && <>, held by <Ref w={w} kind="civ" id={s.occupierId} /></>}</span></>} value={plural(s.population, 'person', 'people')} />
           )}</More>
         ) : <Empty>{isLiving(civ) ? 'It holds no settlements.' : 'It holds no settlements any more.'}</Empty>}
+        {members.length > 0 && <div className="cv-actions cv-after"><Button onClick={() => openDirectory('settlements', { civ: civ.id })}>Compare them in the directory</Button></div>}
       </Section>
       <Section title="Culture and belief">
         <Strand title="Culture" link={culture && <Ref w={w} kind="culture" id={culture.id} />} text={culture && (culture.art || culture.morals || culture.architecture)} none="No official culture." mix={total > 0 && <MixLine w={w} kind="culture" mix={people.cultures} total={total} none="no culture" />} />
@@ -186,8 +194,14 @@ function Society({ w, civ, members, people }: Props) {
           <p className="cv-prose">{share(people.children, total)} are children under 14. {people.literate ? `${share(people.literate, total)} can read and write.` : 'Nobody can read or write.'}</p>
           <h4>What they do</h4>
           <div className="cv-bars"><Bars items={work.map(([o, n]) => ({ key: o, label: occupationName(o), value: n, color: 'var(--text-2)' }))} /></div>
+          <div className="cv-actions cv-after"><Button onClick={() => openDirectory('people', { civ: civ.id })}>List all its people</Button></div>
         </Section>
       )}
+      <Section title="Important people">
+        {figures.length ? <Figures w={w} figures={figures} /> : <Empty>Nobody is on record yet as a ruler, founder or inventor {isLiving(civ) ? 'of' : 'from'} this civilization.</Empty>}
+        <Note>Rulers, founders, first inventors, commanders, artists, and people named in its major events, as far as events are loaded.</Note>
+        <div className="cv-actions cv-after"><Button onClick={() => openDirectory('people', { civ: civ.id, state: 'past' })}>List everyone who died in it</Button></div>
+      </Section>
       {total > 0 && (
         <Section title="Best known living people">
           {known.length ? <Notables w={w} rows={known} where /> : <Empty>Nobody living here is widely known yet.</Empty>}
@@ -205,7 +219,7 @@ function Economy({ w, rev, civ, members }: Props) {
   const ids = useMemo(() => new Set(members.map((s) => s.id)), [members])
   const goods = useMemo(() => goodsOf(members), [members, rev])
   const routes = useMemo(() => routesOf(w, (s) => ids.has(s)), [w, rev, ids])
-  const made = [...goods].filter((g) => g.made * g.price > 0).sort((a, b) => b.made * b.price - a.made * a.price).slice(0, 3)
+  const made = [...goods].filter((g) => g.made * g.worth > 0).sort((a, b) => b.made * b.worth - a.made * a.worth).slice(0, 3)
   const traded = new Map<number, number>()
   for (const r of routes) for (const g of r.goods) traded.set(g, (traded.get(g) ?? 0) + r.volume / r.goods.length)
   const topTraded = [...traded].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([g]) => goodName(g))
@@ -223,7 +237,7 @@ function Economy({ w, rev, civ, members }: Props) {
           ['Treasury', formatNumber(civ.treasury)],
           ['Currency', c ? `${c.name}, since year ${yearOf(c.sinceTick)}` : living ? 'None. People barter.' : 'None. People bartered.'],
           ['Inflation', c ? `${(c.inflation * 100).toFixed(1)}% a year` : null],
-          ['Main goods made', made.length ? sentenceList(made.map((g) => goodName(g.good))) : null],
+          ['Main goods made, by value', made.length ? sentenceList(made.map((g) => goodName(g.good))) : null],
           ['Main goods traded', topTraded.length ? sentenceList(topTraded) : null],
         ]} />
       </Section>
@@ -240,7 +254,7 @@ const sentenceList = (xs: string[]): string => { const t = xs.join(', '); return
 function Technology({ w, rev, civ, members, people }: Props) {
   const known = useMemo(() => knownList(civ.known), [civ, rev])
   const lacks = useMemo(() => lacksOf(w, civ), [w, rev, civ])
-  const reach = useMemo(() => withinReach(civ.known).slice(0, 5), [civ, rev])
+  const reach = useMemo(() => withinReach(w, civ, members), [w, rev, civ, members])
   const news = useMemo(() => w.tech.log.filter((x) => x.civId === civ.id).sort((a, b) => b.tick - a.tick), [w, rev, civ])
   const written = useMemo(() => {
     const seen = new Set<number>()
@@ -271,10 +285,21 @@ function Technology({ w, rev, civ, members, people }: Props) {
           <More items={lacks} first={6} noun="technologies" tight>{(x) => <Item key={x.tech} title={techName(x.tech)} value={`${x.holders} of ${plural(x.others, 'other civilization')}`} />}</More>
         ) : <Empty>{w.civs.filter((c) => c.id !== civ.id && isLiving(c)).length ? 'Every technology that other civilizations use is known here too.' : 'There is no other civilization to compare it with.'}</Empty>}
       </Section>
-      {isLiving(civ) && reach.length > 0 && (
+      {isLiving(civ) && reach.ready.length > 0 && (
         <Section title="Could be discovered next">
-          <ul className="cv-list cv-tight">{reach.map((t) => <Item key={t} title={techName(t)}>{TECH_DEFS[t]!.description}</Item>)}</ul>
-          <Note>Its people already know everything these build on.</Note>
+          <More items={reach.ready} first={5} noun="technologies" tight>{(t) => <Item key={t} title={techName(t)}>{TECH_DEFS[t]!.description}</Item>}</More>
+          <Note>In at least one of its settlements people know everything these build on, have the materials and are skilled enough.</Note>
+        </Section>
+      )}
+      {isLiving(civ) && reach.short.length > 0 && (
+        <Section title="Held back by missing materials">
+          <More items={reach.short} first={5} noun="technologies" tight>{(x) => <Item key={x.tech} title={techName(x.tech)}>{sentence(`no settlement that is ready for it has ${materials(x.lacks)}`)}</Item>}</More>
+        </Section>
+      )}
+      {isLiving(civ) && reach.hard.length > 0 && (
+        <Section title="Too hard for now">
+          <p className="cv-prose">{techNames(reach.hard)}.</p>
+          <Note>The groundwork and the materials are there, but nobody in those settlements is skilled or learned enough.</Note>
         </Section>
       )}
       <Chart title="Technologies over time" label="Technologies" x={civ.series.tick} y={civ.series.tech} />
@@ -340,7 +365,8 @@ function Relations({ w, rev, civ }: Props) {
     </>
   )
 }
-const CAUSE: Record<War['goal'], string> = {
+const CAUSE: Record<Aim, string> = {
+  bondage: 'an end to bondage', dues: 'dues and food', feud: 'earlier raids',
   territory: 'land', resources: 'resources', conquest: 'control of the whole country', independence: 'independence', succession: 'who should rule', religion: 'religion', ideology: 'ideology',
   revenge: 'an old wrong', raid: 'plunder', revolution: 'who should hold power', liberation: 'the freedom of a people', trade: 'trade',
 }
@@ -352,7 +378,7 @@ function WarItem({ w, war, civ }: { w: World; war: War; civ: Civ }) {
   const over = war.endTick >= 0
   return (
     <Item title={<EntityLink to={{ kind: 'war', id: war.id }}>{war.name}</EntityLink>} value={over ? `Year ${yearOf(war.startTick)} to ${yearOf(war.endTick)}` : `since year ${yearOf(war.startTick)}`}>
-      {attacking ? 'Attacked' : 'Attacked by'} {foes.length ? joined(foes.map((x) => <Ref w={w} kind="civ" id={x} />)) : 'people without a state'}. Fought over {CAUSE[war.goal]}. {plural(dead, 'person', 'people')} killed.{' '}
+      {attacking ? 'Attacked' : 'Attacked by'} {foes.length ? joined(foes.map((x) => <Ref w={w} kind="civ" id={x} />)) : 'people without a state'}. Fought over {CAUSE[aimOf(war)]}. {plural(dead, 'person', 'people')} killed.{' '}
       {over ? sentence(war.outcome) : `${civ.name} is ${score > 20 ? 'winning' : score < -20 ? 'losing' : 'neither winning nor losing'}.`}
     </Item>
   )
@@ -377,14 +403,19 @@ function RelationItem({ w, r, civ, treaties }: { w: World; r: Relation; civ: Civ
 }
 
 // ───────── history
-function Past({ w, civ }: Props) {
+function Past({ w, rev, civ }: Props) {
   const matches = useMemo(() => (e: { civs: number[] }) => e.civs.includes(civ.id), [civ])
   const s = civ.series
+  const story = useMemo(() => civSummary(w, civ).split('\n\n'), [w, rev, civ])
   return (
     <>
+      <Section title="In short">
+        {story.map((p, i) => <p key={i} className="cv-prose">{p}</p>)}
+        <div className="cv-actions cv-after"><Button onClick={() => openHistory({ kind: 'civ', id: civ.id })}>Read its chronicle</Button></div>
+      </Section>
       <EventHistory w={w} matches={matches} from={civ.foundedTick} to={isLiving(civ) ? w.tick : civ.endedTick} />
       <Chart title="Population" label="People" x={s.tick} y={s.population} />
-      <Chart title="Land" label="Area" x={s.tick} y={s.area} />
+      <Chart title="Land" label="Area" x={s.tick} y={s.area} format={(v) => `${formatNumber(v)} km²`} />
       <Chart title="Stability" label="Stability" x={s.tick} y={s.stability} format={(v) => String(Math.round(v * 100))} />
     </>
   )

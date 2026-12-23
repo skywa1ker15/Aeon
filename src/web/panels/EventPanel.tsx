@@ -1,12 +1,15 @@
 /** One event with its causes and effects, and the record of a war. */
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { GOODS, TECHS } from '../../sim/constants.ts'
+import { GOODS, SEASONS, TECHS } from '../../sim/constants.ts'
+import { CAMPAIGN_RATION } from '../../sim/systems/warfare/armies.ts'
 import type { Army, HistoricalEvent, War, World } from '../../sim/types.ts'
 import { loadEvents } from '../state/data.ts'
 import type { Selection } from '../state/store.ts'
 import { useStore } from '../state/store.ts'
 import { Bars, Button, Empty, EntityLink, Note, Rows, Section, cssColor, formatDate, formatNumber, formatPercent, humanize } from '../ui/kit.tsx'
+import { aimOf } from './civData.ts'
+import type { Aim } from './civData.ts'
 import { CausalGraph } from './worldviews/causes.tsx'
 import { CivLink, FlyButton, Head, Lookup, More, PersonLink, PlaceLine, Scale, Series, SettlementLink, inDate, inYear, lasting, lower, placeName, plural, sentence, useEvents } from './worldviews/shared.tsx'
 import { regionPlace } from './worldviews/wild.tsx'
@@ -53,10 +56,15 @@ const POINTERS: [ending: RegExp, kind: Selection['kind'], table: (w: World) => {
 ]
 const YES = new Set(['success'])
 const SHARE = new Set(['severity', 'habitat', 'farmed', 'forest', 'literacy', 'inequality'])
+/** What `parent` and `previous` point at is told by the entity they stand beside: a culture and its parent, a strain and the disease it came from. */
+const beside = (e: HistoricalEvent) => POINTERS.find(([end, kind]) => (kind === 'species' || kind === 'culture' || kind === 'disease' || kind === 'language') && Object.keys(e.data).some((x) => end.test(x.replace(/Id$/, ''))))
 /** One stored detail in words: ids and indices become names or links, shares become percentages, and ids that mean nothing to a reader are dropped. */
-function datum(w: World, e: HistoricalEvent, key: string, v: number | string): ReactNode {
+function datum(w: World, e: HistoricalEvent, title: (id: number) => string | undefined, key: string, v: number | string): ReactNode {
   if (typeof v === 'string') return humanize(v)
-  const k = key.replace(/Id$/, ''), hit = POINTERS.find(([end]) => end.test(k)) ?? (key === 'parent' && 'species' in e.data ? POINTERS[8] : undefined)
+  const k = key.replace(/Id$/, ''), hit = POINTERS.find(([end]) => end.test(k)) ?? (k === 'parent' || k === 'previous' ? beside(e) : undefined)
+  if (k === 'deposit') return null
+  if (k === 'remembers' || k === 'hazardEvent') return v > 0 ? <EntityLink to={{ kind: 'event', id: v }}>{title(v) ?? 'An earlier event'}</EntityLink> : null
+  if (k === 'season') return humanize(SEASONS[v % 4]!)
   if (hit) { const x = hit[2](w).get(v); return x ? <EntityLink to={{ kind: hit[1], id: v } as Selection}>{x.name}</EntityLink> : null }
   if (/(person|leader|founder|inventor|commander|killer|artist|author)$/i.test(k)) return v > 0 ? <PersonLink w={w} id={v} /> : null
   if (k === 'tech' || k === 'technology') return TECHS[v] ? humanize(TECHS[v]) : null
@@ -75,11 +83,12 @@ function dataLabel(key: string): string {
 const WEIGHT = ['Routine', 'Local', 'Notable', 'Major', 'Changed a civilization', 'Changed the world']
 
 function EventBody({ e, events, w, rev }: { e: HistoricalEvent; events: HistoricalEvent[]; w: World; rev: number }) {
-  const byId = useMemo(() => new Set(events.map((x) => x.id)), [events])
+  const byId = useMemo(() => new Map(events.map((x) => [x.id, x])), [events])
+  const title = (id: number): string | undefined => (byId.get(id) ?? w.history.landmarks.find((l) => l.id === id))?.title
   const missing = e.causes.filter((c) => !byId.has(c))
   const linked = e.causes.length > 0 || events.some((x) => x.causes.includes(e.id))
   const owners = useMemo(() => belongsTo(w, e), [w, rev, e])
-  const data = Object.entries(e.data).filter(([k]) => k !== 'key' && !(k === 'warId' && owners.length > 0)).map(([k, v]): [string, ReactNode] => [dataLabel(k), datum(w, e, k, v)]).filter(([, v]) => v !== null && v !== '')
+  const data = Object.entries(e.data).filter(([k]) => k !== 'key' && !(k === 'warId' && owners.length > 0)).map(([k, v]): [string, ReactNode] => [dataLabel(k), datum(w, e, title, k, v)]).filter(([, v]) => v !== null && v !== '')
   const civs = e.civs.filter((c) => w.civs.has(c)), settlements = e.settlements.filter((s) => w.settlements.has(s))
   return (
     <>
@@ -124,15 +133,16 @@ function Earlier({ missing, tick }: { missing: number[]; tick: number }) {
 }
 
 // ───────── war
-const GOAL: Record<War['goal'], string> = {
+const GOAL: Record<Aim, string> = {
+  bondage: 'against bondage', dues: 'over dues and food', feud: 'to answer earlier raids',
   territory: 'over land', resources: 'over resources', conquest: 'of conquest', independence: 'for independence', succession: 'over who should rule', religion: 'over faith', ideology: 'over how to govern', revenge: 'of revenge',
   raid: 'for plunder', revolution: 'to overthrow the rulers', liberation: 'to free occupied land', trade: 'over trade',
 }
 const KIND: Record<War['kind'], string> = { interstate: 'A war', civil: 'A civil war', rebellion: 'A rebellion', revolution: 'A revolution', separatist: 'A war of separation', raid: 'A raiding war' }
-/** Army supplies are counted in meals for one adult and one season. */
-const rations = (a: Army): string => {
-  const seasons = a.supplies / Math.max(1, a.soldiers.length)
-  return seasons <= 0.05 ? 'out of food' : seasons < 0.95 ? 'food for less than a season' : `food for ${plural(Math.round(seasons), 'season')}`
+/** How long the food an army carries lasts on campaign, without what it finds on the way or gets from home. */
+export const rations = (a: Pick<Army, 'supplies' | 'soldiers'>): string => {
+  const seasons = a.supplies / (Math.max(1, a.soldiers.length) * CAMPAIGN_RATION)
+  return seasons <= 0.05 ? 'out of food' : seasons < 0.95 ? 'food for less than a season on campaign' : `food for ${plural(Math.round(seasons), 'season')} on campaign`
 }
 export function WarPanel({ id }: { id: number }) {
   return <Lookup find={(w) => w.wars.get(id)} missing="This war is not part of the world that is open.">{(x, w, rev) => <WarBody key={id} x={x} w={w} rev={rev} />}</Lookup>
@@ -164,7 +174,7 @@ function WarBody({ w, rev, x: war }: { w: World; rev: number; x: War }) {
   return (
     <>
       <Head title={war.name}>
-        {KIND[war.kind]} {GOAL[war.goal]}. It began in {inDate(war.startTick)} and {over ? `ended in ${inDate(war.endTick)}, after ${lasting(war.endTick - war.startTick)}` : `has gone on for ${lasting(w.tick - war.startTick)}`}.
+        {KIND[war.kind]} {GOAL[aimOf(war)]}. It began in {inDate(war.startTick)} and {over ? `ended in ${inDate(war.endTick)}, after ${lasting(war.endTick - war.startTick)}` : `has gone on for ${lasting(w.tick - war.startTick)}`}.
       </Head>
       <div className="wv-sides">{side('Attackers', war.attackers, war.casualties.attackers)}{side('Defenders', war.defenders, war.casualties.defenders)}</div>
       <Section title={over ? 'How it ended' : 'How it stands'}>

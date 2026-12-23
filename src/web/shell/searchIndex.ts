@@ -1,11 +1,12 @@
 import { OCCUPATIONS } from '../../sim/constants.ts'
 import type { World } from '../../sim/types.ts'
 import { formatNumber, humanize } from '../ui/kit.tsx'
+import type { DeadName } from '../state/dead.ts'
 import type { Selection } from '../state/store.ts'
 
 export interface Hit { to: Selection; name: string; about: string; group: string }
 interface Entry { key: string; name: string; group: number; weight: number; to: Selection; about: () => string }
-const GROUPS = ['Civilizations', 'Settlements', 'People', 'Land and sea', 'Species', 'Faiths, languages and ideas', 'Diseases and wars'] as const
+const GROUPS = ['Civilizations', 'Settlements', 'People', 'People of the past', 'Land and sea', 'Species', 'Faiths, languages and ideas', 'Diseases and wars'] as const
 const PER_GROUP = 7
 
 const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
@@ -27,17 +28,23 @@ export function buildIndex(w: World): Entry[] {
       return `${job === 'none' ? 'Person' : humanize(job)}, ${Math.floor(p.ageYears(row, w.tick))}${home ? `, ${home}` : ''}`
     })
   }
-  for (const f of w.planet.features) add(3, { kind: 'cell', id: f.cell }, f.name, f.size, () => humanize(f.kind))
-  for (const v of w.planet.volcanoes) add(3, { kind: 'cell', id: v.cell }, v.name, v.vigor, () => 'Volcano')
-  for (const s of w.species) add(4, { kind: 'species', id: s.id }, s.name, s.extinctTick < 0 ? 1 : 0, () => `${humanize(s.guild)}${s.extinctTick < 0 ? '' : ', extinct'}`)
-  for (const x of w.religions) add(5, { kind: 'religion', id: x.id }, x.name, x.adherents, () => `Faith, ${people(x.adherents)}`)
-  for (const x of w.languages) add(5, { kind: 'language', id: x.id }, x.name, x.speakers, () => `Language, ${people(x.speakers)}`)
-  for (const x of w.cultures) add(5, { kind: 'culture', id: x.id }, x.name, x.adherents, () => `Culture, ${people(x.adherents)}`)
-  for (const x of w.ideologies) add(5, { kind: 'ideology', id: x.id }, x.name, x.adherents, () => `Ideology, ${people(x.adherents)}`)
-  for (const x of w.diseases) add(6, { kind: 'disease', id: x.id }, x.name, x.totalCases, () => (x.extinctTick < 0 ? `Disease, ${formatNumber(x.cases)} ill now` : 'Disease, gone'))
-  for (const x of w.wars) add(6, { kind: 'war', id: x.id }, x.name, x.endTick < 0 ? 1 : 0, () => (x.endTick < 0 ? 'War, still fought' : 'War, over'))
+  for (const f of w.planet.features) add(4, { kind: 'cell', id: f.cell }, f.name, f.size, () => humanize(f.kind))
+  for (const v of w.planet.volcanoes) add(4, { kind: 'cell', id: v.cell }, v.name, v.vigor, () => 'Volcano')
+  for (const s of w.species) add(5, { kind: 'species', id: s.id }, s.name, s.extinctTick < 0 ? 1 : 0, () => `${humanize(s.guild)}${s.extinctTick < 0 ? '' : ', extinct'}`)
+  for (const x of w.religions) add(6, { kind: 'religion', id: x.id }, x.name, x.adherents, () => `Faith, ${people(x.adherents)}`)
+  for (const x of w.languages) add(6, { kind: 'language', id: x.id }, x.name, x.speakers, () => `Language, ${people(x.speakers)}`)
+  for (const x of w.cultures) add(6, { kind: 'culture', id: x.id }, x.name, x.adherents, () => `Culture, ${people(x.adherents)}`)
+  for (const x of w.ideologies) add(6, { kind: 'ideology', id: x.id }, x.name, x.adherents, () => `Ideology, ${people(x.adherents)}`)
+  for (const x of w.diseases) add(7, { kind: 'disease', id: x.id }, x.name, x.totalCases, () => (x.extinctTick < 0 ? `Disease, ${formatNumber(x.cases)} ill now` : 'Disease, gone'))
+  for (const x of w.wars) add(7, { kind: 'war', id: x.id }, x.name, x.endTick < 0 ? 1 : 0, () => (x.endTick < 0 ? 'War, still fought' : 'War, over'))
   return out
 }
+
+/** Everyone who has died, as far as their names have been read. */
+export const pastPeople = (w: World, dead: readonly DeadName[]): Entry[] => dead.map((d) => ({
+  key: fold(d.name), name: d.name, group: 3, weight: d.fame, to: { kind: 'person', id: d.id },
+  about: () => { const home = w.settlements.get(d.settlement)?.name; return `Died in year ${Math.floor(d.died / 4).toLocaleString('en')}, aged ${Math.floor((d.died - d.born) / 4)}${home ? `, ${home}` : ''}` },
+}))
 
 /** 0 = no match, 1 = inside a word, 2 = start of a later word, 3 = start of the name, 4 = whole name. */
 function score(key: string, q: string): number {

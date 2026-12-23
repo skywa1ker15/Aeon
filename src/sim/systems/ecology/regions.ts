@@ -3,6 +3,7 @@ import { BIOMES, WATER_LAKE, WATER_NONE } from '../../constants.ts'
 import { cellAreaKm2 } from '../../core/geo.ts'
 import { clamp01 } from '../../core/dmath.ts'
 import type { Region, Species, World } from '../../types.ts'
+import { riverShare, ruleForcing } from '../environment-weather.ts'
 
 // Slots of region.eco
 /** Running mean temperature and half the seasonal swing, in C. */
@@ -77,13 +78,14 @@ export function survey(w: World, r: Region, years: number, half: number, counts:
   const e = r.eco!, cells = r.cells, water = isWaterRegion(r)
   const partial = half >= 0 && cells.length >= 16
   const stride = (partial ? 2 : 1) * (water ? Math.max(1, cells.length >> 4) : 1)
+  const flow = cells.length > 0 ? riverShare(w, cells[0]!) : 1
   let seen = 0, own = 0, veg = 0, wood = 0, farm = 0, dirt = 0, stream = 0
   counts.fill(0)
   for (let k = partial ? half * (stride >> 1) : 0; k < cells.length; k += stride) {
     const c = cells[k]!
     seen++
     const wet = medium[c]!
-    if (!water && (wet === WATER_LAKE || river[c]! >= 1)) stream++
+    if (!water && (wet === WATER_LAKE || river[c]! * flow >= 1)) stream++
     if ((wet !== WATER_NONE) !== water) continue
     own++
     counts[biome[c]!]!++
@@ -101,7 +103,7 @@ export function survey(w: World, r: Region, years: number, half: number, counts:
   mix(DIRT, clamp01(dirt / n))
   mix(STREAM, stream / Math.max(1, seen))
   mix(AREA, cellKm2(w) * cells.length * (own / Math.max(1, seen)))
-  e[SWING] = tempSwing[station(r)]! / 100
+  e[SWING] = (tempSwing[station(r)]! / 100) * ruleForcing(w.rules).swing
   let top = own > 0 ? 0 : BIOMES.indexOf(r.biome)
   for (let b = 1; b < counts.length; b++) if (counts[b]! > counts[top]!) top = b
   e[BIOME] = top

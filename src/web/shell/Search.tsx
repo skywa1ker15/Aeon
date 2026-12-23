@@ -1,7 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { actions, getState, useStore } from '../state/store.ts'
 import { cellOf } from './entity.ts'
-import { buildIndex, search } from './searchIndex.ts'
+import { useDead } from '../state/dead.ts'
+import { buildIndex, pastPeople, search } from './searchIndex.ts'
 import type { Hit } from './searchIndex.ts'
 
 /** Finds anything with a name in the shown world. Choosing a result opens its record and turns the planet to it. */
@@ -13,7 +14,10 @@ export function Search({ onClose, onPick }: { onClose: () => void; onPick: () =>
   const world = useStore((s) => s.world)
   const rev = useStore((s) => s.rev)
   const query = useDeferredValue(text)
-  const index = useMemo(() => (world ? buildIndex(world) : []), [world, rev])
+  const named = useMemo(() => (world ? buildIndex(world) : []), [world, rev])
+  const typed = query.trim() !== ''
+  const past = useDead(typed)
+  const index = useMemo(() => (world && past.list.length > 0 ? [...named, ...pastPeople(world, past.list)] : named), [world, named, past.list])
   const { hits, total } = useMemo(() => search(index, query), [index, query])
   const current = Math.min(at, hits.length - 1)
 
@@ -51,7 +55,10 @@ export function Search({ onClose, onPick }: { onClose: () => void; onPick: () =>
           ])}
         </ul>
         <p className="sh-search-foot" role="status">
-          {query.trim() ? (hits.length ? (total > hits.length ? `The best ${hits.length} of ${total.toLocaleString('en')} matches. Type more to narrow them.` : `${total} ${total === 1 ? 'match' : 'matches'}`) : `Nothing here is called “${query.trim()}”. People who have died are found through their family and events.`) : 'Living people and everything that has a name, past or present.'}
+          {typed ? (hits.length ? (total > hits.length ? `The best ${hits.length} of ${total.toLocaleString('en')} matches. Type more to narrow them.` : `${total} ${total === 1 ? 'match' : 'matches'}`) : past.busy ? '' : `Nothing here is called “${query.trim()}”.`) : 'Everyone and everything that has a name, past or present.'}
+          {past.busy && ' Reading the names of the dead.'}
+          {past.error && ` The names of the dead could not be read. ${past.error}`}
+          {!past.busy && past.unread > 0 && <> Names of the dead are in {past.unread} more files. <button type="button" className="k-link" onClick={past.read}>Search them too</button></>}
         </p>
       </div>
     </dialog>

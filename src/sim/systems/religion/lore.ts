@@ -275,7 +275,7 @@ export function holyPlaces(w: World, rng: Rng, languageId: number, gods: Religio
     if (d.key === 'volcano') out.push({ cell: d.cell, name: here.volcano?.name === 'the mountain' ? 'The Smoking Mountain' : here.volcano!.name, why: `The volcano ${from(d.cell)}. Its smoke is read as the breath of ${god}.` })
     else if (d.key === 'river') add(d.cell, 'river', rng.pick(['Ford', 'Bend', 'Landing']), `The river runs strongest here, ${from(d.cell)}. ${cap(god)} is said to have crossed at this point.`)
     else if (d.key === 'heights') add(d.cell, 'mountains', rng.pick(['Height', 'Stair', 'Shoulder']), `The highest ground in sight, ${here.peakMetres} m above the sea and ${from(d.cell)}.`)
-    else if (d.key === 'forest') add(d.cell, 'forest', rng.pick(['Grove', 'Wood']), `The oldest trees ${from(d.cell)}. No one cuts wood here.`)
+    else if (d.key === 'forest') add(d.cell, 'forest', rng.pick(['Grove', 'Wood']), `The oldest trees ${from(d.cell)}. Followers cut no wood here unless they are starving.`)
     else if (d.key === 'lake') add(d.cell, 'lake', rng.pick(['Shore', 'Mere']), `The lake ${from(d.cell)}, where ${d.offering} is given to the water.`)
   }
   if (!out.length) add(here.cell, 'settlement', rng.pick(['Ring', 'Stone', 'Hearth']), `The oldest gathering ground, ${from(here.cell)}. ${cap(domains[0].offering)} is brought here.`)

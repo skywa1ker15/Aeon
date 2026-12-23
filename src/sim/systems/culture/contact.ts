@@ -1,6 +1,6 @@
 /** How closely settlements are linked, and what life there teaches. */
 import { MODS, WATER_OCEAN, WATER_SEA } from '../../constants.ts'
-import { nearestCell } from '../../core/grid.ts'
+import { nearestCell, type Grid } from '../../core/grid.ts'
 import type { Settlement, SimContext, World } from '../../types.ts'
 import { kmBetween, livedAxes, livelihood, strongestFactor } from './means.ts'
 import type { Factor, Livelihood, Lived } from './means.ts'
@@ -11,7 +11,32 @@ const LAND = MODS.indexOf('land_travel'), SEA = MODS.indexOf('sea_travel'), TALK
 /** Distance at which contact falls to a quarter for people on foot, km. */
 const WALKING_REACH = 130
 
-/** 1 neighbours .. 0 out of touch. Grows with roads, animals to ride and long-distance messages; open sea cuts it for people without boats. */
+const halfways = new WeakMap<Grid, Map<number, number>>()
+/** The cell halfway between two others. A pure function of the grid, so it is cached: every pair of neighbours asks each year. */
+function halfway(g: Grid, a: number, b: number): number {
+  let known = halfways.get(g)
+  if (!known) halfways.set(g, (known = new Map()))
+  const from = Math.min(a, b), to = Math.max(a, b), key = from * g.count + to
+  let half = known.get(key)
+  if (half === undefined) {
+    const p = g.pos, i = from * 3, j = to * 3
+    if (known.size > 100_000) known.clear()
+    known.set(key, (half = nearestCell(g, p[i]! + p[j]!, p[i + 1]! + p[j + 1]!, p[i + 2]! + p[j + 2]!, from)))
+  }
+  return half
+}
+/** Metres by which the ground halfway has to overlook both places before it counts as a mountain barrier. */
+const RIDGE = 500
+/** Share of everyday contact that the ground between two places lets through: open sea without boats 0.25, a mountain ridge 0.4, otherwise 1. */
+export function passage(w: World, a: Settlement, b: Settlement): number {
+  const { grid, water, elevation } = w.planet, half = halfway(grid, a.cell, b.cell)
+  if (water[half] === WATER_OCEAN || water[half] === WATER_SEA) return a.mods[SEA]! > 1 || b.mods[SEA]! > 1 ? 1 : 0.25
+  return elevation[half]! - Math.max(elevation[a.cell]!, elevation[b.cell]!) > RIDGE ? 0.4 : 1
+}
+/** Fairs, courts, marriages and work bring the places of one state together. A border between two states keeps most people on their own side. */
+export const sharedRule = (a: Settlement, b: Settlement): number => (a.civId === 0 || b.civId === 0 ? 1 : a.civId === b.civId ? 1.4 : 0.3)
+
+/** 1 neighbours .. 0 out of touch. Grows with roads, animals to ride and long-distance messages; sea and mountains cut it. */
 export function closeness(w: World, a: Settlement, b: Settlement): number {
   const p = w.planet.grid.pos, i = a.cell * 3, j = b.cell * 3, ma = a.mods, mb = b.mods
   const x = p[i]! - p[j]!, y = p[i + 1]! - p[j + 1]!, z = p[i + 2]! - p[j + 2]!
@@ -20,10 +45,7 @@ export function closeness(w: World, a: Settlement, b: Settlement): number {
   const d = (x * x + y * y + z * z) / (reach * reach)
   if (d > 4) return 0
   const k = 1 / ((1 + d) * (1 + d))
-  if (k < 0.15 || k > 0.9 || ma[SEA]! > 1 || mb[SEA]! > 1) return k
-  const half = nearestCell(w.planet.grid, p[i]! + p[j]!, p[i + 1]! + p[j + 1]!, p[i + 2]! + p[j + 2]!, a.cell)
-  const water = w.planet.water[half]!
-  return water === WATER_OCEAN || water === WATER_SEA ? k * 0.25 : k
+  return k < 0.15 || k > 0.9 ? k : k * passage(w, a, b)
 }
 /** Settlement id -> trading partners over open routes. */
 export function tradePartners(w: World): Map<number, number[]> {

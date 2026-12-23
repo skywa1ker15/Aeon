@@ -1,10 +1,12 @@
 import * as THREE from 'three'
 import type { World } from '../../sim/types.ts'
 import type { AppState, Selection } from '../state/store.ts'
+import type { SkyState } from './surfaceSky.ts'
 import type { Place, Quality, SurfaceLayer, TerrainField, ViewContext } from './types.ts'
 import { BUILDINGS } from '../../sim/constants.ts'
 import { hashInts } from '../../sim/core/rng.ts'
 import { planSettlement, SIZE, type SettlementPlan } from './settlementLayout.ts'
+import { campHome } from './surface/armyCamp.ts'
 import { buildForm, formKey } from './surface/buildingsForms.ts'
 import { createEffects, type Effects, type FireSource, type SmokeSource } from './surface/buildingsEffects.ts'
 import { createGround, growCrops, type Ground } from './surface/buildingsGround.ts'
@@ -194,9 +196,11 @@ export function createSurfaceBuildings(): SurfaceLayer {
   }
   const rebuild = (): void => {
     if (!scene || !world || !place) return
-    const s = place.settlementId ? world.settlements.get(place.settlementId) : undefined
+    const here = place.settlementId ? world.settlements.get(place.settlementId) : undefined, home = here ? undefined : campHome(world, place.cell)
+    // In open country only armies camp, in the tents they brought from home.
+    const s = here ?? (home && { ...home, cell: place.cell, besiegedBy: 0, endedTick: -1, population: 1 })
     if (!s) { if (batch) sync([]); plan = null; set = null; ground.mesh.visible = false; effects.build([], [], quality); return }
-    const p = planSettlement(world, s.id, place.field)
+    const p = planSettlement(world, here ? here.id : 0, place.field)
     const st = readSetting(world, s, place.field, p.center.x, p.center.z)
     // Everything the look depends on besides the plan itself.
     const key = [st.tier, st.style.roof, st.style.wall, st.style.trim, st.style.cloth, st.style.accent, st.burning.toFixed(2), st.broken.toFixed(2), st.ended, st.inhabited, st.ended ? Math.floor(st.yearsEmpty / 5) : 0, st.dry, st.cold, st.wooded, s.known.join()].join('|')
@@ -255,8 +259,10 @@ export function createSurfaceBuildings(): SurfaceLayer {
       const low = 1 - THREE.MathUtils.smoothstep(ctx.sun.y, 0, 0.35), cloud = ctx.weather.cloud
       shared.uSky.value.setRGB(0.3, 0.42, 0.6).lerp(c0.setRGB(0.5, 0.53, 0.56), cloud).lerp(c0.setRGB(0.62, 0.42, 0.3), low * 0.45).multiplyScalar(0.02 + day * 0.98)
       shared.uSunCol.value.copy(ctx.sunColor).multiplyScalar(day * (1 - cloud * 0.55) * 1.3)
-      // Smoke drifts with the prevailing wind the town was planned for.
-      wind.set(plan.downwind.x, plan.downwind.z)
+      // Smoke drifts with the wind of the sky; the prevailing wind the town was planned for stands in where there is no sky.
+      const blow = (scene.userData['sky'] as SkyState | undefined)?.wind
+      if (blow && blow.lengthSq() > 0.01) wind.copy(blow).normalize()
+      else wind.set(plan.downwind.x, plan.downwind.z)
       growCrops(ground.own, ctx.seasonPhase, (world!.planet.grid.lat[place!.cell] ?? 0) < 0)
       effects.update(eye, night, Math.max(0.25, evening, morning, set.cold ? 0.7 : 0), ctx.time)
       detail(eye.position)

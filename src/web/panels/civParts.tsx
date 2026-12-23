@@ -5,11 +5,12 @@ import './civ.css'
 import { GOODS } from '../../sim/constants.ts'
 import type { HistoricalEvent, TradeRoute, World } from '../../sim/types.ts'
 import { bitHas } from '../../sim/core/bitset.ts'
-import { loadEvents } from '../state/data.ts'
+import { eventCoverage, loadEvents } from '../state/data.ts'
 import { actions, useStore } from '../state/store.ts'
 import { Button, Empty, EntityLink, Field, LineChart, Meter, Note, Section, cx, formatNumber, formatYear, humanize } from '../ui/kit.tsx'
 import { BANDS, BAND_YEARS, knownList, roleOf, techDomains, techName } from './civData.ts'
-import type { GoodRow, Mix } from './civData.ts'
+import type { Figure, GoodRow, Mix } from './civData.ts'
+import { PersonLink, useRecord } from './worldviews/shared.tsx'
 
 // ───────── words
 /** Picks one of evenly spaced words for a 0..1 value. */
@@ -113,6 +114,20 @@ export const Notables = ({ w, rows, where }: { w: World; rows: number[]; where?:
     </Item>
   ))}</ul>
 )
+/** Age of the living, years of the dead once their record is read. */
+function Years({ w, id }: { w: World; id: number }) {
+  const row = w.people.row(id), record = useRecord(w, id)
+  if (w.people.isAlive(id)) return <>{Math.floor(w.people.ageYears(row, w.tick))} years old</>
+  return record ? <>{record.born < 0 ? 'died in year ' : `year ${yearOf(record.born)} to `}{yearOf(record.died)}</> : <>no longer alive</>
+}
+/** People with what they did, each deed linked to its event where there is one. */
+export const Figures = ({ w, figures }: { w: World; figures: readonly Figure[] }) => (
+  <More items={figures} first={8} noun="people">{(f) => (
+    <Item key={f.id} title={<PersonLink w={w} id={f.id} name={f.name || undefined} />} value={<Years w={w} id={f.id} />}>
+      {f.roles.map((r, i) => <span key={i}>{i > 0 && ' '}{r.event ? <EntityLink to={{ kind: 'event', id: r.event }}>{r.text}</EntityLink> : r.text}.</span>)}
+    </Item>
+  )}</More>
+)
 
 const ROW = 40, VIEW = ROW * 8
 type Sort = 'name' | 'young' | 'old' | 'standing' | 'work'
@@ -167,15 +182,17 @@ export function ResidentList({ w, rev, rows }: { w: World; rev: number; rows: nu
 // ───────── goods
 /** Whole numbers from 10 up and one decimal below, so a column reads evenly. */
 export const amount = (v: number): string => (v >= 1e4 ? formatNumber(v) : v >= 10 ? Math.round(v).toLocaleString('en') : v >= 0.05 ? v.toFixed(1).replace('.0', '') : v > 0 ? 'under 0.1' : '0')
+/** Price of one unit in units of food at its normal worth. */
+export const cost = (v: number): string => (v >= 100 ? formatNumber(v) : v >= 10 ? v.toFixed(1) : v.toFixed(2))
 export const GoodsTable = ({ goods }: { goods: GoodRow[] }) => (
   <>
     <table className="cv-table">
-      <thead><tr><th scope="col">Good</th><th scope="col">Made</th><th scope="col">Used</th><th scope="col">Stored</th><th scope="col">Price</th></tr></thead>
+      <thead><tr><th scope="col">Good</th><th scope="col">Made</th><th scope="col">Used</th><th scope="col">Stored</th><th scope="col">Price</th><th scope="col">Of normal</th></tr></thead>
       <tbody>{goods.map((g) => (
-        <tr key={g.good}><th scope="row">{humanize(GOODS[g.good]!)}</th><td>{amount(g.made)}</td><td>{amount(g.used)}</td><td>{amount(g.stock)}</td><td>{g.price.toFixed(2)}</td></tr>
+        <tr key={g.good}><th scope="row">{humanize(GOODS[g.good]!)}</th><td>{amount(g.made)}</td><td>{amount(g.used)}</td><td>{amount(g.stock)}</td><td>{cost(g.worth)}</td><td>{share(g.price, 1)}</td></tr>
       ))}</tbody>
     </table>
-    <Note>Made and used are for this season. One unit is what one person typically needs for a season.</Note>
+    <Note>Made and used are for this season. One unit is what one person typically needs for a season. The price of one unit is counted in units of food at its normal worth. Above 100% of normal a good is scarcer than usual.</Note>
   </>
 )
 export const Routes = ({ w, routes }: { w: World; routes: TradeRoute[] }) => (
@@ -213,27 +230,30 @@ const ROUTINE = new Set(['birth', 'death', 'marriage'])
 /** Newest first. Routine events stay out until asked for. */
 export function EventHistory({ w, matches, from, to }: { w: World; matches: (e: HistoricalEvent) => boolean; from: number; to: number }) {
   const events = useStore((s) => s.events)
-  const manifest = useStore((s) => s.manifest)
   const [routine, setRoutine] = useState(false)
-  const [load, setLoad] = useState<'idle' | 'busy' | 'done' | string>('idle')
+  const [load, setLoad] = useState<'idle' | 'busy' | string>('idle')
   const all = useMemo(() => events.filter(matches).sort((a, b) => b.tick - a.tick || b.id - a.id), [events, matches])
   const minor = useMemo(() => all.filter((e) => e.importance === 0 || (e.importance < 2 && ROUTINE.has(e.type))), [all])
   const shown = useMemo(() => { if (routine) return all; const skip = new Set(minor); return all.filter((e) => !skip.has(e)) }, [all, minor, routine])
-  const canLoad = manifest !== null && manifest.worldId === w.meta.id && manifest.events.blocks.length > 0
+  // Smaller events are kept in parts, published ones and those of a private world alike.
+  const missing = useMemo(() => { const c = eventCoverage(from, to); return c.needed - c.loaded }, [w, events, from, to])
   const fetchAll = (): void => {
     setLoad('busy')
-    loadEvents(from, to).then(() => setLoad('done'), (e: unknown) => setLoad(e instanceof Error ? e.message : String(e)))
+    loadEvents(from, to).then(() => setLoad('idle'), (e: unknown) => setLoad(e instanceof Error ? e.message : String(e)))
   }
   return (
     <Section title="Events">
       {minor.length > 0 && <label className="cv-check"><input type="checkbox" checked={routine} onChange={(e) => setRoutine(e.target.checked)} />Include {plural(minor.length, 'birth, death or other routine event', 'births, deaths and other routine events')}</label>}
       {shown.length === 0 ? <Empty>{all.length ? 'Only routine events are on record so far.' : 'No events are loaded for it yet.'}</Empty> : <EventRows events={shown} />}
-      {canLoad && load !== 'done' && (
-        <div className="cv-actions" style={{ marginTop: 'var(--s4)' }}>
-          <Button disabled={load === 'busy'} onClick={fetchAll}>{load === 'busy' ? 'Loading events' : 'Load the complete record'}</Button>
-        </div>
+      {(missing > 0 || load === 'busy') && (
+        <>
+          <Note>{missing === 1 ? 'One part' : `${missing} parts`} of the stored history of these years {missing === 1 ? 'is' : 'are'} not loaded, so smaller events may be missing here.</Note>
+          <div className="cv-actions" style={{ marginTop: 'var(--s3)' }}>
+            <Button disabled={load === 'busy'} onClick={fetchAll}>{load === 'busy' ? 'Loading events' : 'Load the complete record'}</Button>
+          </div>
+        </>
       )}
-      {!['idle', 'busy', 'done'].includes(load) && <Note>The record could not be loaded: {load}</Note>}
+      {!['idle', 'busy'].includes(load) && <Note>The record could not be loaded: {load}</Note>}
     </Section>
   )
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CULTURE_AXES, DEATH_CAUSES, FLAG, GENOME_BYTES, LOCI, MODS, N_NEEDS, N_PERSONALITY, N_RELATIONS, N_TRAITS, NEEDS, OCCUPATIONS, PERSONALITY, RELATION_KINDS, TECH_WORDS, TRAITS } from '../../src/sim/constants.ts'
+import { CULTURE_AXES, DEATH_CAUSES, FLAG, GENOME_BYTES, LOCI, MEMORY_KINDS, MODS, N_MEMORIES, N_NEEDS, N_PERSONALITY, N_RELATIONS, N_TRAITS, NEEDS, OCCUPATIONS, PERSONALITY, RELATION_KINDS, TECH_WORDS, TRAITS } from '../../src/sim/constants.ts'
 import { Rng } from '../../src/sim/core/rng.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import { areCloseKin } from '../../src/sim/systems/genetics.ts'
@@ -114,6 +114,20 @@ describe('marriage', () => {
 })
 
 describe('causes and consequences', () => {
+  it('children remember the death of a parent, the young more deeply', () => {
+    const w = bareWorld()
+    const p = w.people, kind = MEMORY_KINDS.indexOf('death_of_parent')
+    const child = living(w).find((r) => p.row(p.mother[r]!) >= 0 && p.ageYears(r, w.tick) < 14)!
+    const mother = p.row(p.mother[child]!), motherId = p.id[mother]!
+    const ctx = createContext(w)
+    ctx.kill(mother, 'accident')
+    const slot = Array.from({ length: N_MEMORIES }, (_, i) => child * N_MEMORIES + i).find((at) => p.memKind[at] === kind)!
+    expect([p.memRef[slot], p.memTick[slot]]).toEqual([motherId, w.tick])
+    expect(p.memValence[slot]).toBeLessThan(-60)
+    expect(p.stress[child]).toBeGreaterThanOrEqual(0.3)
+    expect(living(w).filter((r) => p.mother[r] !== motherId).some((r) => p.memKind.subarray(r * N_MEMORIES, (r + 1) * N_MEMORIES).includes(kind))).toBe(false)
+  })
+
   it('hunger kills, prevents conception and points back at its cause', () => {
     const fed = bareWorld({ seed: 'hunger', size: 150 }), hungry = bareWorld({ seed: 'hunger', size: 150 })
     let drought = 0
@@ -224,8 +238,11 @@ describe('causes and consequences', () => {
 })
 
 describe('eighty years with enough of everything', () => {
+  const START = 500
   const run = (seed: string): { w: World; births: Map<number, number[]>; events: number } => {
-    const w = bareWorld({ seed, size: 200 })
+    const w = bareWorld({ seed, size: START / 2 })
+    // Three times the wild food of the richest real country, so that a camp this large is not crowded. Crowded foragers are tested below.
+    w.planet.vegetation.fill(3)
     const births = new Map<number, number[]>()
     let events = 0
     live(w, 80, undefined, () => {
@@ -248,8 +265,8 @@ describe('eighty years with enough of everything', () => {
   it('keeps the ledger balanced and families consistent, and grows slowly', () => {
     expect(balance(w)).toBe(p.count)
     expect(w.settlements.all().reduce((n, s) => n + s.population, 0)).toBe(p.count)
-    expect(p.count).toBeGreaterThan(400)
-    expect(p.count).toBeLessThan(400 * 3)
+    expect(p.count).toBeGreaterThan(START * 0.85)
+    expect(p.count).toBeLessThan(START * 1.8)
     for (const r of living(w)) {
       const spouse = p.spouse[r]!
       if (spouse) {
@@ -300,14 +317,76 @@ describe('eighty years with enough of everything', () => {
   })
 })
 
+const farming = (w: World): void => { for (const s of w.settlements) s.labor[OCCUPATIONS.indexOf('farmer')] = 50 }
+
+describe('what sets the number of children', () => {
+  const births = (years: number, before: (w: World) => void, size = 200): number => {
+    const w = bareWorld({ seed: 'room', size })
+    live(w, years, () => before(w))
+    return w.ledger.births
+  }
+
+  it('foragers bear fewer where many people share the same wild land, and farmers do not feel it', () => {
+    const rich = (w: World): void => { w.planet.vegetation.fill(1) }, poor = (w: World): void => { w.planet.vegetation.fill(0.15) }
+    expect(births(20, poor)).toBeLessThan(births(20, rich) * 0.8)
+    expect(births(20, (w) => { poor(w); farming(w) })).toBeGreaterThan(births(20, poor) * 1.4)
+  })
+
+  it('people on the move space births more widely than people in camp', () => {
+    const camp = births(20, (w) => { for (const s of w.settlements) { s.mobile = true; s.arrivedTick = 0 } })
+    const trail = births(20, (w) => { for (const s of w.settlements) { s.mobile = true; s.arrivedTick = w.tick } })
+    expect(trail).toBeLessThan(camp * 0.97)
+  })
+
+  it('schooled, prosperous couples whose children survive have small families', () => {
+    const medicine = MODS.indexOf('medicine'), literacy = MODS.indexOf('literacy')
+    const modern = (schooled: boolean) => (w: World): void => {
+      farming(w)
+      for (const s of w.settlements) { s.mods[medicine] = 7; s.mods[literacy] = schooled ? 1 : 0; s.prosperity = schooled ? 0.8 : 0.1 }
+      if (schooled) for (let r = 0; r < w.people.count; r++) w.people.flags[r]! |= FLAG.literate
+    }
+    const before = births(40, (w) => farming(w)), poor = births(40, modern(false)), rich = births(40, modern(true))
+    expect(rich).toBeLessThan(before * 0.65)
+    expect(rich).toBeLessThan(poor * 0.85)
+  })
+
+  it('a woman left over when men are few can still have children, with a married man of her place', () => {
+    const w = bareWorld({ seed: 'few men', size: 60 })
+    const p = w.people
+    for (const s of [1, 2]) adults(w, 1, s).filter((r) => p.spouse[r] === 0 || r % 3 === 0).forEach((r) => { const wife = p.row(p.spouse[r]!); if (wife >= 0) p.spouse[wife] = 0; p.dead[r] = 1; w.ledger.deaths++ })
+    p.sweep()
+    recount(w)
+    let shared = 0
+    live(w, 12, () => { for (const s of w.settlements) s.mods[MODS.indexOf('literacy')] = 0 }, () => {
+      for (const e of w.history.pending) if (e.type === 'birth') { const [, mother, father] = e.people as [number, number, number]; const m = p.row(mother), f = p.row(father); if (m >= 0 && f >= 0 && p.spouse[m] === 0 && p.spouse[f] !== 0) shared++ }
+      w.history.pending.length = 0
+    })
+    expect(shared).toBeGreaterThan(0)
+  })
+})
+
 describe('workload governor', () => {
   it('holds the population near the configured maximum without removing anyone', () => {
     const w = bareWorld({ seed: 'full', size: 200 })
     w.config.maxPopulation = 420
     let peak = 0
-    live(w, 100, undefined, () => { peak = Math.max(peak, w.people.count); w.history.pending.length = 0 })
+    live(w, 100, () => farming(w), () => { peak = Math.max(peak, w.people.count); w.history.pending.length = 0 })
     expect(peak).toBeLessThan(420 * 1.12)
     expect(w.people.count).toBeGreaterThan(420 * 0.7)
     expect(w.ledger.removed).toBe(0)
+  })
+
+  it('settles without swinging: births stay level once the world is full', () => {
+    const w = bareWorld({ seed: 'level', size: 500 })
+    w.config.maxPopulation = 1500
+    const decades: number[] = []
+    let before = 0
+    live(w, 220, () => farming(w), () => {
+      w.history.pending.length = 0
+      if (w.tick % 40 === 0) { decades.push(w.ledger.births - before); before = w.ledger.births }
+    })
+    const late = decades.slice(-12), mean = late.reduce((a, b) => a + b, 0) / late.length
+    expect(Math.max(...late)).toBeLessThan(mean * 1.25)
+    expect(Math.min(...late)).toBeGreaterThan(mean * 0.75)
   })
 })

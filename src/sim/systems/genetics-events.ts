@@ -1,9 +1,10 @@
-/** What the genetics system tells history: bottlenecks, traits that evolved, and peoples that grew apart. */
-import { GENOME_BYTES, GOODS, N_TRAITS, TRAITS } from '../constants.ts'
+/** What the genetics system tells history: bottlenecks, founders, traits that evolved, peoples that grew, grew apart or ended, and the end of humanity. */
+import { GOODS, N_TRAITS, TRAITS } from '../constants.ts'
 import type { EventType, Trait } from '../constants.ts'
 import { altitude, distanceKm } from '../core/geo.ts'
-import type { GeneticsState, HistoricalEvent, Settlement, SimContext, World } from '../types.ts'
-import { geneticValues } from './genetics-genome.ts'
+import type { GenePool, HistoricalEvent, Settlement, SimContext, World } from '../types.ts'
+import { GENERATION, heirsOf, movedIn, poolOf, rootOf } from './genetics-descent.ts'
+import type { Memory, Pool, Reading } from './genetics-descent.ts'
 
 /** One culture's population this year. */
 export interface Group {
@@ -16,11 +17,10 @@ export interface Group {
   sample: number[]
   /** Expected heterozygosity, 0..1. */
   het: number
-  /** Living members who were born in a settlement of another culture. */
+  /** Living members who were born among another people. */
   inflow: number
 }
-export interface PairMeasure { a: Group; b: Group; fst: number; /** People of either culture born in a settlement of the other. */ exchanged: number }
-export type Memory = NonNullable<GeneticsState['memory']>
+export interface PairMeasure { a: Group; b: Group; fst: number }
 
 const YEARS = 4
 const yearOf = (tick: number): number => Math.floor(tick / YEARS)
@@ -93,6 +93,80 @@ export function watchBottlenecks(ctx: SimContext, mem: Memory, groups: readonly 
   mem.peaks = kept
 }
 
+// ───────── the end of a people, and of all of them
+/** Members a people must once have had for its end to enter history, and entries kept. */
+const REMEMBERED = 25, GONE_MAX = 80
+/** Closes the record of peoples without a living member. When nobody carries their family lines either, their part of humanity is lost, and history says so. */
+export function closePeoples(ctx: SimContext, mem: Memory, groups: readonly Group[]): void {
+  const { w, tick } = ctx, g = w.genetics
+  const over = (mem.peoples ?? []).filter((x) => !groups.some((y) => y.id === x.cultureId))
+  if (over.length === 0) return
+  mem.peoples = mem.peoples!.filter((x) => !over.includes(x))
+  for (const x of over) {
+    const name = w.cultures.get(x.cultureId)?.name ?? 'people', heirs = heirsOf(w, x.lines)
+    if (x.peak < REMEMBERED) continue
+    g.gone = [...(g.gone ?? []), { cultureId: x.cultureId, name, tick, peak: x.peak, peakTick: x.peakTick, heirs }].slice(-GONE_MAX)
+    if (heirs > 0 || groups.length === 0) continue
+    const homes = mem.peaks.find((y) => y.cultureId === x.cultureId)?.homes ?? []
+    const last = w.history.recent.findLast((e) => e.data['previous'] === x.cultureId && e.tick >= tick - 2 * YEARS)
+    const harm = harmTo(ctx, homes, tick - PEAK_MEMORY)
+    ctx.emit({
+      type: 'bottleneck', importance: x.peak >= 300 ? 3 : 2, title: `The line of the ${name} is extinct`,
+      description: `The ${name} numbered ${x.peak} in year ${yearOf(x.peakTick)}. None of them is left, and nobody alive in any other people carries one of their mother or father lines.`,
+      cause: harm.length > 0 ? harm.map((e) => `${e.title} (year ${yearOf(e.tick)})`).join('; ') : `More of the ${name} died than were born until the last of them was gone, with no single disaster on record`,
+      causes: [...(last ? [last.id] : []), ...harm.map((e) => e.id)], cell: w.settlements.get(homes[0] ?? 0)?.cell ?? -1, settlements: homes.slice(0, 6),
+      data: { culture: x.cultureId, from: x.peak, to: 0 }, key: `genetics:gone:${x.cultureId}`, keyYears: 1000,
+    })
+  }
+}
+
+/** Nobody is left. Called once, on the season of the last death, while the dead are still in the store. */
+export function endOfHumanity(ctx: SimContext): void {
+  const { w, tick } = ctx, p = w.people, g = w.genetics
+  const last = w.history.pendingDead.at(-1), row = last ? p.row(last.id) : -1
+  const homes = [...new Set(Array.from({ length: p.count }, (_, r) => p.settlement[r]!))]
+  const place = w.settlements.get(last?.settlement ?? homes[0] ?? 0)
+  const { population, tick: ticks } = w.stats
+  let top = 0
+  for (let i = 1; i < population.length; i++) if (population[i]! > population[top]!) top = i
+  const since = Math.max(0, tick - PEAK_MEMORY)
+  const harm = w.history.recent.filter((e) => e.tick >= since && (HARM.includes(e.type) || e.type === 'bottleneck')).sort((a, b) => b.importance - a.importance || b.id - a.id).slice(0, 4)
+  const name = last ? `${last.given} ${last.family}`.trim() : 'The last person'
+  const age = row >= 0 ? `, aged ${Math.floor(p.ageYears(row, tick))},` : ''
+  ctx.emit({
+    type: 'bottleneck', importance: 5, title: 'Humanity is extinct',
+    description: `${name}${age} died${place ? ` in ${place.name}` : ''} in year ${ctx.year}, and nobody is left alive.${population.length > 0 && population[top]! > 0 ? ` There had been as many as ${population[top]} people, in year ${yearOf(ticks[top]!)}.` : ''} In all, ${w.ledger.deaths} people lived and died in this world.`,
+    cause: `${last ? `${name} died of ${last.cause}` : 'The last people died'}${harm.length > 0 ? `, after ${harm.map((e) => `${e.title} (year ${yearOf(e.tick)})`).join('; ')}` : ', after years with more deaths than births and no single disaster on record'}`,
+    causes: [last?.deathEvent ?? 0, ...harm.map((e) => e.id)], people: last ? [last.id] : [], cell: place?.cell ?? -1, settlements: place ? [place.id] : [],
+    consequences: ['No mother line, father line or people remains'], data: { from: population[top] ?? 0, to: 0, deaths: w.ledger.deaths },
+  })
+  Object.assign(g, { extinctTick: tick, diversity: 0, fst: 0, effectivePopulation: 0, mtLines: 0, yLines: 0, populations: [], descent: [] })
+}
+
+// ───────── founders
+/** A new people this small may owe its make-up to who happened to be in it. */
+const FEW = 200
+/** Share of the parent's variety that must be missing for the loss to be told. */
+const FOUNDER_LOSS = 0.04
+/** Tells of a people that began with few ancestors and carries clearly less variety than the people it left. */
+export function noteFounders(ctx: SimContext, x: GenePool): void {
+  const { w } = ctx
+  if (x.founders > FEW || x.parentDiversity <= 0 || x.diversity > x.parentDiversity * (1 - FOUNDER_LOSS)) return
+  const name = w.cultures.get(x.cultureId)?.name ?? 'people', parent = w.cultures.get(x.parentId)?.name ?? 'older people'
+  const split = w.history.recent.findLast((e) => e.type === 'culture_split' && e.data['culture'] === x.cultureId)
+  const home = ctx.settlements().filter((s) => s.cultureId === x.cultureId).sort((a, b) => b.population - a.population || a.id - b.id)[0]
+  const trait = TRAIT_TEXT[TRAITS[x.trait]!]
+  ctx.emit({
+    type: 'bottleneck', importance: 2, title: `The ${name} descend from few ancestors`,
+    description: `When the ${name} were first told apart from the ${parent} they were ${x.founders} people of ${x.mtLines} mother ${x.mtLines === 1 ? 'line' : 'lines'}, ${x.breeders} of them of an age to have children. Two copies of a gene drawn at random differ ${n0(x.diversity * 100)} percent of the time among them and ${n0(x.parentDiversity * 100)} percent among the ${parent}.${Math.abs(x.gap) >= 5 ? ` They are ${x.gap > 0 ? trait.up : trait.down} by inheritance, ${n0(Math.abs(x.gap))} points of 255 from the ${parent}.` : ''}`,
+    cause: `${split ? `${split.title}. ` : ''}A small group carries only part of the variety of the people it leaves`,
+    causes: split ? [split.id] : [], cell: home?.cell ?? -1, settlements: home ? [home.id] : [], civs: home?.civId ? [home.civId] : [],
+    data: { culture: x.cultureId, parent: x.parentId, founders: x.founders, breeders: x.breeders, heterozygosity: round3(x.diversity), parentHeterozygosity: round3(x.parentDiversity) },
+    key: `genetics:founders:${x.cultureId}`, keyYears: 1000,
+  })
+}
+const round3 = (x: number): number => Math.round(x * 1000) / 1000
+
 // ───────── evolution
 interface Pressure {
   value: (w: World, s: Settlement) => number
@@ -111,33 +185,43 @@ const PRESSURES = {
   herds: { value: (_w, s) => s.stock[LIVESTOCK]! / Math.max(1, s.population), high: 'where more livestock is kept', low: 'where less livestock is kept', events: ['domestication'] },
 } satisfies Record<string, Pressure>
 
-/** Plain wording for a rise and a fall, and the conditions that could plausibly select for the trait. */
-const TRAIT_TEXT: Record<Trait, { name: string; up: string; down: string; pressures: (keyof typeof PRESSURES)[] }> = {
-  height: { name: 'height', up: 'taller', down: 'shorter', pressures: ['temperature', 'food'] },
-  build: { name: 'build', up: 'stockier', down: 'slighter', pressures: ['temperature', 'food'] },
-  strength: { name: 'strength', up: 'stronger', down: 'less strong', pressures: ['food'] },
-  endurance: { name: 'endurance', up: 'more enduring', down: 'less enduring', pressures: ['temperature', 'altitude'] },
-  skin_tone: { name: 'skin tone', up: 'darker-skinned', down: 'lighter-skinned', pressures: ['sunlight'] },
-  hair_color: { name: 'hair colour', up: 'darker-haired', down: 'lighter-haired', pressures: ['sunlight'] },
-  hair_form: { name: 'hair form', up: 'curlier-haired', down: 'straighter-haired', pressures: ['temperature'] },
-  eye_color: { name: 'eye colour', up: 'darker-eyed', down: 'lighter-eyed', pressures: ['sunlight'] },
-  face_shape: { name: 'face shape', up: 'broader-faced', down: 'narrower-faced', pressures: ['temperature'] },
-  nose_shape: { name: 'nose shape', up: 'broader-nosed', down: 'narrower-nosed', pressures: ['temperature'] },
-  cold_adapt: { name: 'cold adaptation', up: 'better adapted to cold', down: 'less adapted to cold', pressures: ['temperature'] },
-  heat_adapt: { name: 'heat adaptation', up: 'better adapted to heat', down: 'less adapted to heat', pressures: ['temperature'] },
-  altitude_adapt: { name: 'altitude adaptation', up: 'better adapted to thin air', down: 'less adapted to thin air', pressures: ['altitude'] },
-  immunity: { name: 'immunity', up: 'more resistant to infection', down: 'less resistant to infection', pressures: ['crowding'] },
-  metabolism: { name: 'metabolism', up: 'faster to burn food', down: 'slower to burn food', pressures: ['food', 'temperature'] },
-  fertility: { name: 'fertility', up: 'more fertile', down: 'less fertile', pressures: ['food'] },
-  longevity: { name: 'longevity', up: 'slower to age', down: 'faster to age', pressures: ['food'] },
-  dairy_digestion: { name: 'milk digestion', up: 'better able to digest milk', down: 'less able to digest milk', pressures: ['herds'] },
-  cognition: { name: 'reasoning', up: 'stronger at reasoning', down: 'weaker at reasoning', pressures: ['crowding'] },
-  creativity: { name: 'creativity', up: 'more inventive', down: 'less inventive', pressures: ['crowding'] },
+interface TraitText {
+  name: string; up: string; down: string
+  /** Conditions under which the engine favours the trait (1) or its opposite (-1). */
+  favoured?: Partial<Record<keyof typeof PRESSURES, 1 | -1>>
+  /** Whether it changes who survives childhood, and who has more children (fertility itself, or the choice of partners). */
+  survival?: true; children?: true
+}
+/** Plain wording for a rise and a fall, and the ways in which lifecycle and health let the trait decide who lives and who has children. Traits without any can only drift. */
+const TRAIT_TEXT: Record<Trait, TraitText> = {
+  height: { name: 'height', up: 'taller', down: 'shorter', favoured: { food: 1 }, survival: true, children: true },
+  build: { name: 'build', up: 'stockier', down: 'slighter', favoured: { temperature: -1, food: -1 }, survival: true },
+  strength: { name: 'strength', up: 'stronger', down: 'less strong', favoured: { food: 1 }, survival: true, children: true },
+  endurance: { name: 'endurance', up: 'more enduring', down: 'less enduring', favoured: { altitude: 1 }, survival: true },
+  skin_tone: { name: 'skin tone', up: 'darker-skinned', down: 'lighter-skinned', favoured: { sunlight: 1 }, survival: true },
+  hair_color: { name: 'hair colour', up: 'darker-haired', down: 'lighter-haired' },
+  hair_form: { name: 'hair form', up: 'curlier-haired', down: 'straighter-haired' },
+  eye_color: { name: 'eye colour', up: 'darker-eyed', down: 'lighter-eyed' },
+  face_shape: { name: 'face shape', up: 'broader-faced', down: 'narrower-faced' },
+  nose_shape: { name: 'nose shape', up: 'broader-nosed', down: 'narrower-nosed' },
+  cold_adapt: { name: 'cold adaptation', up: 'better adapted to cold', down: 'less adapted to cold', favoured: { temperature: -1 }, survival: true },
+  heat_adapt: { name: 'heat adaptation', up: 'better adapted to heat', down: 'less adapted to heat', favoured: { temperature: 1 }, survival: true },
+  altitude_adapt: { name: 'altitude adaptation', up: 'better adapted to thin air', down: 'less adapted to thin air', favoured: { altitude: 1 }, survival: true },
+  immunity: { name: 'immunity', up: 'more resistant to infection', down: 'less resistant to infection', favoured: { crowding: 1 }, survival: true, children: true },
+  metabolism: { name: 'metabolism', up: 'faster to burn food', down: 'slower to burn food', favoured: { food: 1, temperature: -1 }, survival: true },
+  fertility: { name: 'fertility', up: 'more fertile', down: 'less fertile', children: true },
+  longevity: { name: 'longevity', up: 'slower to age', down: 'faster to age', children: true },
+  dairy_digestion: { name: 'milk digestion', up: 'better able to digest milk', down: 'less able to digest milk', favoured: { herds: 1 }, survival: true },
+  cognition: { name: 'reasoning', up: 'stronger at reasoning', down: 'weaker at reasoning', children: true },
+  creativity: { name: 'creativity', up: 'more inventive', down: 'less inventive' },
 }
 /** Shift of the inherited mean that counts as evolution: this many points of 255, and this share of the spread among the founders. */
 export const EVOLUTION_STEP = 12
 const EVOLUTION_SPREAD = 0.4
-const GENERATION_YEARS = 27
+/** Standard errors by which a difference must stand out. Brothers and sisters die and marry alike, so this is stricter than for strangers. */
+const CLEAR = 3.5
+/** Settlements needed to compare places, people a settlement needs to count, and the least number of lost children or elders to compare. */
+const PLACES = 6, PLACE_SIZE = 8, ENOUGH = 60
 
 /** Pearson correlation, 0 when either side does not vary. */
 function correlation(xs: number[], ys: number[]): number {
@@ -148,124 +232,160 @@ function correlation(xs: number[], ys: number[]): number {
   return xx > 1e-9 && yy > 1e-9 ? xy / Math.sqrt(xx * yy) : 0
 }
 
-/** Mean and standard deviation of the inherited trait values over the genome samples, each culture weighted by its size. */
-export function inheritedValues(w: World, groups: readonly Group[]): { mean: Float32Array; spread: Float32Array } {
-  const mean = new Float32Array(N_TRAITS), spread = new Float32Array(N_TRAITS)
-  const v = new Float32Array(64)
-  let total = 0
-  for (const g of groups) if (g.sample.length > 0) total += g.size
-  for (const g of groups) {
-    const weight = g.size / total / g.sample.length
-    for (const r of g.sample) {
-      geneticValues(w.people.genome, r * GENOME_BYTES, v)
-      for (let t = 0; t < N_TRAITS; t++) { const x = v[t]! - 128; mean[t]! += weight * x; spread[t]! += weight * x * x }
+interface Evidence { text: string; events: readonly EventType[]; data: Record<string, number> }
+/** What the lives and deaths of this people say about why a trait moved up (`sign` 1) or down (-1). Only ways in which the engine really selects are considered. */
+function evidenceFor(ctx: SimContext, mem: Memory, r: Reading, t: number, sign: number): Evidence[] {
+  const { w } = ctx, stocks = mem.stocks!, text = TRAIT_TEXT[TRAITS[t]!], found: Evidence[] = []
+  const { lost } = mem
+  if (text.survival && lost && lost.children >= ENOUGH) {
+    // Negative when the dead children carried less of what became more common.
+    const behind = (sign * lost.excess[t]!) / lost.children
+    if (-behind > (CLEAR * r.spread[t]!) / Math.sqrt(lost.children)) {
+      const perGeneration = -behind * Math.min(0.8, lost.children / Math.max(1, lost.births))
+      found.push({ text: `Children who inherited ${sign > 0 ? 'less' : 'more'} of it died more often: the ${n0(lost.children)} who died before the age of 15 within about a century stood ${(-behind).toFixed(1)} points ${sign > 0 ? 'below' : 'above'} their own people, which moves each generation by ${perGeneration.toFixed(1)}`, events: [], data: { lost: Math.round(lost.children), lostBy: Math.round(10 * sign * behind) / 10 } })
     }
   }
-  for (let t = 0; t < N_TRAITS; t++) { spread[t] = Math.sqrt(Math.max(0, spread[t]! - mean[t]! * mean[t]!)); mean[t]! += 128 }
-  return { mean, spread }
+  const e = r.elders
+  if (text.children && e.n >= ENOUGH) {
+    const cov = e.product[t]! / e.n - (e.value[t]! * e.kids) / (e.n * e.n)
+    const spread = Math.sqrt(Math.max(0, e.square[t]! / e.n - (e.value[t]! / e.n) ** 2) * Math.max(0, e.kidSquares / e.n - (e.kids / e.n) ** 2))
+    const c = spread > 0 ? cov / spread : 0
+    if (c * sign * Math.sqrt(e.n) > CLEAR) found.push({ text: `People who inherited ${sign > 0 ? 'more' : 'less'} of it had more children (correlation ${Math.abs(c).toFixed(2)} among ${e.n} past child-bearing age)`, events: [], data: { familySize: Math.round(100 * c) / 100 } })
+  }
+  const homes = [...r.places].flatMap(([id, x]) => { const s = w.settlements.get(id); return s && x.n >= PLACE_SIZE ? [{ s, moved: movedIn(stocks, x, t) }] : [] })
+  if (homes.length < PLACES) return found
+  let best: Evidence | undefined, most = 0
+  for (const [key, way] of Object.entries(text.favoured ?? {}) as [keyof typeof PRESSURES, 1 | -1][]) {
+    const pressure: Pressure = PRESSURES[key]
+    // Each settlement counts once: its people are too closely related to count one by one.
+    const c = correlation(homes.map((x) => pressure.value(w, x.s)), homes.map((x) => x.moved))
+    if (c * way <= Math.max(0.3, most) || (Math.abs(c) * Math.sqrt(homes.length - 2)) / Math.sqrt(Math.max(1e-6, 1 - c * c)) < CLEAR) continue
+    most = c * way
+    best = { events: pressure.events, text: `The change is greatest ${c * sign > 0 ? pressure.high : pressure.low} (correlation ${Math.abs(c).toFixed(2)} across ${homes.length} settlements)`, data: { places: Math.round(100 * c) / 100 } }
+  }
+  if (best) found.push(best)
+  return found
 }
 
-/** The condition that goes most closely with a trait among the sampled people, or null when nothing measurable does. */
-function strongestLink(w: World, t: number, sample: number[], sign: number): { r: number; text: string; events: readonly EventType[] } | null {
-  const p = w.people
-  const v = new Float32Array(64)
-  const values = sample.map((r) => { geneticValues(p.genome, r * GENOME_BYTES, v); return v[t]! })
-  const homes = sample.map((r) => w.settlements.get(p.settlement[r]!))
-  const places = new Set(homes).size
-  let best: { r: number; text: string; events: readonly EventType[] } | null = null
-  const consider = (xs: number[], ys: number[], where: string, high: string, low: string, events: readonly EventType[]): void => {
-    const r = correlation(xs, ys)
-    if (Math.abs(r) < 0.15 || Math.abs(r) * Math.sqrt(xs.length) < 3 || Math.abs(r) <= Math.abs(best?.r ?? 0)) return
-    best = { r, events, text: `${r * sign > 0 ? high : low} (correlation ${r.toFixed(2)} across ${xs.length} people${where})` }
-  }
-  if (places >= 3 && homes.every((s) => s !== undefined)) {
-    for (const key of TRAIT_TEXT[TRAITS[t]!].pressures) {
-      const e: Pressure = PRESSURES[key]
-      consider(homes.map((s) => e.value(w, s!)), values, ` in ${places} settlements`, e.high, e.low, e.events)
-    }
-  }
-  // Family size among those past child-bearing measures selection directly, and explains the change only when larger families carried more of it.
-  const past = sample.map((_, i) => i).filter((i) => p.ageYears(sample[i]!, w.tick) >= 42)
-  if (past.length >= 40) {
-    const children = past.map((i) => p.children[sample[i]!]!), carried = past.map((i) => values[i]!)
-    if (correlation(children, carried) * sign > 0) consider(children, carried, ' past child-bearing age', 'with more children', '', [])
+/** The people in which a trait has moved furthest in one direction, and the largest place they live in. */
+function furthest(ctx: SimContext, mem: Memory, r: Reading, t: number, sign: number): { id: number; by: number; home: Settlement } | null {
+  let best: { id: number; by: number; home: Settlement } | null = null
+  for (const [id, x] of r.peoples) {
+    const by = movedIn(mem.stocks!, x, t)
+    if (x.n < 12 || by * sign <= 0 || (best && by * sign <= best.by * sign)) continue
+    const home = ctx.settlements().filter((s) => s.cultureId === id).sort((a, b) => b.population - a.population || a.id - b.id)[0]
+    if (home) best = { id, by, home }
   }
   return best
 }
 
-/** Reports the inherited trait that has moved furthest since the founders and since it was last reported. */
-export function watchEvolution(ctx: SimContext, mem: Memory, groups: readonly Group[]): void {
-  const { w, tick } = ctx
-  const { mean } = inheritedValues(w, groups)
+/** Reports the inherited trait that has moved furthest along the lines of descent since the founders and since it was last reported. */
+export function watchEvolution(ctx: SimContext, mem: Memory, r: Reading): void {
+  const { w, tick } = ctx, stocks = mem.stocks!
   let t = -1, most = 1
   for (let k = 0; k < N_TRAITS; k++) {
-    const step = Math.max(EVOLUTION_STEP, EVOLUTION_SPREAD * mem.spread[k]!)
-    const since = Math.abs(mean[k]! - mem.reported[k]!) / step
-    if (since >= most && Math.abs(mean[k]! - mem.founder[k]!) >= step) { t = k; most = since }
+    const step = Math.max(EVOLUTION_STEP, EVOLUTION_SPREAD * mem.spread[k]!), moved = movedIn(stocks, r.all, k)
+    const since = Math.abs(moved - mem.reported[k]!) / step
+    if (since >= most && Math.abs(moved) >= step) { t = k; most = since }
   }
   if (t < 0) return
   const text = TRAIT_TEXT[TRAITS[t]!]
-  const from = mem.founder[t]!, to = mean[t]!, shift = to - from
+  const from = rootOf(stocks, r.all, t), shift = movedIn(stocks, r.all, t), to = from + shift
   const sd = mem.spread[t]!
-  const generations = (tick - mem.startTick) / YEARS / GENERATION_YEARS
+  const generations = Math.max(1, (tick - mem.startTick) / YEARS / GENERATION)
   const ne = Math.max(1, w.genetics.effectivePopulation)
   /** Expected wandering of a mean by chance alone (Lande's neutral drift). */
   const drift = sd * Math.sqrt(generations / ne)
-  const link = strongestLink(w, t, groups.flatMap((g) => g.sample), Math.sign(shift))
-  const chance = `chance alone would move it about ${n0(drift)} points in ${n0(generations)} generations with an effective population of ${n0(ne)}`
-  const story = link ? link.events.map((type) => latest(w, [type], mem.startTick)).filter((e) => e !== undefined) : []
-  mem.reported[t] = to
+  const evidence = evidenceFor(ctx, mem, r, t, Math.sign(shift))
+  const edits = w.history.recent.filter((e) => e.type === 'intervention' && e.tick >= mem.startTick && e.data['trait'] === TRAITS[t]).slice(-3)
+  const story = [...edits, ...evidence.flatMap((x) => x.events.map((type) => latest(w, [type], mem.startTick)).filter((e) => e !== undefined))]
+  const lead = furthest(ctx, mem, r, t, Math.sign(shift))
+  const why = [...edits.map((e) => e.title), ...evidence.map((x) => x.text)]
+  mem.reported[t] = shift
   ctx.emit({
     type: 'evolution', importance: Math.abs(shift) >= 2 * EVOLUTION_STEP ? 3 : 2,
     title: `People have become ${shift > 0 ? text.up : text.down} by inheritance`,
-    description: `The average inherited value for ${text.name} has gone from ${n0(from)} to ${n0(to)} on a scale of 0 to 255 since year ${yearOf(mem.startTick)}. That is ${(Math.abs(shift) / Math.max(1, sd)).toFixed(1)} times the spread among the founders; ${chance}.`,
-    cause: link ? `The change is strongest among people ${link.text}`
-      : Math.abs(shift) > 2 * drift ? `Selection or the growth of some families over others: the shift is larger than chance would give, but no measured condition explains it`
-        : `Chance drift: none of the measured conditions goes with it, and the shift is within what chance gives`,
-    causes: story.map((e) => e.id),
-    data: { trait: TRAITS[t]!, from: Math.round(from), to: Math.round(to), correlation: link ? Math.round(link.r * 100) / 100 : 0, driftExpected: Math.round(drift * 10) / 10 },
+    description: `On a scale of 0 to 255, people inherit an average of ${n0(to)} for ${text.name}. Their founding ancestors would have given them ${n0(from)}. The change came about inside families since year ${yearOf(mem.startTick)}, not because one people outgrew another. It is ${(Math.abs(shift) / Math.max(1, sd)).toFixed(1)} times the spread among the founders; chance alone would move it about ${n0(drift)} points in ${n0(generations)} ${generations < 1.5 ? 'generation' : 'generations'} with an effective population of ${n0(ne)}.${lead && r.peoples.size > 1 ? ` It has gone furthest among ${nameOf(w, lead.id).replace(/^The /, 'the ')}, by ${n0(Math.abs(lead.by))} points, whose largest settlement is ${lead.home.name}.` : ''}`,
+    cause: why.length > 0 ? why.join('. ')
+      : !text.survival && !text.children ? `Chance, or genes it shares with other traits: nobody lives longer or has more children for their ${text.name}`
+        : Math.abs(shift) > 2 * drift ? 'The shift is larger than chance would give, but neither early deaths, family sizes nor the conditions in different places explain it'
+          : 'Chance: which families had more children shows no link with it, and the shift is within what chance gives',
+    causes: story.map((e) => e.id), cell: lead?.home.cell, settlements: lead ? [lead.home.id] : [], civs: lead ? [lead.home.civId] : [],
+    data: { trait: TRAITS[t]!, from: Math.round(from), to: Math.round(to), driftExpected: Math.round(drift * 10) / 10, ...Object.assign({}, ...evidence.map((x) => x.data)) },
     key: `genetics:evolution:${TRAITS[t]}`, keyYears: 25,
   })
 }
 
+// ───────── peoples that outgrow others
+/** Change in a founding people's share of all descent that history notes. */
+const SHARE_STEP = 0.2
+/** Reports when humanity has come to descend from other people than before, and what that alone has done to the average person. */
+export function watchStocks(ctx: SimContext, mem: Memory, r: Reading): void {
+  const { w } = ctx, stocks = mem.stocks!
+  const share = stocks.map((_, g) => r.all.from[g]! / r.all.n)
+  const change = share.map((x, g) => x - stocks[g]!.told)
+  const vanished = stocks.filter((s, g) => share[g] === 0 && s.told > 0)
+  const step = Math.max(...change.map(Math.abs))
+  if (step < SHARE_STEP && vanished.length === 0) return
+  const up = change.indexOf(Math.max(...change)), down = change.indexOf(Math.min(...change))
+  const winner = stocks[up]!, loser = stocks[down]!
+  const part = (x: number): string => (x > 0 && x < 0.01 ? 'less than 1' : n0(100 * x))
+  /** Traits of the average person moved by the change of shares alone, largest first. */
+  const mixed = Array.from({ length: N_TRAITS }, (_, t) => ({ t, by: stocks.reduce((n, s, g) => n + change[g]! * s.base[t]!, 0) })).filter((x) => Math.abs(x.by) >= EVOLUTION_STEP / 2).sort((a, b) => Math.abs(b.by) - Math.abs(a.by)).slice(0, 3)
+  const falls = w.history.recent.filter((e) => e.type === 'bottleneck' && stocks.some((s, g) => change[g]! < 0 && s.cultureId > 0 && s.cultureId === e.data['culture'])).slice(-3)
+  const parts = change.map((x, g) => ({ x, g })).filter((y) => Math.abs(y.x) >= 0.05).sort((a, b) => b.x - a.x).slice(0, 5)
+  const place = ctx.settlements().filter((s) => s.cultureId === winner.cultureId).sort((a, b) => b.population - a.population || a.id - b.id)[0]
+  const since = yearOf(Math.max(winner.tick, mem.stocksTold ?? 0))
+  const small = step < SHARE_STEP
+  ctx.emit({
+    type: small ? 'bottleneck' : 'evolution', importance: 2,
+    title: small ? `Nobody descends from the ${vanished[0]!.name} any more` : `${n0(100 * share[up]!)} percent of humanity's descent is now from the ${winner.name}`,
+    description: `${parts.length > 0 ? `Since year ${since} the share of all descent has gone ${parts.map((y) => `from ${part(stocks[y.g]!.told)} to ${part(share[y.g]!)} percent for the ${stocks[y.g]!.name}`).join(', ')}.` : ''}${mixed.length > 0 ? ` That alone has made the average person ${mixed.map((x) => `${x.by > 0 ? TRAIT_TEXT[TRAITS[x.t]!].up : TRAIT_TEXT[TRAITS[x.t]!].down} (${n0(Math.abs(x.by))} points of 255)`).join(', ')}, although no people changed for it.` : ''}${vanished.length > 0 ? ` No measurable descent from the ${vanished.map((s) => s.name).join(' or the ')} is left in anyone alive.` : ''}`.trim(),
+    cause: small ? `The last families with ancestors among the ${vanished[0]!.name} died out or were diluted by marriage into other peoples`
+      : `Families descended from the ${winner.name} had more surviving children than those descended from the ${loser.name}${falls.length > 0 ? `; ${falls.map((e) => `${e.title.replace(/^The /, 'the ')} (year ${yearOf(e.tick)})`).join('; ')}` : ''}`,
+    causes: falls.map((e) => e.id), cell: place?.cell ?? -1, settlements: place ? [place.id] : [], civs: place?.civId ? [place.civId] : [],
+    data: { culture: winner.cultureId, share: round3(share[up]!), before: round3(winner.told) },
+  })
+  stocks.forEach((s, g) => { s.told = share[g]! })
+  mem.stocksTold = ctx.tick
+}
+
 // ───────── divergence
 const DIVERGENCE_STEP = 0.05, APART_YEARS = 200
-/** Largest share of two peoples born among the other that still counts as separate. */
-const CONTACT = 0.01
+/** Share of its own variety that a people must keep to itself to count as living apart: less than about one newcomer in a generation. */
+const APART = 0.5
 
-/** Remembers the genetic distance between pairs of cultures and reports two that kept apart for long and drifted further. */
+/** Reports peoples that kept apart for long and have become more different from all others. One event tells of all that crossed the mark at the same reading. */
 export function watchDivergence(ctx: SimContext, mem: Memory, pairs: readonly PairMeasure[]): void {
   const { w, tick } = ctx
-  const living = (id: number): boolean => (w.cultures.get(id)?.endedTick ?? 0) < 0
-  const measured = (x: { a: number; b: number }): boolean => pairs.some(({ a, b }) => (a.id === x.a && b.id === x.b) || (a.id === x.b && b.id === x.a))
-  // Peoples too small to measure this time keep their earlier baseline.
-  const kept = mem.pairs.filter((x) => living(x.a) && living(x.b) && !measured(x))
-  let told = false
-  for (const { a, b, fst, exchanged } of pairs) {
-    const lo = Math.min(a.id, b.id), hi = Math.max(a.id, b.id)
-    const before = mem.pairs.find((x) => x.a === lo && x.b === hi)
-    const reports = before?.reports ?? 0
-    const now = { a: lo, b: hi, tick, fst, reports }
+  const crossed: { x: GenePool; now: World['genetics']['populations'][number]; before: number; since: number }[] = []
+  for (const now of w.genetics.populations) {
+    const x = poolOf(mem, now.cultureId)
+    if (!x || now.divergence <= 0) continue
     // Contact starts the clock again.
-    if (!before || exchanged > CONTACT * (a.size + b.size)) { kept.push(now); continue }
-    if (told || yearOf(tick - before.tick) < APART_YEARS || fst < before.fst + DIVERGENCE_STEP * (1 + reports)) { kept.push(before); continue }
-    kept.push({ ...now, reports: reports + 1 })
-    told = true
-    const places = ctx.settlements()
-    const largest = (id: number): Settlement | undefined => places.filter((s) => s.cultureId === id).sort((x, y) => y.population - x.population || x.id - y.id)[0]
-    const homeA = largest(lo), homeB = largest(hi)
-    const nameA = w.cultures.get(lo)?.name ?? 'people', nameB = w.cultures.get(hi)?.name ?? 'people'
-    const split = latest(w, ['culture_split', 'migration', 'civ_split'], 0, [...homesOf(places, lo), ...homesOf(places, hi)])
-    const far = homeA && homeB ? `${homeA.name} and ${homeB.name}, their largest settlements, lie ${n0(distanceKm(w.planet, homeA.cell, homeB.cell))} km apart` : 'They live apart'
-    ctx.emit({
-      type: 'evolution', importance: 3,
-      title: `The ${nameA} and the ${nameB} have ${reports > 0 ? 'drifted further' : 'grown genetically'} apart`,
-      description: `The share of genetic variety that separates the ${nameA} (${lo === a.id ? a.size : b.size} people) from the ${nameB} (${hi === b.id ? b.size : a.size} people) rose from ${n0(before.fst * 100)} to ${n0(fst * 100)} percent between year ${yearOf(before.tick)} and year ${ctx.year}.`,
-      cause: `${far}, and ${exchanged === 0 ? 'none' : `only ${exchanged}`} of their ${a.size + b.size} living members ${exchanged === 1 ? 'was' : 'were'} born among the other people`,
-      causes: split ? [split.id] : [], cell: homeA?.cell ?? -1, settlements: [homeA?.id ?? 0, homeB?.id ?? 0], civs: [homeA?.civId ?? 0, homeB?.civId ?? 0],
-      data: { cultureA: lo, cultureB: hi, fstBefore: Math.round(before.fst * 1000) / 1000, fst: Math.round(fst * 1000) / 1000, exchanged },
-      key: `genetics:apart:${lo}:${hi}`, keyYears: APART_YEARS,
-    })
+    if (x.apart < 0 || now.isolation < APART) { x.apart = now.divergence; x.apartTick = tick; continue }
+    if (yearOf(tick - x.apartTick) < APART_YEARS || now.divergence < x.apart + DIVERGENCE_STEP * (1 + x.reports)) continue
+    crossed.push({ x, now, before: x.apart, since: x.apartTick })
   }
-  mem.pairs = kept
+  if (crossed.length === 0) return
+  for (const { x, now } of crossed) { x.apart = now.divergence; x.apartTick = tick; x.reports++ }
+  const { now, before, since, x } = crossed.sort((a, b) => b.now.divergence - b.before - a.now.divergence + a.before || a.x.cultureId - b.x.cultureId)[0]!
+  const id = now.cultureId, name = (k: number): string => w.cultures.get(k)?.name ?? 'people'
+  const near = pairs.filter((y) => y.a.id === id || y.b.id === id).sort((a, b) => a.fst - b.fst)[0]
+  const other = near ? (near.a.id === id ? near.b.id : near.a.id) : 0
+  const places = ctx.settlements()
+  const largest = (k: number): Settlement | undefined => places.filter((s) => s.cultureId === k).sort((a, b) => b.population - a.population || a.id - b.id)[0]
+  const home = largest(id), there = largest(other)
+  const split = latest(w, ['culture_split', 'migration', 'civ_split'], 0, homesOf(places, id))
+  const alone = w.genetics.populations.length === 2 && other > 0
+  const rest = crossed.slice(1).filter((y) => !alone || y.now.cultureId !== other).map((y) => `the ${name(y.now.cultureId)}`)
+  ctx.emit({
+    type: 'evolution', importance: now.size >= 300 || now.divergence >= 0.2 ? 3 : 2,
+    title: `The ${name(id)} have ${x.reports > 1 ? 'drifted further' : 'grown genetically'} apart from ${alone ? `the ${name(other)}` : 'other peoples'}`,
+    description: `The share of genetic variety that separates the ${name(id)} (${now.size} people) from ${alone ? `the ${name(other)}` : 'the others'} rose from ${n0(before * 100)} to ${n0(now.divergence * 100)} percent between year ${yearOf(since)} and year ${ctx.year}.${near && !alone ? ` The ${name(other)} are nearest to them, at ${n0(near.fst * 100)} percent.` : ''}${rest.length > 0 ? ` So have ${rest.length > 1 ? `${rest.slice(0, -1).join(', ')} and ${rest.at(-1)}` : rest[0]} grown apart.` : ''}`,
+    cause: `${home && there ? `${home.name} and ${there.name}, the largest settlements of the ${name(id)} and the ${name(other)}, lie ${n0(distanceKm(w.planet, home.cell, there.cell))} km apart, and` : 'They live to themselves:'} ${now.inflow === 0 ? 'none of their genes came' : `only ${(100 * now.inflow).toFixed(1)} percent of their genes came`} from other peoples within the last generation`,
+    causes: split ? [split.id] : [], cell: home?.cell ?? -1, settlements: [home?.id ?? 0, there?.id ?? 0], civs: [home?.civId ?? 0],
+    data: { culture: id, nearest: other, fstBefore: round3(before), fst: round3(now.divergence), inflow: round3(now.inflow) },
+    key: `genetics:apart:${id}`, keyYears: APART_YEARS / 2,
+  })
 }

@@ -150,6 +150,24 @@ describe('local archive', () => {
     archive.refresh([event(1, 0, 2, 'renamed')])
     expect(archive.events()[0]!.title).toBe('renamed')
   })
+  it('packs old local events away but keeps every major one, over ten thousand years', async () => {
+    const archive = createLocalArchive()
+    let id = 0
+    for (let year = 0; year < 10_000; year += 50) {
+      archive.add(Array.from({ length: 400 }, (_, i) => { id++; return event(id, year * 4 + Math.floor(i / 2), i === 0 ? 4 : i === 1 ? 3 : i % 3 === 0 ? 2 : 1) }), [])
+      archive.refresh([event(id, year * 4 + 199, 1, `later ${id}`)])
+    }
+    const held = archive.events()
+    expect(held.length).toBeLessThan(400 + 4096)
+    expect(held.filter((e) => e.importance >= 3).length).toBe(400)
+    expect(held.at(-1)!.title).toBe(`later ${id}`)
+    expect(held.every((e, i) => i === 0 || e.id > held[i - 1]!.id)).toBe(true)
+    const old = archive.coverage(0, 800)
+    expect(old.loaded).toBeLessThan(old.needed)
+    await archive.unpack(0, 800)
+    expect(inTicks(archive.events(), 0, 799).length).toBe(1600)
+    expect((await archive.dump()).events.length).toBe(id)
+  })
 })
 
 describe('opening files', () => {

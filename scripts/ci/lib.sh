@@ -10,6 +10,10 @@
 #   DATA_BRANCH               branch that holds the world      (default world-data)
 #   MAX_DATA_COMMITS          fold history at this many        (default 60)
 #   ATTEMPTS, RETRY_SECONDS   tries per run, base wait time    (default 3 and 20)
+#   RETRY_UNTIL               no new try after this many seconds (default 3000), so that one that hangs still
+#                             ends before the limit of the job
+#   RUN_TIMEOUT               longest time for one runner call (default 25m)
+#   CREATE_ONLY               when set, a world that exists is not even fetched
 #   AEON_CLI                  the runner                       (default src/runner/cli.ts)
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,6 +23,10 @@ DATA_BRANCH="${DATA_BRANCH:-world-data}"
 MAX_DATA_COMMITS="${MAX_DATA_COMMITS:-60}"
 ATTEMPTS="${ATTEMPTS:-3}"
 RETRY_SECONDS="${RETRY_SECONDS:-20}"
+RETRY_UNTIL="${RETRY_UNTIL:-3000}"
+RUN_TIMEOUT="${RUN_TIMEOUT:-25m}"
+CREATE_ONLY="${CREATE_ONLY:-}"
+STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 AEON_CLI="${AEON_CLI:-$ROOT/src/runner/cli.ts}"
 
 # Exit status for "asking again cannot help". The runner uses the same one for requests it refuses.
@@ -37,9 +45,14 @@ output() {
 # The runner writes a job summary of its own. It is held back until the result is really saved.
 RUN_SUMMARY="$(mktemp)"
 aeon() {
-  local command="$1"
+  local command="$1" status=0
   shift
-  GITHUB_STEP_SUMMARY="$RUN_SUMMARY" timeout --signal=TERM --kill-after=30s "${RUN_TIMEOUT:-25m}" node "$AEON_CLI" "$command" --data "$DATA" "$@"
+  GITHUB_STEP_SUMMARY="$RUN_SUMMARY" timeout --signal=TERM --kill-after=30s "$RUN_TIMEOUT" node "$AEON_CLI" "$command" --data "$DATA" "$@" || status=$?
+  case "$status" in
+    124) say "Failed: \"$command\" was stopped because it did not finish within $RUN_TIMEOUT" ;;
+    137) say "Failed: \"$command\" was killed, by its time limit of $RUN_TIMEOUT or for lack of memory" ;;
+  esac
+  return "$status"
 }
 
 data_git() { git -C "$DATA" "$@"; }
@@ -59,10 +72,6 @@ remote_head() {
 # Puts $DATA in exactly the last pushed state by starting from an empty folder every time.
 # Sets BASE to the commit we start from, or to nothing when there is no world yet.
 data_open() {
-  if [[ -z "${BASE+opened}" && -e "$DATA" ]]; then
-    echo "::error::$DATA exists already. These scripts replace the folder, so move it away or set DATA to another place."
-    return "$REFUSED"
-  fi
   BASE=''
   rm -rf "$DATA" || return 1
   git init --quiet --initial-branch="$DATA_BRANCH" "$DATA" || return 1
@@ -77,7 +86,7 @@ data_open() {
     '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' || return 1
 
   BASE="$(remote_head)" || { say 'Could not reach the data branch.'; return 1; }
-  [[ -n "$BASE" ]] || return 0
+  [[ -n "$BASE" && -z "$CREATE_ONLY" ]] || return 0
   # The full list of commits, but only the files of the newest one: history can be hundreds of megabytes.
   data_git fetch --quiet --no-tags --filter=blob:none origin "$BASE" || return 1
   data_git checkout --quiet --detach "$BASE"
@@ -131,29 +140,51 @@ check_saved() {
   }
 }
 
-# Runs "$@" up to ATTEMPTS times. Every try starts by restoring the last good state.
+# What the latest attempt printed, and in one line why it failed.
+LOG="$(mktemp)"
+WHY=''
+# The end of it, without the markers that only mean something to GitHub.
+tail_of_log() { sed -E 's/^::[a-z]+::// ; /^[[:space:]]*$/d' "$LOG" | tail -n 15; }
+# The runner names the reason itself. Otherwise the last thing that was tried says most.
+why_failed() {
+  local reason
+  reason="$(grep -E '^(Failed|Refused): ' "$LOG" | tail -n 1 | sed -E 's/^[A-Za-z]+: //')"
+  [[ -n "$reason" ]] || reason="$(tail_of_log | tail -n 1)"
+  printf '%s' "${reason:0:600}"
+}
+
+# Runs "$@" up to ATTEMPTS times. Every try starts by restoring the last good state. After a failure WHY holds the reason.
 with_attempts() {
   local try status
+  if [[ -e "$DATA" ]]; then
+    echo "::error::$DATA exists already. These scripts replace the folder, so move it away or set DATA to another place." | tee "$LOG"
+    return "$REFUSED"
+  fi
   for ((try = 1; try <= ATTEMPTS; try++)); do
     say "::group::Attempt $try of $ATTEMPTS"
-    status=0
     : >"$RUN_SUMMARY"
-    { data_open && "$@"; } || status=$?
+    { data_open && "$@"; } 2>&1 | tee "$LOG"
+    status="${PIPESTATUS[0]}"
     say '::endgroup::'
     ((status != 0)) || return 0
+    WHY="$(why_failed)"
     ((status != REFUSED)) || return "$REFUSED"
     warn "Attempt $try of $ATTEMPTS did not finish. The saved world is unchanged."
-    ((try == ATTEMPTS)) || sleep $((try * RETRY_SECONDS))
+    ((try < ATTEMPTS)) || break
+    ((SECONDS < RETRY_UNTIL)) || { say 'There is no time left for another attempt.'; break; }
+    sleep $((try * RETRY_SECONDS))
   done
   return 1
 }
 
-# run_logged FUNCTION: runs it with everything it prints also kept in $LOG.
-LOG="$(mktemp)"
-run_logged() { "$@" 2>&1 | tee "$LOG"; return "${PIPESTATUS[0]}"; }
-# The end of the last attempt, without the markers that only mean something to GitHub.
-tail_of_log() {
-  awk '/^::group::Attempt/ { text = ""; next } /^::endgroup::/ { next } { sub(/^::[a-z]+::/, ""); text = text $0 "\n" } END { printf "%s", text }' "$LOG" | tail -n 15
+# Adds a run that failed for good to the public run log. Nothing else is kept of it.
+# Reads TRIGGER_KIND (schedule, manual or command) and, if set, WORLD_ID; the active world is the default.
+record_failure() {
+  CREATE_ONLY=''
+  data_open || return
+  [[ -n "$BASE" ]] || return 0
+  aeon log-failure --trigger="${TRIGGER_KIND:-manual}" --started="$STARTED_AT" --reason="$WHY" --world="${WORLD_ID:-}" || return
+  data_save 'Note a failed run'
 }
 
 # "Orlan: year 1250, 3120 people", for commit messages.
@@ -164,6 +195,7 @@ describe_world() {
 }
 
 # Ends a script: shows the runner's summary after a success, or the end of the log after a failure.
+# A request that was turned away is the business of whoever made it. When the schedule is refused, nobody else will know.
 finish() {
   local status="$1" failure="$2"
   if ((status == 0)); then
@@ -171,6 +203,11 @@ finish() {
   else
     summary "### $failure" '' 'The shared world is still at its last saved state. The last lines of the log:' '' "$(tail_of_log | sed 's/^/    /')"
     output reason "$(tail_of_log)"
+    if ((status == REFUSED)) && [[ "${TRIGGER_KIND:-}" != schedule ]]; then
+      output refused yes
+    else
+      record_failure || warn 'This failure could not be added to the run log on the website.'
+    fi
   fi
   exit "$status"
 }

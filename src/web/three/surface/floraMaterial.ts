@@ -206,7 +206,24 @@ const CUT = /* glsl */ `
   if (cover < .5) discard;
 #endif
 `
-const DITHER = 'float fD = ditherNoise(); if (fD >= vMisc.z || fD < vMisc.w) discard;'
+/**
+ * Change of detail. With several samples per pixel both versions stand solid in the middle of the change, and only then the old one
+ * thins out sample by sample, so nothing shows as a pattern. With one sample per pixel they share the pixels between them.
+ */
+const DITHER = /* glsl */ `
+#ifdef FLORA_A2C
+  float fShow = min(1., 2. * min(vMisc.z, 1. - vMisc.w));
+  if (fShow < .1) discard;
+#else
+  float fD = ditherNoise(); if (fD >= vMisc.z || fD < vMisc.w) discard;
+#endif
+`
+/** Follows CUT wherever DITHER came before it. */
+const THIN = /* glsl */ `
+#ifdef FLORA_A2C
+  diffuseColor.a *= fShow;
+#endif
+`
 
 export interface Tier { geo: THREE.DataTexture; verts: number; base: number; fade: THREE.Vector4; lodIn: number }
 
@@ -240,6 +257,7 @@ export function plantMaterial(shared: FloraUniforms, tier: Tier, a2c: boolean): 
 ${DITHER}
 ${PLANT_TEXEL}
 ${CUT}
+${THIN}
   t.rgb /= max(t.a, .02);
   float fAo = vMisc.x;
   gLeaf = clamp(t.g, 0., 1.);
@@ -269,6 +287,7 @@ ${DITHER}
   vec2 fDx = dFdx(vTex.xy) * uImpSize, fDy = dFdy(vTex.xy) * uImpSize;
   float cover = t.a * (1. + .3 * max(0., .5 * log2(max(dot(fDx, fDx), dot(fDy, fDy)))));
 ${CUT}
+${THIN}
   float inv = 1. / max(t.a, .02);
   t.rgb *= inv; tn *= inv;
   vec3 bn = tn.xyz * 2. - 1.;

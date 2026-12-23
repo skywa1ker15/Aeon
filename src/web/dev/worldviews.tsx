@@ -13,6 +13,7 @@ import { bareWorld } from '../../../tests/helpers.ts'
 import { HAZARD_KINDS } from '../../sim/constants.ts'
 import { bitSet } from '../../sim/core/bitset.ts'
 import { cellsWithin } from '../../sim/core/grid.ts'
+import { observe } from '../../sim/systems/disasters/weather.ts'
 import { Rng } from '../../sim/core/rng.ts'
 import { emitEvent } from '../../sim/history/log.ts'
 import type { Civ, Guild, Language, Species, World } from '../../sim/types.ts'
@@ -121,6 +122,7 @@ function sample(): World {
   const spot = near[3]!
   p.river[spot] = 44; p.downstream[spot] = near[9]!; p.farmed[spot] = 0.31; p.deposits.create((id) => ({ id, cell: spot, kind: 'copper', initial: 900, remaining: 410, discovered: true }))
   p.deposits.create((id) => ({ id, cell: spot, kind: 'clay', initial: 900, remaining: 870, discovered: true }))
+  w.maps.get(1)!.ores = p.deposits.filter((d) => d.discovered).map((d) => d.id); w.maps.get(2)!.ores = [p.deposits.find((d) => d.kind === 'clay')!.id]
   p.temp[spot] = p.tempMean[spot]! + 420; p.rain[spot] = 74
   p.features.push({ kind: 'river', name: 'The Vel', cell: spot, size: 44, namedByCulture: 1 }, { kind: 'mountains', name: 'Dorun Heights', cell: near[60]!, size: 12, namedByCulture: 1 })
   // History: a drought that ends in war
@@ -147,6 +149,7 @@ function sample(): World {
   }))
   w.armies.create((id) => ({ id, civId: 2, warId: 1, name: 'Host of Ishkadun', commanderId: 430, soldiers: Array.from({ length: 84 }, (_, i) => 430 + i), cell: a.cell, targetCell: a.cell, path: [], homeId: 2, supplies: 120, morale: 0.71, training: 0.44, state: 'besieging' }))
   w.hazards.create((id) => ({ id, kind: HAZARD_KINDS[0], cell: spot, cells: near.slice(0, 30), startTick: w.tick - 3, endTick: w.tick + 4, severity: 0.8, eventId: dry, name: '' }))
+  observe(w).record.flow!.fill(0.42)
   for (const s of w.settlements) { s.population = 0; for (let r = 0; r < w.people.count; r++) if (w.people.settlement[r] === s.id) s.population++ }
   return w
 }

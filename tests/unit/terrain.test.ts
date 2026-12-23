@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { DEPOSIT_KINDS, ROCKS, type DepositKind } from '../../src/sim/constants.ts'
+import { DEPOSIT_KINDS, ROCKS, WATER_OCEAN, WATER_SEA, type DepositKind } from '../../src/sim/constants.ts'
 import { cellsWithin, getGrid } from '../../src/sim/core/grid.ts'
 import { hashString, Rng } from '../../src/sim/core/rng.ts'
 import { DEFAULT_RULES } from '../../src/sim/defaults.ts'
 import type { PhysicalRules, Planet } from '../../src/sim/types.ts'
 import { erode } from '../../src/sim/worldgen/erosion.ts'
 import { chord, components } from '../../src/sim/worldgen/fields.ts'
+import { floodSeas } from '../../src/sim/worldgen/hydro/water.ts'
 import { Noise } from '../../src/sim/worldgen/noise.ts'
 import { traceBorders } from '../../src/sim/worldgen/tectonics.ts'
 import { generateTerrain, MAX_ELEVATION, MIN_ELEVATION, raiseTerrain } from '../../src/sim/worldgen/terrain.ts'
@@ -77,6 +78,16 @@ describe('generateTerrain', () => {
     expect(Math.max(...shares)).toBeLessThanOrEqual(0.45)
     expect(Math.max(...shares) - Math.min(...shares)).toBeGreaterThan(0.08)
   })
+
+  it('shuts in at least one sea between its coasts, also where the first coastline had only oceans', () => {
+    // The first good draft of each of these has open ocean on every side.
+    for (const seed of ['s1', 's6', 's11', 's24', 's29']) {
+      const p = make(seed, 5)
+      floodSeas(p)
+      expect(p.water.filter((x) => x === WATER_SEA).length / p.grid.count, seed).toBeGreaterThan(0.0025)
+      expect(p.water.filter((x) => x === WATER_OCEAN).length / p.grid.count, seed).toBeGreaterThan(0.2)
+    }
+  }, 20_000)
 
   it('has 9 to 20 connected plates whose borders carry the stress and the mountains', () => {
     for (const p of worlds) {

@@ -5,7 +5,7 @@ import { cellSizeKm } from '../core/geo.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Settlement, SimContext, World } from '../types.ts'
 import { addStock, takeStock } from './economy.ts'
-import { languageDistance } from './language.ts'
+import { speechBarrier } from './language.ts'
 import { bound, DEPENDENT_AGE, eventTitle, foundSettlement, household, households, kmText, people, relocate } from './settlements-records.ts'
 import { atWar, bandValue, has, inContact, reachKm, searchAround, siteScore } from './settlements-sites.ts'
 import type { Scratch } from './settlements-sites.ts'
@@ -29,7 +29,9 @@ export function pushOf(ctx: SimContext, x: Scratch, s: Settlement): Push {
   }
 }
 
-/** How good life looks in a settlement, about 0..1.2. */
+/** People enough for work parties, marriages and help in a bad year. */
+const GOOD_COMPANY = 50
+/** How good life looks in a settlement, about 0..1.3. */
 function appeal(ctx: SimContext, x: Scratch, s: Settlement): number {
   let a = x.appeal.get(s.id)
   if (a === undefined) x.appeal.set(s.id, a = judge(ctx, x, s))
@@ -37,7 +39,7 @@ function appeal(ctx: SimContext, x: Scratch, s: Settlement): number {
 }
 function judge(ctx: SimContext, x: Scratch, s: Settlement): number {
   const p = pushOf(ctx, x, s)
-  return 0.42 * Math.min(1.25, s.foodSecurity) + 0.16 * s.housing + 0.2 * s.prosperity + 0.25 * openings(ctx, x, s) + 0.02 * SETTLEMENT_KINDS.indexOf(s.kind) - 0.22 * s.unrest - 0.5 * p.danger - 0.3 * p.oppression - 0.25 * p.crowding
+  return 0.42 * Math.min(1.25, s.foodSecurity) + 0.16 * s.housing + 0.2 * s.prosperity + 0.42 * openings(ctx, x, s) + 0.05 * Math.min(1, s.population / GOOD_COMPANY) + 0.02 * SETTLEMENT_KINDS.indexOf(s.kind) - 0.22 * s.unrest - 0.5 * p.danger - 0.3 * p.oppression - 0.25 * p.crowding
 }
 
 interface Option { t: Settlement; gain: number; km: number }
@@ -51,8 +53,8 @@ function options(ctx: SimContext, x: Scratch, s: Settlement, most: number, maxKm
     const c = t.cell * 3, dx = pos[c]! - px, dy = pos[c + 1]! - py, dz = pos[c + 2]! - pz
     // Over such distances the straight line is as good as the way over the ground.
     const km = Math.sqrt(dx * dx + dy * dy + dz * dz) * w.planet.radiusKm, far = s.civId && s.civId === t.civId ? 1.6 * maxKm : maxKm
-    if (km > far || t.id === s.id || t.endedTick >= 0 || t.besiegedBy || t.population === 0 || !inContact(w, s, t) || atWar(w, s.civId, t.civId)) continue
-    const gain = appeal(ctx, x, t) - home - 0.22 * (km / far) - 0.16 * languageDistance(w, s.languageId, t.languageId) - (s.civId !== t.civId ? 0.05 : 0)
+    if (km > far || t.id === s.id || t.endedTick >= 0 || t.besiegedBy || t.population === 0 || !inContact(w, s, t) || (x.wars.length > 0 && atWar(w, s.civId, t.civId))) continue
+    const gain = appeal(ctx, x, t) - home - 0.22 * (km / far) - 0.16 * speechBarrier(w, s, t) - (s.civId !== t.civId ? 0.05 : 0)
     out.push({ t, gain, km })
   }
   return out.sort((a, b) => b.gain - a.gain || a.t.id - b.t.id).slice(0, most)
@@ -79,7 +81,7 @@ export function migrate(ctx: SimContext, x: Scratch, s: Settlement, rng: Rng): n
   const push = pushOf(ctx, x, s)
   const top = choice[0]!.gain
   // About 0.4 percent of adults consider moving in a quiet year, 2 to 3 percent when life elsewhere is plainly better.
-  const rate = (0.004 + 0.05 * clamp01(top + 0.05) + 0.05 * (push.crowding + push.oppression) + 0.06 * push.hunger) * w.config.rates.migration * (s.mobile ? 0.6 : 1)
+  const rate = (0.004 + 0.06 * clamp01(top) + 0.05 * (push.crowding + push.oppression) + 0.06 * push.hunger) * w.config.rates.migration * (s.mobile ? 0.6 : 1)
   const residents = ctx.residents(s.id)
   let moved = 0
   for (let i = rng.poisson(residents.length * 0.6 * rate); i > 0; i--) {
@@ -185,10 +187,11 @@ export function flee(ctx: SimContext, x: Scratch, s: Settlement, push = pushOf(c
   // They take what they can carry: about a season of food each, if there is any.
   const food = takeStock(ctx, s, 'food', Math.min(group.length * 0.8, s.stock[0]! * (group.length / s.population)))
   if (food > 0) addStock(ctx, t, 'food', food)
-  const id = ctx.emit({
+  // A family or two on the road is a line in the story of what drove them out, not a migration.
+  const id = group.length < 10 ? push.eventId : ctx.emit({
     type: 'migration', importance: group.length >= 80 ? 3 : group.length >= 25 ? 2 : 1, title: `${people(group.length)} fled ${s.name} for ${t.name}`,
     description: `${families === 1 ? 'One household' : `${families} households`}, ${people(group.length)} in all, left ${s.name} and walked ${kmText(km)} to ${t.name}, which then held ${people(t.population)}.`,
-    cause, causes, cell: t.cell, settlements: [s.id, t.id], civs: [s.civId, t.civId], data: { people: group.length, distanceKm: Math.round(km) },
+    cause, causes, cell: t.cell, settlements: [s.id, t.id], civs: [s.civId, t.civId], data: { people: group.length, distanceKm: Math.round(km), fromCellId: s.cell },
     key: `settlements:flight:${s.id}`, keyYears: 10,
   })
   if (push.eventId) ctx.consequence(push.eventId, `${people(group.length)} fled ${s.name} for ${t.name}`)

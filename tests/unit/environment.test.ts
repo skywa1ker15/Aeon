@@ -75,6 +75,21 @@ describe('seasons and weather', () => {
     expect(wetGain).toBeGreaterThan(dryGain)
   })
 
+  it('rains on the sea as it does on land: with the season, and near normal over the years', () => {
+    const w = world(), p = w.planet, sea = [...p.water.keys()].filter((c) => p.water[c] !== WATER_NONE)
+    // Winter rain belt of the south, where summers are dry.
+    const belt = sea.filter((c) => sine(w, c) < -0.5 && sine(w, c) > -0.65), bySeason = [0, 0, 0, 0]
+    let ratio = 0
+    run(w, 25, (x) => {
+      if (x.tick === 400) return
+      bySeason[x.tick % 4]! += mean(belt, p.rain)
+      for (const c of sea) ratio += rainRatio(x, c) / sea.length
+    })
+    expect(ratio / 99).toBeGreaterThan(0.85)
+    expect(ratio / 99).toBeLessThan(1.15)
+    expect(bySeason[1]!).toBeGreaterThan(bySeason[3]! * 1.2)
+  })
+
   it('applies rule changes on top of the normals, and volcanic haze only until it settles', () => {
     const plain = world(), hot = world(), hazy = world(), c = landOf(plain)[50]!
     hot.rules.temperatureOffset = 5

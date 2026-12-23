@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import { ROCKS } from '../../sim/constants.ts'
 import type { World } from '../../sim/types.ts'
+import type { SkyState } from './surfaceSky.ts'
 import type { Place, SettlementLayout, SurfaceLayer, ViewContext } from './types.ts'
+import { FLOOD, floodLevel } from './surface/flood.ts'
 import { AIR } from './surface/skyFog.ts'
 import { DRY, HALF, LEVEL_N, LEVELS, STEPS, TerrainCore } from './surface/terrainCore.ts'
 import { makePatchGeometry, PatchTree, WaterMask } from './surface/terrainLod.ts'
@@ -40,6 +42,9 @@ export function createSurfaceTerrain(): SurfaceLayer {
   let place: Place | null = null, field: StageField | null = null, core: TerrainCore | null = null, plan: SettlementLayout | null | undefined
   let work: Generator<void> | null = null, ecoGoal: Float32Array | null = null, ecoLeft = 0, seenRev = -1, wet = 0, fresh = 0, moved = true
   const lastEye = new THREE.Vector3(Infinity), lastView = new THREE.Matrix4(), ground = new THREE.Color()
+  /** Where the flood water is heading: null when the land is dry or drying. */
+  const crest = new THREE.Vector4()
+  let flooded = false, floodCell = -1
 
   function init(s: THREE.Scene, c: THREE.PerspectiveCamera, ctx: ViewContext): void {
     scene = s; camera = c
@@ -114,6 +119,8 @@ export function createSurfaceTerrain(): SurfaceLayer {
     u.uClear.value = f.clearing
     const rock = p.world.planet.rock[p.cell]!
     u.uRock.value.setHex(ROCK_COLOUR[ROCKS[rock] ?? 'igneous'])
+    flood(p.world, p.cell !== floodCell)
+    floodCell = p.cell
     if (p.layout !== plan) { plan = p.layout; drawPlan(canvas, plan, u.uPlanRect.value); planTexture.needsUpdate = true }
     if (f.core === core) { ecoGoal = f.eco; ecoLeft = 1; return }
     core = f.core
@@ -143,6 +150,12 @@ export function createSurfaceTerrain(): SurfaceLayer {
     u.uWind.value.set(Math.cos(a), Math.sin(a))
     land.visible = water.visible = moved = true
   }
+  /** Reads the hazards of this cell again. Water that was already there when the view opened stands at once; later it rises and falls. */
+  function flood(world: World, sudden: boolean): void {
+    flooded = place !== null && field !== null && floodLevel(world, place.cell, field, place.layout, crest) !== null
+    if (sudden) { if (flooded) FLOOD.value.copy(crest); else FLOOD.value.set(0, 0, 0, 0) }
+    else if (flooded && FLOOD.value.w === 0) FLOOD.value.set(crest.x, crest.y, crest.z - 3, crest.w)
+  }
 
   // ───────── living values
 
@@ -159,6 +172,7 @@ export function createSurfaceTerrain(): SurfaceLayer {
   function setWorld(world: World, rev: number): void {
     if (rev === seenRev || !core || !place || world.meta.id !== place.world.meta.id) return
     seenRev = rev
+    flood(world, false)
     // Written into the field itself, so every layer that samples it sees the new season too.
     ecoGoal = buildEcology(world, core.cells, core.geo.datum, field!.eco)
     ecoLeft = 1
@@ -203,13 +217,20 @@ export function createSurfaceTerrain(): SurfaceLayer {
       for (let i = 0; i < ecoNow.length; i++) ecoNow[i]! += (ecoGoal[i]! - ecoNow[i]!) * (ecoLeft <= 0 ? 1 : k)
       packEco()
     }
-    const w = ctx.weather
+    const w = ctx.weather, blow = (scene.userData['sky'] as SkyState | undefined)?.wind
+    // Waves run before the same wind that slants the rain and bends the trees.
+    if (blow && blow.lengthSq() > 0.01) u.uWind.value.copy(blow).normalize()
     // Ground wets quickly and dries slowly; snow that falls stays while it is falling.
     wet += (w.rain - wet) * Math.min(1, dt * (w.rain > wet ? 0.6 : 0.06))
     fresh += (w.snow * 0.75 - fresh) * Math.min(1, dt * (w.snow * 0.75 > fresh ? 0.25 : 0.08))
     if (ctx.time < 1) { wet = w.rain; fresh = w.snow * 0.75 }
     u.uSky.value.set(wet, fresh, w.ash, clamp(w.wind * 0.8 + w.storm * 0.5, 0.05, 1.2))
     u.uTime.value = ctx.time
+    if (FLOOD.value.w > 0) {
+      const f = FLOOD.value, goal = flooded ? crest.z : crest.z - 3
+      f.z += (goal - f.z) * Math.min(1, dt * (flooded ? 0.5 : 0.25))
+      if (!flooded && f.z < crest.z - 2.9) f.set(0, 0, 0, 0)
+    }
     seasons(ctx)
     light(ctx)
     camera.updateMatrixWorld()
@@ -251,6 +272,7 @@ export function createSurfaceTerrain(): SurfaceLayer {
     ;(land.material as THREE.Material).dispose(); (water.material as THREE.Material).dispose()
     for (const t of [u.uHeight, u.uNormal, u.uWater, u.uEco, u.uPatch, u.uDetail, u.uPlan]) t.value.dispose()
     work = null; core = null; field = null; place = null
+    FLOOD.value.set(0, 0, 0, 0)
   }
 
   return { name: 'surfaceTerrain', init, setWorld, setPlace, update, pick, dispose }

@@ -1,6 +1,6 @@
 /** Seas: which cells lie under water, and how the ocean divides into named basins. */
 import { WATER_LAKE, WATER_NONE, WATER_OCEAN, WATER_SEA } from '../../constants.ts'
-import { MAX_NEIGHBORS } from '../../core/grid.ts'
+import { MAX_NEIGHBORS, type Grid } from '../../core/grid.ts'
 import type { Planet } from '../../types.ts'
 import { components } from '../fields.ts'
 import { isSea, kindOf, maxLakeCells, ringsFrom } from './shared.ts'
@@ -16,9 +16,11 @@ export interface SeaBasin { cells: number[]; ocean: boolean }
  * Splits the sea into basins at straits and narrows. Cells join from the middle of the widest waters towards the
  * shores; where two growing basins meet, they merge only if the opening between them is wide or one of them is tiny.
  */
-export function seaBasins(p: Planet): SeaBasin[] {
-  const g = p.grid, n = g.count
-  const width = ringsFrom(g, (c) => !isSea(p.water[c]!))
+export const seaBasins = (p: Planet): SeaBasin[] => basinsOf(p.grid, (c) => isSea(p.water[c]!))
+/** The same for any coastline: `wet` tells which cells the sea covers. */
+export function basinsOf(g: Grid, wet: (c: number) => boolean): SeaBasin[] {
+  const n = g.count
+  const width = ringsFrom(g, (c) => !wet(c))
   const byWidth: number[][] = []
   for (let c = 0; c < n; c++) if (width[c]! > 0) (byWidth[width[c]!] ??= []).push(c)
   const parent = new Int32Array(n).fill(-1), size = new Int32Array(n), peak = new Int16Array(n)

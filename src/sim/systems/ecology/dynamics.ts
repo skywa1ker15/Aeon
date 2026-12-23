@@ -2,7 +2,7 @@
  * Yearly population dynamics of one region.
  *
  * Plants set how many plant eaters a region can feed; the yearly production of prey sets how many
- * hunters it can feed. Growth is logistic (Beverton-Holt form, so it never overshoots into negative
+ * hunters it can feed. The herds in turn decide how much of the plants stays standing. Growth is logistic (Beverton-Holt form, so it never overshoots into negative
  * numbers), kills saturate, and rare prey is hard to find. Neighbours exchange animals.
  */
 import { BIOMES } from '../../constants.ts'
@@ -56,6 +56,10 @@ const REFUGE = 0.12
 const ORDER: Readonly<Record<Guild, number>> = {
   plankton: 0, insect: 0, decomposer: 0, grazer: 0, browser: 0, small_mammal: 0, fish: 1, bird: 1, omnivore: 1, sea_mammal: 2, predator: 2, apex: 3, scavenger: 4,
 }
+/** Load of plant eaters (see `grazing`) that ordinary country carries under its hunters and diseases, and the load from which plants cannot keep up. */
+const USUAL_LOAD = 0.8, HEAVY_LOAD = 0.85
+/** Largest share of the plants in reach that even starving herds take. */
+const MOST_GRAZED = 0.4
 /** Live kg behind one person-season of food. */
 const KG_PER_MEAL = 80
 const DEEP = BIOMES.indexOf('ocean'), LAKE = BIOMES.indexOf('lake'), ICE = BIOMES.indexOf('ice')
@@ -228,7 +232,7 @@ export function stepRegion(w: World, web: Web, r: number, years: number, turn: n
   group.fill(0)
 
   // 1. What the region can feed, and how full it is.
-  let kinds = 0, game = 0
+  let kinds = 0, game = 0, grazers = 0, squares = 0
   for (let k = 0; k < list.length; k++) {
     const i = list[k]!, here = pops[i]![r]!
     n[i] = here
@@ -237,6 +241,7 @@ export function stepRegion(w: World, web: Web, r: number, years: number, turn: n
     present[kinds++] = i
     const suits = (fit[i] = fitness(web, i, e))
     const base = web.basal[i]! * plants[web.feeds[i]!]! * area
+    if (rivals[i] === GUILDS.grazer.rivals) { const part = here / Math.max(base, 0.5); grazers += part; squares += part * part }
     let fed = base, reach = 0
     if (meat[i]! > 0) {
       let production = 0
@@ -304,12 +309,19 @@ export function stepRegion(w: World, web: Web, r: number, years: number, turn: n
     if (left > 0 && ((turn + i) & 1) === 0) disperse(w, web, i, region, left, years * 2, turn >> 1, news)
   }
 
-  // 4. Habitat and soil.
+  // 4. Plants, habitat and soil.
+  if (!web.water[r]) region.grazed = grazing(grazers > 0 ? RIVALRY * grazers + ((1 - RIVALRY) * squares) / grazers : 0)
   const target = habitatTarget(e, (e[HUNTED]! * KG_PER_MEAL) / (game + KG_PER_MEAL) / years)
   e[HUNTED] = 0
   region.habitat = clamp(habitat + (target - habitat) * Math.min(1, (target < habitat ? 0.25 : 0.04) * years), 0, 1)
   if (!web.water[r] && ((turn + r) & 3) === 0) feedSoil(w, region, Math.min(1, group[GUILDS.decomposer.rivals]!) * years * 4)
 }
+
+/**
+ * What herds take from the plants beyond the ordinary. `load` is their number against what the plants can feed: 1 when they are
+ * held back by hunger alone, about 0.8 where hunters and disease thin them, several times that after the plants fail.
+ */
+export const grazing = (load: number): number => Math.min(MOST_GRAZED, 0.03 * (load - USUAL_LOAD) + 0.25 * Math.max(0, load - HEAVY_LOAD))
 
 const tally = (s: Species, why: number, share: number): void => {
   s.losses ??= new Float32Array(LOSS_SLOTS)

@@ -6,7 +6,7 @@ import { cellSizeKm, isCoastal, isLand } from '../../src/sim/core/geo.ts'
 import { cellAngle, eachNeighbor } from '../../src/sim/core/grid.ts'
 import { Rng } from '../../src/sim/core/rng.ts'
 import { createContext } from '../../src/sim/engine.ts'
-import { copyMap, createMap, explorationShare, explorationSystem, knows, reveal, shareMap } from '../../src/sim/systems/exploration.ts'
+import { copyMap, createMap, explorationShare, explorationSystem, knows, knowsDeposit, reveal, shareMap } from '../../src/sim/systems/exploration.ts'
 import { landCraft, longestCrossing, roundTheWorld, seaCraft, travel, windings } from '../../src/sim/systems/exploration/travel.ts'
 import type { Expedition, HistoricalEvent, Settlement, SimContext, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
@@ -261,6 +261,32 @@ describe('expeditions', () => {
     sendOut(w, a, { path: cells })
     season(w)
     expect(events(w, 'contact')).toHaveLength(1)
+  })
+
+  it('keeps a find on the map of the finders until it is told, sold or found again', () => {
+    const w = bareWorld(), ctx = createContext(w)
+    const [a, b] = w.settlements.all() as [Settlement, Settlement]
+    const { cells } = travel(w, new Rng(3), w.maps.must(a.mapId), landCraft(a), a.cell, b.cell, 5000)
+    // Gold a day from the second town, which has mapped the place and never noticed the ore.
+    const gold = Array.from({ length: 6 }, () => w.planet.deposits.create((id) => ({ id, cell: cells.at(-2)!, kind: 'gold', initial: 10, remaining: 10, discovered: false })))
+    reveal(w, b.mapId, b.cell, 2)
+    w.config.rates.mortality = 0
+    sendOut(w, a, { path: cells })
+    season(w)
+    const found = gold.filter((d) => knowsDeposit(w, a.mapId, d.id))
+    expect(found.length).toBeGreaterThan(0)
+    expect(found.every((d) => d.discovered && !knowsDeposit(w, b.mapId, d.id))).toBe(true)
+    expect(w.maps.must(a.mapId).ores).toEqual(found.map((d) => d.id))
+    // Their own party can still find the same seams, and that is news at home.
+    const back = sendOut(w, b, { path: [...cells].reverse().slice(1, 4) })
+    season(w)
+    expect(events(w, 'exploration').some((e) => e.people.includes(back.leaderId) && e.title.includes('gold'))).toBe(true)
+    // A people that splits off keeps what it knew, and allies tell each other.
+    expect(copyMap(w, a.mapId).ores).toEqual(w.maps.must(a.mapId).ores)
+    const third = createMap(w)
+    shareMap(ctx, a.mapId, third.id)
+    expect(third.ores).toEqual(w.maps.must(a.mapId).ores)
+    for (const m of w.maps) expect(m.count).toBe(bitCount(m.cells))
   })
 
   it('records the first voyage around the world, and only one as the first', () => {

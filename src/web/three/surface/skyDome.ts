@@ -49,13 +49,13 @@ vec3 starField(vec3 d) {
     vec2 q = (fract(g) - .15 - .7 * h.xy) * 2. / n;
     float r2 = dot(q, q) / (uDrift.w * uDrift.w), mag = pow(k.x, i == 0 ? 5. : 3.) * (i == 0 ? 1.5 : i == 1 ? .42 : .16);
     float twinkle = 1. + .3 * sin(uDrift.z * (2. + 5. * k.z) + k.y * 40.) * smoothstep(.7, .1, d.y);
-    sum += mag * exp(-r2 * .75) * twinkle * mix(vec3(1., .82, .64), vec3(.7, .82, 1.), k.y);
+    sum += mag * exp(-r2 * 1.5) * twinkle * mix(vec3(1., .82, .64), vec3(.7, .82, 1.), k.y);
     n *= 2.3;
   }
   // The home galaxy seen edge-on: a faint band broken by dust.
-  float x = dot(d, vec3(.45, .32, .834)), band = exp(-x * x * 16.);
-  vec4 m = textureLod(uNoise, d * .55, 0.);
-  sum += band * vec3(.026, .028, .037) * smoothstep(.3, .75, m.r * .6 + m.g * .4) * (1. - .8 * smoothstep(.5, .72, m.b) * exp(-x * x * 90.));
+  float x = dot(d, vec3(.45, .32, .834)), band = exp(-x * x * 34.);
+  vec4 m = textureLod(uNoise, d * 1.7, 0.), k = textureLod(uNoise, d.zxy * 5.3, 0.);
+  sum += band * vec3(.027, .029, .037) * (.25 + smoothstep(.34, .72, m.r * .5 + k.r * .5)) * (1. - .8 * smoothstep(.44, .62, m.b * .5 + k.b * .5) * exp(-x * x * 260.));
   return sum;
 }
 

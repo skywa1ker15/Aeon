@@ -7,7 +7,7 @@ import { SEASONS } from '../constants.ts'
 import { clamp, clamp01, rateToChance } from '../core/dmath.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Culture, Settlement, SimContext, System, War, World } from '../types.ts'
-import { closeness, reasonFor, tradePartners } from './culture/contact.ts'
+import { closeness, reasonFor, sharedRule, tradePartners } from './culture/contact.ts'
 import { AXIS, homesOf, kmBetween, listOf, livedAxes, livedBy, livedOn, meansOf, N_AXES, recentWars } from './culture/means.ts'
 import type { Lived } from './culture/means.ts'
 import { cultureColor } from './culture/style.ts'
@@ -17,9 +17,13 @@ import { placeName } from './language.ts'
 
 /** Yearly pull toward the values current life rewards, strongest yearly pull toward neighbours, and yearly random wander per axis. */
 const PULL = 0.007, MIXING = 0.05, WANDER = 0.0135
+/** Yearly random wander per axis that all places of a state share: its laws, court and assemblies carry one change everywhere at once. */
+const REALM_WANDER = 0.014
 /** Root-mean-square axis gap at which an isolated group counts itself separate, and below which related peoples merge. */
-const SPLIT_GAP = 0.155, MERGE_GAP = 0.07
+const SPLIT_GAP = 0.135, MERGE_GAP = 0.055
 const SHIFT_GAP = 0.25
+/** How long a state must have stood before its lands can count as a people of their own. */
+const REALM_YEARS = 60
 const REFRESH_YEARS = 8
 
 const living = (w: World): Culture[] => w.cultures.filter((c) => c.endedTick < 0)
@@ -157,7 +161,7 @@ function drift(ctx: SimContext, s: Settlement, c: Culture, e: Lived, all: readon
     const linked = partners.includes(o.id)
     if (near < 0.05 && !linked) continue
     const kin = o.cultureId === s.cultureId ? 1 : open
-    const k = (near * (o.civId > 0 && o.civId === s.civId ? 1.4 : 1) + (linked ? 0.4 : 0)) * kin * (o.population / (o.population + s.population + 1)) * 2
+    const k = (near * sharedRule(s, o) + (linked ? 0.4 : 0)) * kin * (o.population / (o.population + s.population + 1)) * 2
     const f = folkOf(w, o)
     weight += k
     for (let i = 0; i < N_AXES; i++) others[i] = others[i]! + k * f[i]!
@@ -175,6 +179,21 @@ function drift(ctx: SimContext, s: Settlement, c: Culture, e: Lived, all: readon
   return target
 }
 
+/** Once a year whatever took hold at the centre of a state reaches all its places, so that states grow apart from each other as wholes. */
+function driftRealms(ctx: SimContext, all: readonly Settlement[]): void {
+  const { w } = ctx, step = REALM_WANDER * Math.sqrt(w.config.rates.culturalDrift)
+  const places = new Map<number, Settlement[]>()
+  for (const s of all) if (s.civId > 0) { const list = places.get(s.civId); if (list) list.push(s); else places.set(s.civId, [s]) }
+  for (const [civId, list] of places) {
+    if (list.length < 2) continue
+    const rng = ctx.rng(`culture:realm:${civId}`)
+    for (let i = 0; i < N_AXES; i++) {
+      const change = rng.normal(0, step)
+      for (const s of list) { const folk = folkOf(w, s); folk[i] = clamp(folk[i]! + change, 0.03, 0.97) }
+    }
+  }
+}
+
 // ───────── peoples
 interface Year { all: Settlement[]; cultures: Culture[]; wars: War[]; partners: Map<number, number[]>; absorbed: Map<number, number>; prosperity: number }
 const livedIn = (ctx: SimContext, y: Year, s: Settlement): Lived => livedBy(ctx.w, s, y.wars, y.partners.get(s.id)?.length ?? 0)
@@ -188,25 +207,41 @@ function peopleName(w: World, rng: Rng, s: Settlement, parent: Culture): string 
   return taken(plain) ? `${plain} (year ${Math.floor(w.tick / 4)})` : plain
 }
 
-/** A group far from the largest settlement, whose ways have grown apart, becomes a people of its own. */
-function split(ctx: SimContext, c: Culture, homes: readonly Settlement[], y: Year): boolean {
-  const { w, tick } = ctx, heart = homes[0]!
-  if (homes.length < 2 || tick - c.foundedTick < 480) return false
+/** Places that could stand apart from the largest settlement: around one that is out of touch with it, or the lands of another state. */
+function candidates(ctx: SimContext, homes: readonly Settlement[]): Settlement[][] {
+  const { w, tick } = ctx, heart = homes[0]!, out: Settlement[][] = []
   let far: Settlement | null = null, widest = SPLIT_GAP * 0.8
   for (const s of homes) {
     if (s === heart || tick - s.foundedTick < 240) continue
     const gap = axesGap(folkOf(w, s), heart.folkways!)
     if (gap > widest && (gap > SPLIT_GAP * 1.8 || closeness(w, s, heart) < 0.35)) { widest = gap; far = s }
   }
-  if (!far) return false
-  const leader = far
-  const group = homes.filter((s) => s === leader || (s !== heart && closeness(w, s, leader) > closeness(w, s, heart) && axesGap(folkOf(w, s), leader.folkways!) < axesGap(folkOf(w, s), heart.folkways!) + 0.03))
-  const rest = homes.filter((s) => !group.includes(s))
-  const axes = meanFolk(w, group), old = meanFolk(w, rest), gap = axesGap(axes, old)
+  if (far) {
+    const leader = far
+    out.push(homes.filter((s) => s === leader || (s !== heart && closeness(w, s, leader) > closeness(w, s, heart) && axesGap(folkOf(w, s), leader.folkways!) < axesGap(folkOf(w, s), heart.folkways!) + 0.03)))
+  }
+  for (const civ of ctx.civs()) {
+    if (civ.id === heart.civId || tick - civ.foundedTick < REALM_YEARS * 4) continue
+    const lands = homes.filter((s) => s.civId === civ.id)
+    if (lands.length) out.push(lands)
+  }
+  return out
+}
+
+/** A group far from the largest settlement or ruled apart from it, whose ways have grown different, becomes a people of its own. */
+function split(ctx: SimContext, c: Culture, homes: readonly Settlement[], y: Year): boolean {
+  const { w, tick } = ctx, heart = homes[0]!
+  if (homes.length < 2 || tick - c.foundedTick < 480) return false
+  let group: Settlement[] = [], axes = c.axes, old = c.axes, gap = 0, needed = 1
+  for (const g of candidates(ctx, homes)) {
+    if (g.reduce((n, s) => n + s.population, 0) < Math.max(25, c.adherents * 0.05)) continue
+    const mean = meanFolk(w, g), others = meanFolk(w, homes.filter((s) => !g.includes(s))), wide = axesGap(mean, others)
+    // A difference shared by several places means more than the quirks of one.
+    const bar = Math.max(0.075, SPLIT_GAP / (1 + 0.18 * (g.length - 1)))
+    if (wide / bar > gap / needed) { group = g; axes = mean; old = others; gap = wide; needed = bar }
+  }
   const rng = ctx.rng(`culture:split:${c.id}`)
-  // A difference shared by several places means more than the quirks of one.
-  const needed = Math.max(0.08, SPLIT_GAP / (1 + 0.18 * (group.length - 1)))
-  if (gap < needed || group.reduce((n, s) => n + s.population, 0) < Math.max(25, c.adherents * 0.05) || !rng.chance(rateToChance(0.04 * (gap / needed) * w.config.rates.culturalDrift, 1))) return false
+  if (gap < needed || !rng.chance(rateToChance(0.04 * (gap / needed) * w.config.rates.culturalDrift, 1))) return false
   const place = group.reduce((a, b) => (b.population > a.population ? b : a))
   const n = createCulture(w, rng, { name: peopleName(w, rng, place, c), cell: place.cell, parentId: c.id })
   n.axes.set(axes)
@@ -227,11 +262,13 @@ function split(ctx: SimContext, c: Culture, homes: readonly Settlement[], y: Yea
   const [a, b] = byDifference(old, axes) as [number, number]
   const why = reasonFor(ctx, place, livedIn(ctx, y, place), a, axes[a]! > old[a]!, old[a])
   const founding = w.history.recent.findLast((e) => e.type === 'settlement_founded' && e.settlements.includes(place.id))
+  const here = w.civs.get(place.civId), there = w.civs.get(heart.civId)
+  const rulers = here && there && here !== there ? `: ${here.name} ruled one and ${there.name} the other` : ''
   const names = listOf([...group.slice(0, 3).map((s) => s.name), ...(group.length > 3 ? [`${group.length - 3} more ${group.length === 4 ? 'place' : 'places'}`] : [])])
   ctx.emit({
     type: 'culture_split', importance: people >= 400 ? 3 : 2, title: `The ${n.name} became a people apart from the ${c.name}`,
     description: `The ${people} people of ${names} no longer count themselves as ${c.name}. They put more weight on ${valueName(a, axes[a]! > old[a]!)} and ${valueName(b, axes[b]! > old[b]!)} than people in ${heart.name} do.`,
-    cause: `${place.name} is ${Math.round(kmBetween(w, place.cell, heart.cell))} km from ${heart.name}, and in the ${Math.floor((tick - place.foundedTick) / 4)} years since it was founded the two had too little contact to stay alike. ${why.text}`,
+    cause: `${place.name} is ${Math.round(kmBetween(w, place.cell, heart.cell))} km from ${heart.name}, and in the ${Math.floor((tick - place.foundedTick) / 4)} years since it was founded the two had too little contact to stay alike${rulers}. ${why.text}`,
     causes: [founding?.id ?? 0, ...why.causes], cell: place.cell, settlements: group.map((s) => s.id), civs: group.map((s) => s.civId), data: { culture: n.id, parent: c.id, difference: Math.round(gap * 100) },
     consequences: [`The ${c.name} now number ${c.adherents} and the ${n.name} ${people}.`],
   })
@@ -248,7 +285,8 @@ function merge(ctx: SimContext, c: Culture, homes: readonly Settlement[], y: Yea
     const d = w.cultures.get(o.cultureId)
     if (!d || d.endedTick >= 0 || d.adherents < c.adherents || tick - d.foundedTick < 400 || axesGap(c.axes, d.axes) > MERGE_GAP) continue
     if (kinship(w, c.id, d.id) < 0.4 && (s.civId === 0 || s.civId !== o.civId)) continue
-    const k = closeness(w, s, o)
+    // Two peoples with a state each go on counting themselves apart, however alike they are.
+    const k = closeness(w, s, o) * Math.min(1, sharedRule(s, o))
     if (k > near) { near = k; into = d; at = s; by = o }
   }
   if (!into || !at || !by || !ctx.rng(`culture:merge:${c.id}`).chance(rateToChance(0.03 * w.config.rates.culturalDrift, 1))) return false
@@ -362,6 +400,7 @@ export const cultureSystem: System = {
     let people = 0, wealth = 0
     for (const s of all) { folkOf(w, s); people += s.population; wealth += s.prosperity * s.population }
     const y: Year = { all, cultures: living(w), wars: recentWars(w), partners: tradePartners(w), absorbed: new Map(), prosperity: people ? wealth / people : 0.4 }
+    if (phase === 0) driftRealms(ctx, all)
     for (const s of all) if (s.id % 4 === phase) tendSettlement(ctx, s, y)
     for (const c of y.cultures) if (c.id % 4 === phase) tendCulture(ctx, c, y)
     census(ctx, y.absorbed)

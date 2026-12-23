@@ -3,8 +3,15 @@ import { bitHas } from '../../../sim/core/bitset.ts'
 import type { HistoricalEvent, PersonRecord, World } from '../../../sim/types.ts'
 import type { Look } from './portrait.ts'
 
+/** Bonds, learning and standing. The archive keeps them only for people with a name beyond their village or a role in history. */
+export interface Inner {
+  status: number
+  ideology: number
+  knowledge: Uint32Array
+  relations: { id: number; kind: number; affinity: number }[]
+}
 /** What only the living have. The archive of the dead keeps none of it. */
-export interface Present {
+export interface Present extends Inner {
   row: number
   action: number
   goal: number
@@ -13,8 +20,6 @@ export interface Present {
   stress: number
   needs: ArrayLike<number>
   wealth: number
-  status: number
-  ideology: number
   mtLine: number
   yLine: number
   infection: number
@@ -23,8 +28,6 @@ export interface Present {
   dueTick: number
   unbornFather: number
   army: number
-  knowledge: Uint32Array
-  relations: { id: number; kind: number; affinity: number }[]
 }
 /** One person, living or dead, in one shape. `now` is null for the dead. */
 export interface Subject {
@@ -55,6 +58,10 @@ export interface Subject {
   personality: ArrayLike<number>
   skills: ArrayLike<number>
   memories: { kind: number; valence: number; tick: number; ref: number }[]
+  /** False when the archive kept only the outline of a life: no body, character, skills or memories. */
+  detail: boolean
+  /** Null when nobody recorded it: an ordinary person who has died. */
+  inner: Inner | null
   now: Present | null
 }
 
@@ -67,22 +74,23 @@ export function fromRow(w: World, row: number): Subject {
   const relations: Present['relations'] = []
   for (let i = row * N_RELATIONS; i < (row + 1) * N_RELATIONS; i++) if (p.relId[i]) relations.push({ id: p.relId[i]!, kind: p.relKind[i]!, affinity: p.relAffinity[i]! })
   const cut = <T extends Uint8Array | Uint32Array>(a: T, n: number): T => a.slice(row * n, (row + 1) * n) as T
+  const inner: Inner = { status: p.status[row]!, ideology: p.ideology[row]!, knowledge: cut(p.knowledge, TECH_WORDS), relations }
   return {
     id: p.id[row]!, given: p.given[row]!, family: p.family[row]!, name: nameOf(p.given[row]!, p.family[row]!), sex: p.sex[row] === 1 ? 1 : 0, born: p.bornTick[row]!, died: -1, cause: '', deathEvent: 0,
     mother: p.mother[row]!, father: p.father[row]!, spouse: p.spouse[row]!, children: p.children[row]!, birthSettlement: p.birthSettlement[row]!, settlement: p.settlement[row]!, civ: w.settlements.get(p.settlement[row]!)?.civId ?? 0,
     culture: p.culture[row]!, language: p.language[row]!, religion: p.religion[row]!, occupation: p.occupation[row]!, fame: p.fame[row]!, flags: p.flags[row]!,
-    traits: cut(p.traits, N_TRAITS), personality: cut(p.personality, N_PERSONALITY), skills: cut(p.skills, N_SKILLS), memories,
+    traits: cut(p.traits, N_TRAITS), personality: cut(p.personality, N_PERSONALITY), skills: cut(p.skills, N_SKILLS), memories, detail: true, inner,
     now: {
-      row, action: p.action[row]!, goal: p.goal[row]!, goalProgress: p.goalProgress[row]! / 255, health: p.health[row]!, stress: p.stress[row]!, needs: cut(p.needs, N_NEEDS), wealth: p.wealth[row]!, status: p.status[row]!,
-      ideology: p.ideology[row]!, mtLine: p.mtLine[row]!, yLine: p.yLine[row]!, infection: p.infection[row]!, infectedTick: p.infectedTick[row]!, immune: [...cut(p.immune, N_IMMUNITIES)].filter((d) => d > 0),
-      dueTick: p.dueTick[row]!, unbornFather: p.unbornFather[row]!, army: p.army[row]!, knowledge: cut(p.knowledge, TECH_WORDS), relations,
+      ...inner, row, action: p.action[row]!, goal: p.goal[row]!, goalProgress: p.goalProgress[row]! / 255, health: p.health[row]!, stress: p.stress[row]!, needs: cut(p.needs, N_NEEDS), wealth: p.wealth[row]!, mtLine: p.mtLine[row]!, yLine: p.yLine[row]!, infection: p.infection[row]!, infectedTick: p.infectedTick[row]!, immune: [...cut(p.immune, N_IMMUNITIES)].filter((d) => d > 0),
+      dueTick: p.dueTick[row]!, unbornFather: p.unbornFather[row]!, army: p.army[row]!,
     },
   }
 }
 export const fromRecord = (r: PersonRecord): Subject => ({
   id: r.id, given: r.given, family: r.family, name: nameOf(r.given, r.family), sex: r.sex, born: r.born, died: r.died, cause: r.cause, deathEvent: r.deathEvent, mother: r.mother, father: r.father, spouse: r.spouse, children: r.children,
   birthSettlement: r.birthSettlement, settlement: r.settlement, civ: r.civ, culture: r.culture, language: r.language, religion: r.religion, occupation: r.occupation, fame: r.fame, flags: r.flags,
-  traits: r.traits, personality: r.personality, skills: r.skills, memories: r.memories.map(([kind, valence, tick, ref]) => ({ kind, valence, tick, ref })), now: null,
+  traits: r.traits, personality: r.personality, skills: r.skills, memories: r.memories.map(([kind, valence, tick, ref]) => ({ kind, valence, tick, ref })),
+  detail: r.traits.length > 0, inner: r.known ? { status: r.status ?? 0, ideology: r.ideology ?? 0, knowledge: Uint32Array.from(r.known), relations: (r.ties ?? []).map(([id, kind, affinity]) => ({ id, kind, affinity })) } : null, now: null,
 })
 export const ageOf = (s: Subject, tick: number): number => Math.max(0, ((s.died >= 0 ? s.died : tick) - s.born) / 4)
 

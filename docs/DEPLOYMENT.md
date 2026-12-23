@@ -27,9 +27,25 @@ branch to pick.
 
 If the **Actions** tab shows a button to enable workflows (it does in a fork), press it.
 
-### 4. Create the world
+### 4. The first world
 
-**Actions, Advance the world, Run workflow.** All fields can stay empty. They only matter now:
+There is nothing to press. A push to `main` starts **Advance the world**, and when the repository has no world
+yet, that run creates one from a random seed. Later pushes leave the world alone. If step 1 was done before
+the workflows were allowed to run, the first scheduled run creates it.
+
+The run has three parts. **Simulate and save** creates the `world-data` branch, **Website** builds and
+publishes the site, and **Report** checks whether anything went wrong. When all are green, open the run: the
+address is under **Website**, and also in **Settings, Pages**. It normally looks like
+`https://ACCOUNT.github.io/REPOSITORY/`.
+
+The same push also starts the **Website** workflow on its own. It is often faster, so for a few minutes the
+site may say that nothing has been published so far. That is no error.
+
+If only **Website** failed, step 2 was probably missed. The world is already saved. Turn on Pages, then run
+the **Website** workflow by hand.
+
+**To choose the first world yourself,** delete the `world-data` branch (**Code, Branches**), then run
+**Actions, Advance the world, Run workflow** with these fields:
 
 | Field | Meaning |
 |---|---|
@@ -38,15 +54,7 @@ If the **Actions** tab shows a button to enable workflows (it does in a fork), p
 | Burn-in | Years to simulate before anyone sees the world. A few hundred gives visitors some history to read. Empty: the world is shown at year 0 |
 | Years | Not used for the first run |
 
-If you do nothing, the first scheduled run creates a random world on its own.
-
-The run has three parts. **Simulate and save** creates the `world-data` branch, **Website** builds and
-publishes the site, and **Report** checks whether anything went wrong. When all are green, open the run: the
-address is under **Website**, and also in **Settings, Pages**. It normally looks like
-`https://ACCOUNT.github.io/REPOSITORY/`.
-
-If only **Website** failed, step 2 was probably missed. The world is already saved. Turn on Pages, then run
-the **Website** workflow by hand.
+Once a world has a history worth keeping, use the god command **Create a world** instead. It keeps the old one.
 
 ### 5. Check that it runs by itself
 
@@ -55,7 +63,8 @@ Nothing else needs to be done.
 
 ## Optional settings
 
-**More than one owner.** The owner of the repository may send commands to the world. To allow others, give
+**More than one owner.** The owner of the repository may send commands to the world and run **Advance the
+world** by hand. To allow others, give
 them write access, then create a variable named `AEON_ADMINS` under **Settings, Secrets and variables,
 Actions, Variables** with their account names, separated by commas. If an organisation owns the repository,
 this variable is required, because an organisation cannot press the button itself.
@@ -70,13 +79,17 @@ and about every 60 commits it replaces the branch's history with a single commit
 
 | Workflow | File | Runs |
 |---|---|---|
-| Advance the world | `simulate.yml` | Every three hours at minute 17, and by hand |
+| Advance the world | `simulate.yml` | Every three hours at minute 17, and by hand for the owner and `AEON_ADMINS`. A push to `main` starts it too, but it only acts when there is no world yet |
 | Owner command | `owner-command.yml` | By hand, for the owner and `AEON_ADMINS` |
 | Website | `deploy.yml` | After each of the two above, when code reaches `main`, and by hand |
 | Tests | `ci.yml` | For pull requests and `main`; the long test on Sundays and by hand |
+| Calibrate | `calibrate.yml` | By hand, and when `scripts/calibration.json` changes on a branch named `claude/...`. For tuning the simulation: it runs the worlds listed in that file, on one machine for each group of seeds and for up to 40 minutes, and prints how they developed. It never touches the shared world |
 
 Runs that change the world wait for each other. A command sent during a simulation is applied when the
-simulation has finished. Up to 100 runs can wait.
+simulation has finished. Up to 100 runs can wait. Publishing always uses the newest code on `main` and the
+newest world, however long the run has waited.
+
+**Re-run jobs** is safe: commands and years that were saved in the first try are not applied a second time.
 
 The workflows need no passwords or keys. They use the token that GitHub creates for each run and withdraws
 afterwards.

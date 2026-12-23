@@ -46,6 +46,9 @@ export function plainError(label: string, error: string): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/[.]$/, '')}.`
 }
 
+/** Said when a command does not fit the world as it is, but earlier ones in the list may change that. */
+export const LATER = 'The commands before it may change that; it is checked again when its turn comes.'
+
 /** Id of the shared world these commands could be submitted to; null for a private world of its own. */
 export function sharedTarget(s: Pick<AppState, 'world' | 'mode' | 'manifest'>): string | null {
   if (!s.world) return null
@@ -120,9 +123,9 @@ export async function tryCommands(desk: string, fresh: boolean): Promise<void> {
   const lines: TrialLine[] = []
   const show = (busy: string, error = ''): void => patchDesk(desk, { trial: { busy, lines: [...lines], error, ranTo: -1 } })
   try {
-    if (fresh || getState().mode !== 'sandbox') {
+    if (fresh && getState().mode === 'sandbox' && !(await returnToLive())) return
+    if (getState().mode !== 'sandbox') {
       show('Copying the world')
-      if (getState().mode === 'sandbox') await returnToLive()
       await startSandbox()
       if (getState().mode !== 'sandbox') throw new Error(getState().status === 'error' ? getState().statusText : 'The private copy did not start.')
     }

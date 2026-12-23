@@ -229,6 +229,11 @@ export function installLeader(ctx: SimContext, civ: Civ, personId: number, how: 
   }
   if (g.term > 0 && g.nextContestTick <= ctx.tick) scheduleContest(ctx, civ)
 
+  // In a small people the next leader is part of the story of the last one's death, not another story.
+  if (death && civ.population < 150) {
+    ctx.consequence(death.id, `${p.fullName(row)} became ${title} of ${civ.name}: ${how}`)
+    return death.id
+  }
   const home = w.settlements.get(p.settlement[row]!)
   const capital = w.settlements.get(civ.capitalId) ?? home
   const age = Math.floor(p.ageYears(row, ctx.tick))

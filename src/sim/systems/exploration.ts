@@ -7,7 +7,7 @@ import { followArmies, roam, yearly } from './exploration/everyday.ts'
 import { launchExpeditions, onReturn } from './exploration/expeditions.ts'
 import { mapOf, reveal } from './exploration/maps.ts'
 
-export { copyMap, createMap, explorationShare, knows, mapOf, reveal, shareMap } from './exploration/maps.ts'
+export { announceDeposit, copyMap, createMap, explorationShare, knows, knowsDeposit, mapOf, reveal, shareMap } from './exploration/maps.ts'
 export { meet } from './exploration/finds.ts'
 
 export const explorationSystem: System = {

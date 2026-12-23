@@ -1,8 +1,9 @@
-import { GOALS, N_NEEDS, N_OCCUPATIONS } from '../../constants.ts'
+import { GOALS, N_NEEDS, N_OCCUPATIONS, TICKS_PER_YEAR } from '../../constants.ts'
 import { clamp, clamp01, exp, smoothstep } from '../../core/dmath.ts'
 import { MAX_NEIGHBORS } from '../../core/grid.ts'
 import type { Civ, Hazard, Settlement, SimContext, War } from '../../types.ts'
 import { gameAt } from '../ecology.ts'
+import { knowsDeposit, mapOf } from '../exploration.ts'
 import { hasTech } from '../technology.ts'
 import { ACT, AXIS, CRAFT_GOODS, FACTORY_GOODS, FOOD_JOBS, GOOD, IS_FOOD, JOB_ACTION, MINE_GOODS, MOD, NEED, OCC } from './tables.ts'
 
@@ -18,7 +19,7 @@ export interface Outlook {
   hazards: Map<number, Hazard>
   /** Open trade routes per settlement. */
   routes: Map<number, number>
-  /** Settlements standing on or beside a discovered, unexhausted deposit. */
+  /** Settlements standing on or beside an unexhausted deposit they know of. */
   ore: Set<number>
   /** People away on an expedition, by id, and how they travel. */
   away: Map<number, 'land' | 'sea' | 'air'>
@@ -26,6 +27,8 @@ export interface Outlook {
   infants: Uint8Array
   kids: Uint8Array
   goalScore: Float64Array
+  /** Religious affinity of the pairs of faiths that met this season. */
+  creeds: Map<number, number>
 }
 
 export function lookAround(ctx: SimContext): Outlook {
@@ -46,17 +49,18 @@ export function lookAround(ctx: SimContext): Outlook {
   const ore = new Set<number>()
   for (const d of w.planet.deposits) {
     if (!d.discovered || d.remaining <= 0) continue
-    if (w.planet.settlementAt[d.cell]) ore.add(w.planet.settlementAt[d.cell])
-    for (let i = 0; i < MAX_NEIGHBORS; i++) {
-      const n = g.neighbors[d.cell * MAX_NEIGHBORS + i]
-      if (n >= 0 && w.planet.settlementAt[n]) ore.add(w.planet.settlementAt[n])
+    for (let i = -1; i < MAX_NEIGHBORS; i++) {
+      const n = i < 0 ? d.cell : g.neighbors[d.cell * MAX_NEIGHBORS + i], id = n < 0 ? 0 : w.planet.settlementAt[n]
+      if (!id || ore.has(id)) continue
+      const s = w.settlements.get(id)
+      if (s && knowsDeposit(w, mapOf(w, s), d.id)) ore.add(id)
     }
   }
   const away: Outlook['away'] = new Map()
   for (const party of w.exploration?.parties ?? []) for (const id of party.members) away.set(id, party.mode)
   return {
     ctx, wars, tension, hazards, routes, ore, away, density: smoothstep(0.7, 1.05, w.people.count / Math.max(1, w.config.maxPopulation)),
-    infants: new Uint8Array(w.people.count), kids: new Uint8Array(w.people.count), goalScore: new Float64Array(GOALS.length),
+    infants: new Uint8Array(w.people.count), kids: new Uint8Array(w.people.count), goalScore: new Float64Array(GOALS.length), creeds: new Map(),
   }
 }
 
@@ -119,19 +123,21 @@ export function survey(q: Outlook, s: Settlement, rows: number[]): Survey {
   const adultAge = hasSchool && s.mods[MOD.literacy] > 0.5 ? 16 : 14
 
   // People: who works at what, who is ill or hungry, who has small children.
+  const { bornTick, occupation, infection, health, needs, army } = p, { kids, infants } = q
+  const grownBy = tick - adultAge * TICKS_PER_YEAR, childSince = tick - 14 * TICKS_PER_YEAR, infantSince = tick - 2.5 * TICKS_PER_YEAR
   let workers = 0, sick = 0, hunger = 0, wealth = 0
-  for (const r of rows) {
-    const years = (tick - p.bornTick[r]) / 4
-    count[p.occupation[r]]++
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i], born = bornTick[r], job = occupation[r], food = needs[r * N_NEEDS + NEED.food]
+    count[job]++
     wealth += p.wealth[r]
-    if (p.infection[r] || p.health[r] < 0.5) sick++
-    hunger += clamp01((150 - p.needs[r * N_NEEDS + NEED.food]) / 150)
-    if (years < 14) {
+    if (infection[r] || health[r] < 0.5) sick++
+    if (food < 150) hunger += (150 - food) / 150
+    if (born > childSince) {
       const m = p.row(p.mother[r]), f = p.row(p.father[r])
-      if (m >= 0) { q.kids[m]++; if (years < 2.5) q.infants[m]++ }
-      if (f >= 0) q.kids[f]++
+      if (m >= 0) { kids[m]++; if (born > infantSince) infants[m]++ }
+      if (f >= 0) kids[f]++
     }
-    if (years >= adultAge && p.occupation[r] !== OCC.elder && p.occupation[r] !== OCC.ruler && !p.army[r]) workers++
+    if (born <= grownBy && job !== OCC.elder && job !== OCC.ruler && !army[r]) workers++
   }
   const pop = Math.max(1, rows.length)
   hunger /= pop

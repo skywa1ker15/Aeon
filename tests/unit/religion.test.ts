@@ -199,6 +199,92 @@ describe('religionSystem', () => {
     expect(templesWanted(w, at(w, 1))).toBeGreaterThan(0)
   })
 
+  it('a faith speaks for a state only while enough of its people hold it, unless the law says so', () => {
+    const w = bareWorld({ size: 100 })
+    const free = civOf(w, at(w, 1), 'Oruland'), lawful = civOf(w, at(w, 2), 'Tevaland', ['state_religion'])
+    free.religionId = 1; lawful.religionId = 2
+    w.config.rates.culturalDrift = 0
+    // Children would take after their mothers and blur the shares set below.
+    w.people.mother.fill(0); w.people.father.fill(0)
+    years(w, 1)
+    expect([free.religionId, lawful.religionId]).toEqual([1, 2])
+    // Three in four stop believing, in both states.
+    for (const id of [1, 2]) residents(w, id).forEach((r, i) => { if (i % 4) w.people.religion[r] = 0 })
+    years(w, 1)
+    expect([free.religionId, lawful.religionId]).toEqual([0, 2])
+    const e = w.history.recent.findLast((x) => x.title === 'Oruland no longer has a common faith')!
+    expect(e.description).toContain('25%')
+    expect(e.cause).toContain('75% of its people')
+    // A third is still too few to come back; two in five are enough.
+    residents(w, 1).forEach((r, i) => { w.people.religion[r] = i % 5 < 2 ? 1 : 0 })
+    years(w, 1)
+    expect(free.religionId).toBe(1)
+  })
+
+  it('followers visit holy ground in reach, bring food to those who live beside it, and come home calmer', () => {
+    const run = (km: 'near' | 'far' | 'enemy'): { visitors: number; stress: number; host: number; spent: number } => {
+      const w = bareWorld({ size: 100, level: 5 })
+      w.config.rates.culturalDrift = 0
+      const [home, host] = [at(w, 1), at(w, 2)], r = w.religions.must(1)
+      // The host lives on the holy cell, two cells away or beyond any walk.
+      const next = w.planet.grid.neighbors[home.cell * 6]!, two = w.planet.grid.neighbors[next * 6]!
+      if (km !== 'far') host.cell = two
+      r.sacredCells = [{ cell: host.cell, name: 'Oru Ford', why: 'x' }]
+      civOf(w, home, 'Oruland'); const other = civOf(w, host, 'Tevaland')
+      w.planet.owner[host.cell] = other.id
+      w.relations.create((id) => ({ id, a: 1, b: 2, opinion: 0, tension: 0, trust: 0, trade: 0, contactTick: 0, atWar: km === 'enemy' ? 9 : 0, rivalry: false, lastReason: '' }))
+      w.people.stress.fill(0.6)
+      home.stock[0] = host.stock[0] = 500
+      years(w, 2)
+      const rs = residents(w, 1)
+      return { visitors: r.sacredCells[0]!.visitors ?? 0, stress: rs.reduce((n, x) => n + w.people.stress[x]!, 0) / rs.length, host: host.stock[0]!, spent: 500 - home.stock[0]! }
+    }
+    const near = run('near'), far = run('far'), enemy = run('enemy')
+    expect(near.visitors).toBeGreaterThan(15)
+    expect(near.visitors).toBeLessThan(90)
+    expect(near.stress).toBeLessThan(far.stress - 0.01)
+    expect(near.host).toBeGreaterThan(502)
+    expect(near.host - 500).toBeCloseTo(near.spent, 3)
+    for (const x of [far, enemy]) expect(x).toMatchObject({ visitors: 0, host: 500, spent: 0 })
+  })
+
+  it('a governing body appoints more priests, moves wealth to the poor and food to the hungry; without one none of it happens', () => {
+    const run = (institution: string): { w: World; clergy: number; poorest: number; food: number } => {
+      const w = bareWorld({ size: 160 })
+      const p = w.people, r = w.religions.must(1)
+      w.config.rates.culturalDrift = 0
+      p.religion.fill(1, 0, p.count)
+      Object.assign(r, { institution, hierarchy: 0.3, zeal: 0.4, seatId: 1, sacredCells: [] })
+      const [full, hungry] = [at(w, 1), at(w, 2)]
+      hungry.religionId = 1
+      full.buildings[15] = 1
+      Object.assign(full, { foodSecurity: 1.1 }); Object.assign(hungry, { foodSecurity: 0.5 })
+      full.stock[0] = 2000; hungry.stock[0] = 0
+      const rows = residents(w, 1)
+      rows.forEach((x, i) => { p.wealth[x] = i % 5 === 0 ? 10 : 0.5 })
+      const before = rows.reduce((n, x) => n + p.wealth[x]!, 0)
+      const food = full.stock[0] + hungry.stock[0]
+      years(w, 8)
+      expect(rows.reduce((n, x) => n + p.wealth[x]!, 0)).toBeCloseTo(before, 2)
+      // What left one store reached the other, less what was used up on the way.
+      expect(full.stock[0] + hungry.stock[0] + w.economy.spoiled[0]!).toBeCloseTo(food, 1)
+      return { w, clergy: rows.filter((x) => p.flags[x]! & FLAG.clergy).length, poorest: Math.min(...rows.filter((x) => p.ageYears(x, w.tick) > 30).map((x) => p.wealth[x]!)), food: hungry.stock[0] }
+    }
+    const none = run(''), body = run('Synod of Orun')
+    expect(none).toMatchObject({ clergy: 1, food: 0, poorest: 0.5 })
+    expect(body.clergy).toBeGreaterThan(none.clergy)
+    expect(body.poorest).toBeGreaterThan(0.55)
+    expect(body.food).toBeGreaterThan(100)
+    const e = body.w.history.recent.find((x) => x.title === 'The Synod of Orun sent food to Tevan')!
+    expect(e.cause).toContain('50% of the food it needed')
+    // When hardly anyone is left to keep it the body is given up, and that is recorded.
+    const { w } = body
+    for (let i = 20; i < w.people.count; i++) w.people.religion[i] = 0
+    years(w, 2)
+    expect(w.religions.must(1).institution).toBe('')
+    expect(w.history.recent.some((x) => x.title === 'The Synod of Orun was given up')).toBe(true)
+  })
+
   it('a ban on a minority faith gives people reasons to leave that settlements still see next season', () => {
     const w = bareWorld({ size: 60 })
     const s = at(w, 1), c = civOf(w, s, 'Oruland', ['state_religion'])

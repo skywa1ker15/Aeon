@@ -5,7 +5,7 @@ import { clamp01, rateToChance } from '../../core/dmath.ts'
 import { distanceKm } from '../../core/geo.ts'
 import type { HistoricalEvent, Religion, Settlement, SimContext, World } from '../../types.ts'
 import { relationOf } from '../diplomacy.ts'
-import { languageDistance } from '../language.ts'
+import { speechBarrier } from '../language.ts'
 import { convert, createReligion, related, religiousAffinity } from './faith.ts'
 import { cap, faith, tenetsOf } from './lore.ts'
 import { axis, domainsOf, survey } from './surroundings.ts'
@@ -177,7 +177,7 @@ export function schism(ctx: SimContext, r: Religion, places: Settlement[]): Reli
   const strain = new Map<number, number>()
   for (const s of places) {
     if (s.id === seat.id) continue
-    let x = distanceKm(w.planet, seat.cell, s.cell) / 1500 + 0.25 * languageDistance(w, seat.languageId, s.languageId)
+    let x = distanceKm(w.planet, seat.cell, s.cell) / 1500 + 0.25 * speechBarrier(w, seat, s)
     if (s.civId && seat.civId && s.civId !== seat.civId) {
       const rel = relationOf(w, s.civId, seat.civId)
       x += 0.3 + (rel ? rel.tension / 250 : 0) + (rel?.atWar ? 0.8 : 0)

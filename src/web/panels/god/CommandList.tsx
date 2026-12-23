@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
 import { MAX_COMMANDS, parseEnvelope, validateCommand } from '../../../sim/god/commands.ts'
 import type { World } from '../../../sim/types.ts'
+import { publishedWorld } from '../../state/data.ts'
 import { actions, useStore } from '../../state/store.ts'
 import { Button, EntityLink, Field, Note, formatDate } from '../../ui/kit.tsx'
-import { draftOf, dropCommand, envelopeOf, moveCommand, patchDesk, plainError, runOn, sharedTarget, specOf, tryCommands, useDesk } from './desk.ts'
+import { draftOf, dropCommand, envelopeOf, LATER, moveCommand, patchDesk, plainError, runOn, sharedTarget, specOf, tryCommands, useDesk } from './desk.ts'
 import type { Desk, Queued, TrialLine } from './desk.ts'
 import { describeParams } from './entities.ts'
 import { copyText, download, repository, slug, workflowUrl } from './files.ts'
@@ -14,7 +15,10 @@ export function CommandList({ world, rev, desk }: { world: World; rev: number; d
   const own = useStore((s) => s.mode === 'sandbox')
   // A command that already worked on the copy may be pointless there now, yet still right for the shared world.
   const tried = new Set(own ? d.trial?.lines.filter((l) => l.status === 'done').map((l) => l.key) : [])
-  const problems = useMemo(() => new Map(d.list.map((q) => { const v = validateCommand(world, q.command); return [q.key, v.ok ? '' : plainError(specOf(q.command.kind)?.label ?? '', v.error)] })), [world, rev, d.list])
+  const problems = useMemo(() => new Map(d.list.flatMap((q, i) => {
+    const v = validateCommand(world, q.command)
+    return v.ok ? [] : [[q.key, { text: plainError(specOf(q.command.kind)?.label ?? '', v.error), open: i > 0 && v.command !== undefined }] as const]
+  })), [world, rev, d.list])
   const edit = (q: Queued): void => {
     const spec = specOf(q.command.kind)
     if (spec) patchDesk(desk, { kind: spec.kind, editing: q.key, drafts: { ...d.drafts, [spec.kind]: draftOf(spec, q.command) } })
@@ -26,13 +30,13 @@ export function CommandList({ world, rev, desk }: { world: World; rev: number; d
         <ol className="gw-list">
           {d.list.map((q, i) => {
             const spec = specOf(q.command.kind)
-            const name = spec?.label ?? q.command.kind
+            const name = spec?.label ?? q.command.kind, problem = tried.has(q.key) ? undefined : problems.get(q.key)
             return (
               <li key={q.key} data-editing={q.key === d.editing || undefined}>
                 <strong>{name}</strong>
                 <p>{describeParams(world, spec, q.command).map(([k, v]) => `${k}: ${v}`).join(' · ')}</p>
                 {spec?.destructive && <p className="gw-warn">Destructive</p>}
-                {problems.get(q.key) && !tried.has(q.key) && <p className="gw-bad">Not valid as things stand. {problems.get(q.key)}</p>}
+                {problem && <p className={problem.open ? 'gw-doubt' : 'gw-bad'}>Not valid as things stand. {problem.text}{problem.open && ` ${LATER}`}</p>}
                 <div className="gw-tools">
                   <button type="button" onClick={() => edit(q)} aria-label={`Edit command ${i + 1}, ${name}`}>Edit</button>
                   <button type="button" disabled={i === 0} onClick={() => moveCommand(desk, i, i - 1)} aria-label={`Move command ${i + 1}, ${name}, earlier`}>Move up</button>
@@ -109,14 +113,16 @@ export function Submit({ world, rev, desk }: { world: World; rev: number; desk: 
   const [shown, setShown] = useState(false)
   const repo = useMemo(() => repository(), [])
   const envelope = useMemo(() => (target ? envelopeOf(target, d) : null), [target, d])
-  const own = useStore((s) => s.mode === 'sandbox')
-  // A private copy has moved on, so only the shared world itself can judge the list; the size limit holds everywhere.
+  const mode = useStore((s) => s.mode), own = mode === 'sandbox'
+  const manifest = useStore((s) => s.manifest)
+  // A snapshot lies in the past, and a private copy has moved on and gives its newborn ids that belong to others in the shared world, so only the newest state of that world can judge the list.
   const errors = useMemo(() => {
     if (!envelope || d.list.length === 0) return []
-    if (own) return d.list.length > MAX_COMMANDS ? [`One submission holds at most ${MAX_COMMANDS} commands; this list has ${d.list.length}.`] : []
-    const r = parseEnvelope(world, JSON.stringify(envelope))
+    const judge = mode === 'live' ? world : publishedWorld()
+    if (judge?.meta.id !== envelope.worldId) return d.list.length > MAX_COMMANDS ? [`One submission holds at most ${MAX_COMMANDS} commands; this list has ${d.list.length}.`] : []
+    const r = parseEnvelope(judge, JSON.stringify(envelope))
     return r.ok ? [] : r.errors
-  }, [envelope, world, rev, own, d.list.length])
+  }, [envelope, world, rev, mode, manifest, d.list.length])
   if (!envelope) return (
     <section aria-label="Submit"><h3 className="gw-title">Submit to the shared world</h3><Note>This private world is not a copy of the shared one, so its commands work only here.</Note></section>
   )
@@ -129,6 +135,7 @@ export function Submit({ world, rev, desk }: { world: World; rev: number; desk: 
       <Note>Copy the commands, open the owner workflow, choose "Run workflow" and paste them into the first field. It refuses everyone but the owner and people the owner has named, and it checks every command again against the newest state of the world.</Note>
       <Field label="Reason, kept with the record"><input type="text" maxLength={500} value={d.note} onChange={(e) => patchDesk(desk, { note: e.target.value })} /></Field>
       {destructive && !off && <p className="gw-warn">Includes destructive commands: {destructive}.</p>}
+      {errors.length > 0 && <p className="gw-bad">As things stand, the shared world would refuse this list and change nothing.{own && ' Whoever and whatever came into being on the private copy does not exist there.'}</p>}
       {errors.length > 0 && <ul className="gw-bad">{errors.slice(0, 6).map((e) => <li key={e}>{e}</li>)}</ul>}
       <div className="gw-inline">
         <Button disabled={off} onClick={() => void copyText(compact).then((ok) => { setSaid(ok ? `Copied ${countCommands(d)}.` : 'The browser refused to copy. Select the text below instead.'); if (!ok) setShown(true) })}>Copy commands</Button>

@@ -118,7 +118,7 @@ export function demoWorld(level: number, seed: string): World {
   hazard('earthquake', cellsWithin(g, spot(6), 6).at(-9)!, 3, 0.6, 'Earthquake')
 
   const event = (type: HistoricalEvent['type'], a: Settlement, b: Settlement, age: number): void => {
-    w.history.recent.push({ id: w.history.nextEventId++, tick: w.tick - age, type, importance: 2, title: '', description: '', cell: b.cell, people: [], settlements: [a.id, b.id], civs: [], cause: '', causes: [], consequences: [], data: {} })
+    w.history.recent.push({ id: w.history.nextEventId++, tick: w.tick - age, type, importance: 2, title: '', description: '', cell: b.cell, people: [], settlements: [a.id, b.id], civs: [], cause: '', causes: [], consequences: [], data: { fromCellId: a.cell } })
   }
   for (let i = 14; i > 0; i--) { const a = rng.pick(towns), b = towns.filter((o) => o !== a).sort((x, y) => dot(a.cell, y.cell) - dot(a.cell, x.cell))[rng.int(3, 14)]!; event('migration', a, b, i * 3) }
   for (let i = 0; i < 16; i++) w.history.landmarks.push({ id: 9000 + i, tick: i * 300, type: 'era', importance: i % 4 ? 4 : 5, title: '', cell: rng.pick(good), civs: [] })

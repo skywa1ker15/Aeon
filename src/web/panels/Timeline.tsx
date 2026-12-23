@@ -11,6 +11,8 @@ import type { PlotHistory, Probe } from './timeline/Plot.tsx'
 import { familyLabel, familyOf } from './timeline/kinds.tsx'
 import { collectMarks, makeScale, nearestIndex, zoomView } from './timeline/model.ts'
 import type { TimeView } from './timeline/model.ts'
+import { CopyFromHere, ReplayControls, useReplay } from './timeline/Replay.tsx'
+import { replaySteps } from './timeline/replay.ts'
 import { PlayButton, TimeControls, message, useTransport } from './timeline/Transport.tsx'
 import './timeline.css'
 
@@ -97,11 +99,12 @@ function Instrument({ world }: { world: World }) {
   const era = known.eras.findLast((e) => e.fromTick <= (past?.tick ?? now))
   const valueText = [title, facts, era?.name, probe?.mark && `${probe.mark.title}. Press Enter to open it`, probe?.snap && 'Saved moment. Press Enter to open it'].filter(Boolean).join('. ')
 
-  const openMoment = async (snap: SnapshotInfo): Promise<void> => {
-    setOpening({ text: `Opening ${formatYear(snap.tick).toLowerCase()}` })
-    setPin(null)
-    try { await openSnapshot(snap); setOpening(null) } catch (e) { setOpening({ text: `The saved moment from ${formatYear(snap.tick).toLowerCase()} could not be opened: ${message(e)}`, failed: true }) }
+  const openMoment = async (snap: SnapshotInfo, quiet = false): Promise<boolean> => {
+    if (!quiet) { setOpening({ text: `Opening ${formatYear(snap.tick).toLowerCase()}` }); setPin(null) }
+    try { const opened = await openSnapshot(snap); setOpening(null); return opened } catch (e) { setOpening({ text: `The saved moment from ${formatYear(snap.tick).toLowerCase()} could not be opened: ${message(e)}`, failed: true }); return false }
   }
+  const steps = useMemo(() => replaySteps(snaps), [snaps])
+  const replay = useReplay(mode === 'replay' && own, steps, now, openMoment)
   const open = (p: Probe): void => {
     if (p.snap) { if (!(mode === 'replay' && p.snap.tick === now)) void openMoment(p.snap) }
     else if (p.mark) {
@@ -112,8 +115,7 @@ function Instrument({ world }: { world: World }) {
   }
   const back = async (): Promise<void> => {
     setOpening({ text: 'Returning to the shared world' })
-    setView(null)
-    try { await returnToLive(); setOpening(null) } catch (e) { setOpening({ text: `The shared world could not be loaded: ${message(e)}`, failed: true }) }
+    try { if (await returnToLive()) setView(null); setOpening(null) } catch (e) { setOpening({ text: `The shared world could not be loaded: ${message(e)}`, failed: true }) }
   }
 
   // While a year is pinned, its saved moment or the nearest one is offered as a button.
@@ -133,7 +135,8 @@ function Instrument({ world }: { world: World }) {
       <button type="button" aria-label="Show all of history" disabled={!view} onClick={() => setView(null)}>All</button>
     </div>
   )
-  const returning = mode !== 'live' && <Button className="tl-btn" onClick={() => void back()}>Return to live</Button>
+  const returning = mode !== 'live' ? <Button className="tl-btn" onClick={() => void back()}>Return to live</Button>
+    : steps.length > 1 && <Button className="tl-btn" aria-label="Replay the recorded history" title="Goes through the saved moments of this world, oldest first" disabled={opening !== null && !opening.failed} onClick={replay.toggle}>Replay</Button>
 
   return (
     <section className="tl" aria-label="Timeline" ref={root} data-compact={compact || undefined}>
@@ -143,8 +146,8 @@ function Instrument({ world }: { world: World }) {
           <span>{facts}</span>
         </div>
         {offer && !compact && <div className="tl-offer"><Button className="tl-btn" onClick={() => void openMoment(offer)}>Open the {offer === pin?.snap ? '' : 'nearest '}saved moment, {formatYear(offer.tick).toLowerCase()}</Button><Button className="tl-btn" tone="quiet" onClick={() => setPin(null)}>Clear</Button></div>}
-        {!(offer && !compact) && !compact && <div className="tl-controls"><PlayButton t={transport} /><TimeControls t={transport} /></div>}
-        {compact && <div className="tl-controls"><PlayButton t={transport} /><Button className="tl-btn" aria-expanded={showControls} onClick={() => setShowControls(!showControls)}>{showControls ? 'Less' : 'More'}</Button></div>}
+        {!(offer && !compact) && !compact && <div className="tl-controls">{mode === 'replay' ? <><ReplayControls r={replay} /><CopyFromHere t={transport} /></> : <><PlayButton t={transport} /><TimeControls t={transport} /></>}</div>}
+        {compact && <div className="tl-controls">{mode !== 'replay' && <PlayButton t={transport} />}<Button className="tl-btn" aria-expanded={showControls} onClick={() => setShowControls(!showControls)}>{showControls ? 'Less' : 'More'}</Button></div>}
         {!compact && <div className="tl-mode"><p><strong>{status.name}</strong><span>{status.detail}</span></p>{returning}</div>}
       </div>
       {notice && <p className="tl-notice" role={failed ? 'alert' : 'status'}>{notice}{failed ? <> <button type="button" className="k-link" onClick={() => { setOpening(null); transport.dismiss() }}>Dismiss</button></> : '…'}</p>}
@@ -158,7 +161,7 @@ function Instrument({ world }: { world: World }) {
       {showCivs && width > 0 && <CivBars civs={known.civs} end={end} scale={scale} here={world.civs} selected={selection?.kind === 'civ' ? selection.id : 0} />}
       {compact && offer && <div className="tl-drawer"><Button className="tl-btn" onClick={() => void openMoment(offer)}>Open the saved moment of {formatYear(offer.tick).toLowerCase()}</Button></div>}
       {compact && (showControls || mode !== 'live') && <div className="tl-mode"><p><strong>{status.name}</strong><span>{status.detail}</span></p>{returning}</div>}
-      {compact && showControls && <div className="tl-drawer"><TimeControls t={transport} />{zoom}</div>}
+      {compact && (showControls || mode === 'replay') && <div className="tl-drawer">{mode === 'replay' ? <ReplayControls r={replay} /> : <TimeControls t={transport} />}{mode === 'replay' && showControls && <CopyFromHere t={transport} />}{showControls && zoom}</div>}
       {transport.prompt}
     </section>
   )

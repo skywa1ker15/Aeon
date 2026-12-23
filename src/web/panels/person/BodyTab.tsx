@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { GENOME_BYTES, N_TRAITS, TRAITS } from '../../../sim/constants.ts'
 import { hereditaryConditions } from '../../../sim/systems/genetics.ts'
 import type { World } from '../../../sim/types.ts'
-import { EntityLink, Note, Section, formatDate } from '../../ui/kit.tsx'
+import { Empty, EntityLink, Note, Section, formatDate } from '../../ui/kit.tsx'
 import type { Reader } from './kin.ts'
 import { ageOf } from './model.ts'
 import type { Subject } from './model.ts'
@@ -40,11 +40,11 @@ export function BodyTab({ w, rev, s, kin }: { w: World; rev: number; s: Subject;
       </Section>
       {n && <Section title="Needs">{say.needNames.map((label, i) => <Gauge key={label} label={label} value={n.needs[i]! / 255} words={say.met(n.needs[i]!)} low={n.needs[i]! < 77} />)}</Section>}
       <Section title="Inherited traits">
-        <p className="pp-lead">{say.appearance(s, greyShare(s.id, ageOf(s, w.tick)))}</p>
+        {!s.detail ? <Empty>{say.unkept(s, 'looks or body')}</Empty> : <><p className="pp-lead">{say.appearance(s, greyShare(s.id, ageOf(s, w.tick)))}</p>
         {stats.count < 8 ? <Note>Too few {s.sex ? 'men' : 'women'} are alive to compare with.</Note> : <>
           <Note>Compared with the {say.plural(stats.count, s.sex ? 'living man or boy' : 'living woman or girl', s.sex ? 'men and boys alive' : 'women and girls alive')}. The tick is their average and the band holds the middle 80%. “Above 78%” means higher than 78% of them.</Note>
           {GROUPS.map((g) => <div key={g.title} className="pp-traits"><h4>{g.title}</h4>{g.traits.map((t) => <TraitRow key={t} name={HIGH[t] ?? say.TRAIT[t]} v={s.traits[TRAITS.indexOf(t)]!} at={stats} k={TRAITS.indexOf(t)} />)}</div>)}
-        </>}
+        </>}</>}
       </Section>
       <Section title="Lineage"><Lineage w={w} s={s} /></Section>
     </>

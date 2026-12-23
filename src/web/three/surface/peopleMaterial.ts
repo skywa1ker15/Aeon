@@ -393,10 +393,16 @@ if (uSnow > 0. && vCode.y < 24) {
 `
 /** Light that has travelled through skin reddens the edge of shadow. */
 const FRAGMENT_SKIN = /* glsl */ `
-#if NUM_DIR_LIGHTS > 0
+// The sky lights the world with a SunLight; a plain directional light stands in for it on the workbench.
+#if NUM_SUN_LIGHTS > 0
+  #define KEY_LIGHT sunLights[0]
+#elif NUM_DIR_LIGHTS > 0
+  #define KEY_LIGHT directionalLights[0]
+#endif
+#ifdef KEY_LIGHT
 if (gSkin > 0.) {
-  float nl = dot(normal, directionalLights[0].direction);
-  reflectedLight.directDiffuse += gSkin * directionalLights[0].color * gAlbedo * vec3(.075, .028, .018) * smoothstep(-.35, .08, nl) * smoothstep(.6, .1, nl) * RECIPROCAL_PI * 2.;
+  float nl = dot(normal, KEY_LIGHT.direction);
+  reflectedLight.directDiffuse += gSkin * KEY_LIGHT.color * gAlbedo * vec3(.075, .028, .018) * smoothstep(-.35, .08, nl) * smoothstep(.6, .1, nl) * RECIPROCAL_PI * 2.;
 }
 #endif
 `

@@ -58,6 +58,11 @@ export interface WorldMeta {
   engineVersion: string
   /** Set for duplicates and imports. */
   parentWorldId: string | null
+  /**
+   * Raised by the runner when the simulation failed at a season it could not get past. It is part of every random draw
+   * from then on, so the world takes another course there and still replays exactly. Missing in nearly every world.
+   */
+  detour?: number
 }
 
 export interface SimConfig {
@@ -79,6 +84,7 @@ export interface SimConfig {
 
 /** Physical constants of this world. `overrides` lists the ones the owner changed and when. */
 export interface PhysicalRules {
+  /** 1 for the rules a world begins with; every command that changes a rule or rate raises it by one. */
   version: number
   /** m/s^2. Affects height selection, building, flight and accident rates. */
   gravity: number
@@ -96,7 +102,8 @@ export interface PhysicalRules {
   climateSensitivity: number
   /** Multiplies volcanic and seismic activity. */
   geologicalActivity: number
-  overrides: { rule: string; from: number; to: number; tick: number; interventionId: number }[]
+  /** Changes made by the owner, oldest first. `version` is the version of the rules that each one led to. */
+  overrides: { rule: string; from: number; to: number; tick: number; interventionId: number; version?: number }[]
 }
 
 export interface Scenario {
@@ -123,7 +130,7 @@ export interface Planet {
   rock: Uint8Array
   /** 0..255 tectonic stress; quakes and volcanoes follow it. */
   stress: Uint8Array
-  /** River discharge, 0 = no river, about 1 = stream, 100+ = great river. */
+  /** Normal river discharge, 0 = no river, about 1 = stream, 100+ = great river. What a river carries now is environment-weather's riverFlow. */
   river: Float32Array
   /** Next cell downstream, -1 = none. */
   downstream: Int32Array
@@ -170,8 +177,10 @@ export interface Region {
   eco?: Float32Array
   /** Event id of the habitat_loss it has not recovered from, 0 or absent = none. */
   lossEvent?: number
+  /** Share of the plants within reach that wild herds take beyond what ordinary herds do; below 0 where few are left to graze. Written by ecology, read by the weather's plant growth. */
+  grazed?: number
 }
-export interface Deposit { id: number; cell: number; kind: DepositKind; initial: number; remaining: number; discovered: boolean }
+export interface Deposit { id: number; cell: number; kind: DepositKind; initial: number; remaining: number; /** Found by anyone, ever. Who knows of it is on each KnowledgeMap. */ discovered: boolean }
 export interface GeoFeature {
   kind: 'continent' | 'island' | 'ocean' | 'sea' | 'lake' | 'river' | 'mountains' | 'desert' | 'forest' | 'peak' | 'volcano'
   /** Name given by the first culture that mapped it; '' until then. */
@@ -193,10 +202,10 @@ export interface ClimateState {
   oscillation: number
   iceVolume: number
   /** Working memory of the environment system: oscillation speed, sea level at the last coastline update, last announced
-   * climate stage, total forest (cell equivalents), and how many ppm of today's CO2 came from each source. */
-  dynamics?: { oscillationRate: number; coastLevel: number; stage: number; forest: number; volcanoes: number; clearing: number; burning: number }
-  /** Weather record kept by disasters: per region and season (stride 4) the 30-year normal rain and temperature, the last four seasons of rain, and per region the usual size of temperature swings, last season's snow and the run of dry seasons. `sites` are the cells read, three per region, -1 at sea. */
-  record?: { seasons: number; rain: Float32Array; temp: Float32Array; lastRain: Float32Array; lastTemp: Float32Array; tempSpread: Float32Array; snow: Float32Array; dry: Uint8Array; sites: Int32Array }
+   * climate stage, total forest (cell equivalents), and how many ppm of today's CO2 came from each source (`imposed`: set by the owner, may be negative). */
+  dynamics?: { oscillationRate: number; coastLevel: number; stage: number; forest: number; volcanoes: number; clearing: number; burning: number; imposed?: number }
+  /** Weather record kept by disasters: per region and season (stride 4) the 30-year normal rain and temperature, the last four seasons of rain, and per region the usual size of temperature swings, last season's snow and the run of dry seasons. `flow` is the water rivers carried over the last year against their normal discharge (1 = normal), per region; read it through riverFlow. `sites` are the cells read, three per region, -1 at sea. */
+  record?: { flow?: Float32Array; seasons: number; rain: Float32Array; temp: Float32Array; lastRain: Float32Array; lastTemp: Float32Array; tempSpread: Float32Array; snow: Float32Array; dry: Uint8Array; sites: Int32Array }
   /** Regional weather set by the owner, already contained in the normals of its cells. */
   imposed?: ImposedWeather[]
 }
@@ -280,11 +289,14 @@ export interface Disease {
     fromId: number
     how: string; causes: number[]; quarantined: boolean; peaked: boolean
   }[]
-  /** The present run of linked outbreaks, from first case to last. */
-  wave?: { startTick: number; cases: number; deaths: number; reached: number; eventId: number; pandemicId: number }
+  /** The present run of linked outbreaks, from first case to last. `reached` counts outbreaks, so a place struck twice counts twice; `firstId` is the settlement `eventId` is about. */
+  wave?: { startTick: number; cases: number; deaths: number; reached: number; eventId: number; pandemicId: number; firstId?: number }
   lastCaseTick?: number
   /** People ever inoculated or vaccinated against it. */
   vaccinated?: number
+  /** Settlements it was last seen in, latest last, at most 12, and the civs that ran campaigns against it: where its end belongs in the record. */
+  places?: number[]
+  fought?: number[]
 }
 
 // ───────────────────────── society
@@ -389,7 +401,8 @@ export interface Civ {
   ideologyId: number
   government: Government
   leaderId: number
-  /** Everyone who has led it. */
+  /** Everyone who has led it, oldest first. After 100 reigns the founder and the latest rulers stay and `leadersForgotten` counts the rest. */
+  leadersForgotten?: number
   leaders: { personId: number; name: string; fromTick: number; toTick: number; how: string; end: string; /** Mother and father ids, so that brothers and sisters can inherit. */ parents?: [number, number] }[]
   laws: { law: Law; sinceTick: number }[]
   institutions: Institution[]
@@ -467,15 +480,25 @@ export interface Religion {
   zeal: number; tolerance: number; hierarchy: number
   leaderId: number
   institution: string
-  sacredCells: { cell: number; name: string; why: string }[]
+  /** `visitors` went there in the last full year; `arriving` is the count of the year still running. */
+  sacredCells: { cell: number; name: string; why: string; visitors?: number; arriving?: number }[]
   adherents: number
   /** Founding event, settlement of its leader or largest following, and the most followers it ever had. */
   eventId?: number; seatId?: number; peakAdherents?: number
 }
-export interface Ideology { id: number; name: string; foundedTick: number; endedTick: number; parentId: number; axes: Float32Array; founderId: number; summary: string; adherents: number }
+export interface Ideology { id: number; name: string; foundedTick: number; endedTick: number; parentId: number; axes: Float32Array; founderId: number; summary: string; adherents: number; /** Settlement where most followers live, or last lived. */ homeId?: number }
 
 /** A shared geographic understanding: one per civ, or per independent settlement. */
-export interface KnowledgeMap { id: number; /** Bitset over cells. */ cells: Uint32Array; count: number; /** Culture ids of other peoples met so far. */ met?: number[] }
+export interface KnowledgeMap {
+  id: number
+  /** Bitset over cells. */
+  cells: Uint32Array
+  count: number
+  /** Culture ids of other peoples met so far. */
+  met?: number[]
+  /** Ids of the deposits these people know of, ascending. A deposit found by strangers is not among them until somebody tells or finds it again. */
+  ores?: number[]
+}
 /** A party in the field. The scheduled "exploration:return" event decides who comes back and what they learned. */
 export interface Expedition {
   id: number
@@ -554,12 +577,21 @@ export interface GeneticsState {
   mtLines: number
   yLines: number
   nextLine: number
+  /** `inflow` = share of the people's genes that came from other peoples within a generation, `isolation` = share of its own variety that so much exchange leaves separate, `divergence` = mean Fst from the others. */
   populations: { cultureId: number; size: number; diversity: number; divergence: number; isolation: number; inflow: number }[]
   series: { tick: number[]; diversity: number[]; fst: number[] }
+  /** The wider record, a row every five years or more. `traits[t]` = mean inherited value of trait t, `roots[t]` = what the same people would have inherited had nothing changed since their founding peoples. */
+  record?: { tick: number[]; effective: number[]; mtLines: number[]; inflow: number[]; isolation: number[]; traits: number[][]; roots: number[][] }
+  /** Halves of a genome handed to children, by the people of the child and of the parent. Fades over a generation. */
+  descent?: { child: number; parent: number; halves: number }[]
+  /** Tick of the last human death. */
+  extinctTick?: number
+  /** Peoples whose last member is gone: `heirs` living people carried a mother or father line of theirs then. */
+  gone?: { cultureId: number; name: string; tick: number; peak: number; peakTick: number; heirs: number }[]
   /** Working memory of the genetics system, filled on its first run. */
   memory?: {
     startTick: number
-    /** Mean inherited value per trait at the start and at the last evolution event about it. */
+    /** Mean inherited value per trait at the start, and the change along lines of descent when an event last told of it. */
     founder: Float32Array; reported: Float32Array
     /** Standard deviation of the inherited values among the founders. */
     spread: Float32Array
@@ -567,9 +599,30 @@ export interface GeneticsState {
     breeders: number[]
     /** Recent largest size per culture (0 = all people) and the settlements it lived in then. */
     peaks: { cultureId: number; size: number; tick: number; homes: number[] }[]
-    /** Genetic distance (Fst) between two cultures when first measured, last in contact or last reported, and how often it was reported. */
-    pairs: { a: number; b: number; tick: number; fst: number; reports: number }[]
+    /** Founding peoples that `people.ancestry` refers to by position: share of all descent at first and when last reported, and mean inherited value per trait. */
+    stocks?: { cultureId: number; name: string; tick: number; share: number; told: number; base: Float32Array }[]
+    /** When the shares of descent were last reported. */
+    stocksTold?: number
+    /** Every living people that has been read. */
+    peoples?: GenePool[]
+    /** Children who died before 15, fading over a century: how many, against how many births, and the sum of their inherited values above or below those of their living people. */
+    lost?: { children: number; births: number; excess: Float32Array }
   }
+}
+/** What genetics remembers of one people from its first reading on. */
+export interface GenePool {
+  cultureId: number
+  /** People it parted from, 0 for a founding people. */
+  parentId: number
+  /** First reading: tick, head count, adults of breeding age, mother lines, variety within it and within its parent (0 = unknown). */
+  tick: number; founders: number; breeders: number; mtLines: number; diversity: number; parentDiversity: number
+  /** Trait in which it stood furthest from its parent then, and by how many points. */
+  trait: number; gap: number
+  peak: number; peakTick: number
+  /** Mean distance from other peoples when first read, last in contact or last reported, and how often it was reported. */
+  apart: number; apartTick: number; reports: number
+  /** Last reading: change of each trait since the founding peoples, and the mother and father lines its members carried. */
+  moved: Float32Array; lines: Uint32Array
 }
 export interface EconomyState {
   /** Money or barter value of world output last year. */
@@ -640,6 +693,8 @@ export interface PersonRecord {
   /** [kind index, valence, tick, ref] */
   memories: [number, number, number, number][]
   deathEvent: number
+  /** Kept only for people with a name beyond their village or a role in history: up to three strongest bonds [person, kind index, affinity], ideology, standing 0..1 and the words of the knowledge bitset. */
+  ties?: [number, number, number][]; ideology?: number; status?: number; known?: number[]
 }
 export interface PopulationLedger {
   founders: number; births: number; deaths: number; created: number; removed: number
@@ -673,7 +728,8 @@ export interface CommandSpec {
   runner?: boolean
   destructive?: boolean
 }
-export interface GodCommand { kind: string; params: Record<string, number | string | boolean> }
+/** `names` holds, by parameter, what the people and places meant are called. Ids repeat between copies of a world, so a name that does not fit refuses the command. */
+export interface GodCommand { kind: string; params: Record<string, number | string | boolean>; names?: Record<string, string> }
 export interface CommandEnvelope { v: 1; worldId: string; commands: GodCommand[]; note: string }
 export interface Intervention { id: number; tick: number; command: GodCommand; by: string; result: string; ok: boolean; eventId: number }
 
@@ -710,8 +766,8 @@ export interface SimContext {
   rng(key: string): Rng
   /** Records history and returns the event id. */
   emit(e: EmitInput): number
-  /** Adds a consequence line to a recent event, optionally linking the resulting event. */
-  consequence(eventId: number, text: string): void
+  /** Adds a consequence line to a recent event. An event holds 12 lines; `minor` ones are taken only while it has fewer than 6. */
+  consequence(eventId: number, text: string, minor?: boolean): void
   schedule(tick: number, kind: string, payload?: Record<string, unknown>, priority?: number): void
   /** Rows of living residents right now: children born and people who arrived this tick are included, those who died or left are not. */
   residents(settlementId: number): number[]

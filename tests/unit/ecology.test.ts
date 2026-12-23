@@ -5,7 +5,9 @@ import { hashInts, hashString, Rng } from '../../src/sim/core/rng.ts'
 import { EntityTable } from '../../src/sim/core/table.ts'
 import { emitEvent, addConsequence } from '../../src/sim/history/log.ts'
 import { createSpecies, dangerAt, ecologySystem, gameAt, harvestGame, seedWildlife } from '../../src/sim/systems/ecology.ts'
-import { SWING, TEMP } from '../../src/sim/systems/ecology/regions.ts'
+import { STREAM, SWING, TEMP } from '../../src/sim/systems/ecology/regions.ts'
+import { observe } from '../../src/sim/systems/disasters/weather.ts'
+import { environmentSystem } from '../../src/sim/systems/environment.ts'
 import type { SimContext, Species, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
@@ -209,6 +211,44 @@ describe('ecology', () => {
     run(calm, 25)
     expect(biomass(w, ['grazer'], r)).toBeLessThan(biomass(calm, ['grazer'], r) * 0.75)
     expect(biomass(w, ['predator', 'apex'], r)).toBeLessThan(biomass(calm, ['predator', 'apex'], r) * 0.85)
+  })
+
+  it('passes the number of herds down to the plants: too many strip the land, and without hunters they thin it', () => {
+    const plants = (edit: (s: Species) => void): [soon: number, later: number] => {
+      const w = wildWorld('graze'), p = w.planet
+      w.climate.cycleAmplitude = 0
+      const step = (years: number): void => { for (let k = 0; k < years * 4; k++) { w.tick++; environmentSystem.run!(context(w)); ecologySystem.run!(context(w)) } }
+      const open = p.regions.filter((r) => ['grassland', 'savanna', 'shrubland'].includes(r.biome)).flatMap((r) => r.cells)
+      const green = (): number => open.reduce((a, c) => a + p.vegetation[c]!, 0) / open.length
+      step(3)
+      for (const s of living(w)) edit(s)
+      step(3)
+      const soon = green()
+      step(30)
+      return [soon, green()]
+    }
+    const herds = ['grazer', 'browser'], usual = plants(() => {})
+    const crowded = plants((s) => { if (herds.includes(s.guild)) s.pop = s.pop.map((n) => n * 5) })
+    const none = plants((s) => { if (herds.includes(s.guild)) s.pop.fill(0) })
+    const unhunted = plants((s) => { if (s.guild === 'predator' || s.guild === 'apex') s.pop.fill(0) })
+    expect(crowded[0]).toBeLessThan(usual[0] * 0.85)
+    // Starving herds shrink, and the land recovers.
+    expect(crowded[1]).toBeGreaterThan(usual[1] * 0.95)
+    expect(none[1]).toBeGreaterThan(usual[1] * 1.01)
+    expect(unhunted[1]).toBeLessThan(usual[1])
+  })
+
+  it('judges wild country by the seasons and rivers it has now, not by those it was made with', () => {
+    const w = wildWorld()
+    run(w, 1)
+    const r = w.planet.regions[richest(w)]!, swing = r.eco![SWING]!, streams = r.eco![STREAM]!
+    expect(streams).toBeGreaterThan(0.1)
+    w.rules.overrides.push({ rule: 'axialTilt', from: w.rules.axialTilt, to: 60, tick: w.tick, interventionId: 0 })
+    w.rules.axialTilt = 60
+    observe(w).record.flow!.fill(0.1)
+    run(w, 2)
+    expect(r.eco![SWING]!).toBeGreaterThan(swing * 1.8)
+    expect(r.eco![STREAM]!).toBeLessThan(streams * 0.5)
   })
 
   it('pushes cold country species toward extinction when the planet warms', () => {

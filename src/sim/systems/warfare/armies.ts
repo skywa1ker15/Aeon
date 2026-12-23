@@ -13,8 +13,8 @@ import {
 import type { Side, Theatre } from './common.ts'
 
 export const MIN_ARMY = 4
-/** Extra food a soldier needs on campaign beyond the ration eaten at home: porters, waste, animals. */
-const CAMPAIGN_RATION = 0.5
+/** Extra food a soldier needs each season on campaign beyond the ration eaten at home: porters, waste, animals. */
+export const CAMPAIGN_RATION = 0.5
 /** Kilometres an army covers in a season of campaigning over easy ground on foot, halts and foraging included. */
 const SEASON_MARCH_KM = 420
 const SOLDIER = OCCUPATIONS.indexOf('soldier')
@@ -98,7 +98,8 @@ export function muster(t: Theatre, war: War, civ: Civ, defending: boolean): Army
   const reach = 500 * clamp(home.mods[MOD.land_travel]!, 1, 4)
   // A small rising does not empty the villages of a large kingdom.
   const own = Math.max(1, peopleIn(bases)), enemies = sideIds(war, foe(sideOf(war, civ.id) as Side)).reduce((n, id) => n + peopleIn(placesOf(t, id)), 0)
-  const share = levyShare(w, civ, defending, war) * clamp(0.3 + enemies / own, 0.3, 1)
+  // Nor does paying back raiders call for more than the young and willing.
+  const share = levyShare(w, civ, defending, war) * clamp(0.3 + enemies / own, 0.3, 1) * (war.kind === 'raid' ? 0.5 : 1)
   let army = w.armies.find((a) => a.warId === war.id && a.civId === civ.id)
   const have = army?.soldiers.length ?? 0
   const calls: { s: Settlement; rows: number[] }[] = []

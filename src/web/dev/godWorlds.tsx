@@ -11,6 +11,7 @@ import type { RunRecord, SnapshotInfo } from '../../sim/persist/layout.ts'
 import { GodView } from '../panels/GodView.tsx'
 import { WorldsView } from '../panels/WorldsView.tsx'
 import { patchDesk } from '../panels/god/desk.ts'
+import { LeaveQuestion } from '../shell/PrivateWorld.tsx'
 import { actions, setState } from '../state/store.ts'
 
 const q = new URLSearchParams(location.search)
@@ -51,7 +52,7 @@ if (q.get('desk') === 'full') patchDesk('test', { list: [heal, kill], note: 'Tes
 ] } })
 actions.setWorld(w, q.get('mode') === 'sandbox' ? 'sandbox' : 'live')
 actions.select({ kind: 'settlement', id: 1 })
-createRoot(document.getElementById('root')!).render(q.get('view') === 'worlds' ? <WorldsView /> : <GodView />)
+createRoot(document.getElementById('root')!).render(<>{q.get('view') === 'worlds' ? <WorldsView /> : <GodView />}<LeaveQuestion /></>)
 document.body.style.overflow = 'auto'
 
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))

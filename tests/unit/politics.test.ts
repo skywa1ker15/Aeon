@@ -289,6 +289,29 @@ describe('ideologies', () => {
     expect(ideologicalAffinity(w, a.id, 0)).toBe(0)
   })
 
+  it('take names long enough to say, and never one that turns into a bad word', () => {
+    const w = bareWorld()
+    const name = (words: Record<string, string>): string => { w.languages.must(1).lexicon = words; return createIdeology(w, createContext(w).rng('x'), { languageId: 1, axes: [1, -0.8, 0.5, 0, 0, 0, 0], summary: 's' }).name }
+    expect(name({ order: 'torake', noble: 'kano', ancestor: 'nerota' })).toBe('Torakism')
+    expect(name({ order: 'nia', noble: 'kareno', ancestor: 'nerota' })).toBe('Karenism')
+    expect(name({ order: 'nazu', noble: 'ano', ancestor: 'nerota' })).toBe('Nerotism')
+    expect(name({ order: 'nia', noble: 'eo', ancestor: 'uta', peace: 'ra', reason: 'ti', common: 'ke', work: 'no', faith: 'ti', trade: 'ke', forest: 'no', conquest: 'ra' }).length).toBeGreaterThan(6)
+  })
+
+  it('are forgotten at the place where their last followers lived', () => {
+    const w = bareWorld()
+    const i = createIdeology(w, createContext(w).rng('x'), { languageId: 1, axes: [1, 0, 0, 0, 0, 0, 0], summary: 's' })
+    const p = w.people, rows = Array.from({ length: p.count }, (_, r) => r).filter((r) => p.settlement[r] === 2).slice(0, 3)
+    const census = (): void => { while (w.tick % 4 !== 3) w.tick++; const ctx = createContext(w); ideologySystem.run!(ctx); w.tick++ }
+    for (const r of rows) p.ideology[r] = i.id
+    census()
+    p.ideology.fill(0)
+    census()
+    const end = events(w, 'ideology').find((e) => e.title === `${i.name} was forgotten`)!
+    expect(end.settlements).toEqual([2])
+    expect(end.cell).toBe(w.settlements.must(2).cell)
+  })
+
   it('emerge from philosophy and upheaval, spread to real people and give factions their creed', () => {
     const w = bareWorld({ seed: 'ideas', size: 150 })
     const civ = realm(w, 'autocracy', ['writing', 'law_codes', 'philosophy', 'printing'])

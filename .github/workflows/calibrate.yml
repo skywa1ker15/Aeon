@@ -1,10 +1,11 @@
+# Runs many worlds side by side for thousands of years and prints how each developed. For tuning the simulation only:
+# it never touches the shared world. Start it by hand, or by changing scripts/calibration.json on a claude/ branch.
 name: Calibrate
 
-# Runs many worlds side by side for thousands of years and prints how each developed.
-# Start it by hand, or by changing scripts/calibration.json on a branch.
 on:
   workflow_dispatch:
   push:
+    branches: ['claude/**']
     paths: [scripts/calibration.json]
 
 permissions:
@@ -23,10 +24,11 @@ jobs:
       years: ${{ steps.read.outputs.years }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - id: read
-        run: |
-          echo "seeds=$(jq -c .seeds scripts/calibration.json)" >> "$GITHUB_OUTPUT"
-          echo "years=$(jq -r .years scripts/calibration.json)" >> "$GITHUB_OUTPUT"
+        run: bash scripts/ci/calibrate.sh plan
+
   world:
     needs: plan
     runs-on: ubuntu-latest
@@ -38,17 +40,14 @@ jobs:
         seed: ${{ fromJSON(needs.plan.outputs.seeds) }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Run the world
+        run: bash scripts/ci/calibrate.sh run
         env:
           SEED: ${{ matrix.seed }}
           YEARS: ${{ needs.plan.outputs.years }}
-        run: |
-          # Each entry is a comma-separated group of seeds; one process per seed, all at once.
-          IFS=, read -ra seeds <<< "$SEED"
-          for s in "${seeds[@]}"; do node scripts/probe.ts --seeds "$s" --years "$YEARS" --every 100 > "probe-$s.txt" 2>&1 & done
-          wait
-          cat probe-*.txt
-          grep -h '^SUMMARY' probe-*.txt >> "$GITHUB_STEP_SUMMARY" || true

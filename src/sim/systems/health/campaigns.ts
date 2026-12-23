@@ -46,7 +46,8 @@ function campaign(ctx: SimContext, s: Settlement, d: Disease, residents: number,
   const pioneer = !d.vaccinated, civ = w.civs.get(s.civId), who = civ?.name ?? s.name, verb = modern ? 'vaccinates' : 'inoculates'
   d.vaccinated = (d.vaccinated ?? 0) + immune + ill
   // One entry per people and disease; independent settlements that follow a known example only add a line to it.
-  if (!civ && !pioneer) { ctx.consequence(d.eventId, `${who} ${verb} its people against it.`); return }
+  if (civ && !d.fought?.includes(civ.id)) d.fought = [...(d.fought ?? []), civ.id].slice(-12)
+  if (!civ && !pioneer) { ctx.consequence(d.eventId, `${who} ${verb} its people against it.`, true); return }
   ctx.emit({
     type: 'medicine', importance: pioneer ? 2 : 1, title: `${who} ${verb} against ${called(d)}`,
     description: `Healers in ${s.name} protected ${immune} of ${residents} residents against ${called(d)}, which had killed ${d.totalDeaths} people since year ${Math.floor(d.emergedTick / 4)}.${ill ? ` The inoculation itself made ${ill} ill.` : ''}`,

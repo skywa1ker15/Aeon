@@ -2,7 +2,7 @@
 import { BIOMES, WATER_NONE, type Biome } from '../constants.ts'
 import type { Planet, SimContext, World } from '../types.ts'
 import { biomeAt } from '../worldgen/hydrology.ts'
-import { climateDrivers } from './environment-climate.ts'
+import { climateDrivers, ruleChange } from './environment-climate.ts'
 import { amplificationAt, climateGrid } from './environment-grid.ts'
 import { globalWarming, humidity, ruleForcing } from './environment-weather.ts'
 
@@ -61,11 +61,13 @@ function reviewRegion(ctx: SimContext, index: number): void {
   const where = homes[0] ? `around ${homes[0].name}` : `in empty country at ${Math.abs(degrees)} degrees ${degrees < 0 ? 'south' : 'north'}`
   const warming = globalWarming(w), drivers = climateDrivers(w, warming < 0 ? -1 : 1)
   const global = w.history.landmarks.findLast((l) => l.type === 'climate_shift')
+  // Changed rain or seasons move biomes just as warmth does, and only the owner can change those.
+  const f = ruleForcing(w.rules), set = [f.rain !== 1 ? `gets ${Math.round(100 * f.rain)} percent of its natural rain` : '', f.swing !== 1 ? `has seasons ${f.swing.toFixed(1)} times their natural strength` : ''].filter(Boolean).join(' and ')
   ctx.emit({
     type: 'climate_shift', importance: homes.length ? 3 : 1, title: `${NAMES[old][0]!.toUpperCase()}${NAMES[old].slice(1)} gives way to ${NAMES[next]} ${where}`,
     description: `The ${NAMES[old]} ${where} has turned into ${NAMES[next]}. It now covers ${count[top]} of the region's ${land} land cells.`,
-    cause: `The global climate is ${Math.abs(warming).toFixed(1)} °C ${warming < 0 ? 'colder' : 'warmer'} than normal${drivers[0] ? `. ${drivers[0].cause}` : ''}`,
-    causes: global ? [global.id] : (drivers[0]?.causes ?? []), cell, settlements: homes.slice(0, 6).map((s) => s.id), civs: homes.slice(0, 6).map((s) => s.civId),
+    cause: `The global climate is ${Math.abs(warming).toFixed(1)} °C ${warming < 0 ? 'colder' : 'warmer'} than normal${drivers[0] ? `. ${drivers[0].cause}` : ''}${set ? `. By the owner's rules the planet ${set}` : ''}`,
+    causes: [...(global ? [global.id] : (drivers[0]?.causes ?? [])), ...(set ? ruleChange(w, ['rainfall', 'axialTilt']) : [])], cell, settlements: homes.slice(0, 6).map((s) => s.id), civs: homes.slice(0, 6).map((s) => s.civId),
     consequences: ['Animals and plants of the old landscape lose their habitat here'], data: { from: old, to: next, region: index }, key: `biome:${index}:${next}`, keyYears: 200,
   })
 }

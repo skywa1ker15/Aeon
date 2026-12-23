@@ -1,5 +1,5 @@
 /** Saved worlds in this browser (IndexedDB): a small record for the list, the packed world beside it. */
-export interface LocalSave { key: string; name: string; worldName: string; seed: string; tick: number; population: number; bytes: number; savedAt: string }
+export interface LocalSave { /** Written by the page itself while an unsaved private world was open. */ auto?: boolean; key: string; name: string; worldName: string; seed: string; tick: number; population: number; bytes: number; savedAt: string }
 /** Where a private copy left the published history: everything before `endId` can still be read from the site. */
 export interface SaveOrigin { worldId: string; endId: number }
 export interface SaveRecord extends LocalSave { origin: SaveOrigin | null }

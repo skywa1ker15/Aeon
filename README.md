@@ -34,11 +34,11 @@ What the numbers can and cannot tell you is described in [docs/LIMITS.md](docs/L
 
 ### Run your own shared world on GitHub
 
-You need a public repository with this code on its `main` branch.
+You need a public repository.
 
 1. **Settings, Pages:** set the source to **GitHub Actions**.
-2. **Actions, "Advance the world":** press **Run workflow**. The first run creates the world.
-3. Open the address shown in the finished run.
+2. Push this code to the `main` branch. The first push creates a random world and publishes the site.
+3. Open the address shown under **Settings, Pages**.
 
 From then on it runs by itself. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) explains each step.
 

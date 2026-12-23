@@ -4,6 +4,7 @@ import { bitEach } from '../../core/bitset.ts'
 import { clamp } from '../../core/dmath.ts'
 import type { Rng } from '../../core/rng.ts'
 import type { Language, Settlement, SimContext, TradeRoute, World } from '../../types.ts'
+import { passage, sharedRule } from '../culture/contact.ts'
 import { hasTech } from '../technology.ts'
 import { BASIC, borrowWord, COMMON, hasWord, languageDistance } from './lexicon.ts'
 
@@ -11,7 +12,7 @@ import { BASIC, borrowWord, COMMON, hasWord, languageDistance } from './lexicon.
 export interface YearScope {
   settlements: Settlement[]
   routes: TradeRoute[]
-  /** Settlement id -> how far its speech stands from the standard. */
+  /** Settlement id -> how far its speech stands from the standard, 0 the same .. 1 a language of its own. */
   divergence: Float32Array
   /** Language -> where its last recorded speakers changed over, and to what. */
   shifts: Map<number, { to: number; settlement: Settlement }>
@@ -28,11 +29,14 @@ export function crowKm(w: World, a: number, b: number): number {
 }
 /** How far everyday contact carries. */
 const reachKm = (s: Settlement): number => Math.min(3000, (s.mobile ? 260 : 150) * (0.7 + 0.3 * mod(s, 'land_travel')) * Math.max(1, mod(s, 'communication')))
-/** 0..1 influence of settlement o on s through ordinary meetings. */
+/** Influence of settlement o on s through ordinary meetings, less across borders, sea and mountains. */
 function meeting(w: World, s: Settlement, o: Settlement, reach: number): number {
   const d = crowKm(w, s.cell, o.cell) / reach
-  return (o.population / (o.population + s.population + 1)) / (1 + d * d)
+  const c = ((o.population / (o.population + s.population + 1)) / (1 + d * d)) * sharedRule(s, o)
+  return c < 0.01 ? 0 : d < 0.3 ? c : c * passage(w, s, o)
 }
+/** Yearly drift of speech left to itself, where 1 makes a language of its own, and yearly pull of a dialect toward what it hears around it. */
+const INNOVATION = 0.0024, LEVELLING = 0.02
 
 /** Counts residents by language and keeps settlement.languageId on the majority. */
 export function refreshMajority(ctx: SimContext, s: Settlement, rows: number[]): Map<number, number> {
@@ -90,12 +94,13 @@ export function settlementYear(ctx: SimContext, s: Settlement, scope: YearScope)
   const own = l.dialects.find((d) => d.settlementId === s.id)
   const mine = own?.divergence ?? 0
   const reach = reachKm(s)
-  let pull = 0
+  // Speech heard from others of the same language: total weight, and weighted distance from the standard.
+  let heard = 0, sound = 0
   for (const o of scope.settlements) {
     if (o === s || o.population === 0) continue
-    const c = meeting(w, s, o, reach) * (s.civId && s.civId === o.civId ? 1.6 : 1)
+    const c = meeting(w, s, o, reach)
     if (c < 0.01) continue
-    if (o.languageId === l.id) pull += c * (scope.divergence[o.id]! - mine)
+    if (o.languageId === l.id) { heard += c; sound += c * scope.divergence[o.id]! }
     else nudge(o.languageId, 0.6 * c)
   }
   const goods: number[] = []
@@ -103,13 +108,15 @@ export function settlementYear(ctx: SimContext, s: Settlement, scope: YearScope)
     const o = r.from === s.id ? w.settlements.get(r.to) : r.to === s.id ? w.settlements.get(r.from) : undefined
     if (!o) continue
     const v = r.volume / (r.volume + 40)
-    if (o.languageId === l.id) pull += 0.4 * v * (scope.divergence[o.id]! - mine)
+    if (o.languageId === l.id) { heard += 0.4 * v; sound += 0.4 * v * scope.divergence[o.id]! }
     else { nudge(o.languageId, 0.4 * v); goods.push(...r.goods) }
   }
   const literacy = literacyOf(s, l)
   if (own && l.standardId !== s.id) {
-    const innovation = 0.0011 * drift * (0.8 + 24 / (60 + rows.length)) * (1 - 0.6 * literacy)
-    own.divergence = clamp(mine + innovation + clamp(0.015 * pull, -0.5 * mine, 0.05), 0, 1)
+    const innovation = INNOVATION * drift * (0.8 + 24 / (60 + rows.length)) * (1 - 0.6 * literacy)
+    // People have only so many hours to talk in, so more neighbours share the influence instead of adding to it.
+    const levelling = heard > 0 ? LEVELLING * drift * (sound / heard - mine) * (heard / (heard + 1)) : 0
+    own.divergence = clamp(mine + innovation + levelling, 0, 1)
   }
 
   // Rulers' speech carries weight in proportion to how many speak it.

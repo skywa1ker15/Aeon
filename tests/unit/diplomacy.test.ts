@@ -111,6 +111,22 @@ describe('relations', () => {
   })
 })
 
+describe('ore', () => {
+  it('is a reason for war only when it is on the map of those who want it', () => {
+    const { w, a, b } = twoCivs({ touching: true }), ctx = createContext(w)
+    bitSet(a.known, TECH_INDEX.copper_working)
+    const d = w.planet.deposits.create((id) => ({ id, cell: w.settlements.must(b.capitalId).cell, kind: 'copper', initial: 900, remaining: 900, discovered: true }))
+    const wants = (): boolean => {
+      const sv = survey(ctx)
+      return motives(ctx, sv, a, b, contact(ctx, a.id, b.id, 'traders met'), [...sv.pairs.values()][0]!).some((m) => m.text.includes('no copper of its own'))
+    }
+    w.maps.must(b.mapId).ores = [d.id]
+    expect(wants()).toBe(false)
+    w.maps.must(a.mapId).ores = [d.id]
+    expect(wants()).toBe(true)
+  })
+})
+
 describe('hunger', () => {
   it('raises tension with a neighbour and is named, with its event, when war follows', () => {
     const calm = twoCivs({ touching: true }), dry = twoCivs({ touching: true })
@@ -209,7 +225,8 @@ describe('treaties', () => {
     expect(treatyBetween(w, b.id, a.id, 'embargo')).toBe(unwanted)
     run(w, 6)
     expect(treatyBetween(w, a.id, b.id, 'embargo')).toBeUndefined()
-    expect(events(w, 'embargo').at(-1)!.causes).toContain(unwanted.eventId)
+    // The day it lapses is a line on the event of its signing.
+    expect(events(w, 'embargo').find((e) => e.id === unwanted.eventId)!.consequences.some((x) => x.includes('ran out'))).toBe(true)
     expect(wanted.endedTick).toBe(-1)
     expect(wanted.expiresTick).toBeGreaterThan(w.tick)
   })

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef } from 'react'
+import { MEMORY_KINDS } from '../../../sim/constants.ts'
+import type { MemoryKind } from '../../../sim/constants.ts'
 import type { PersonRecord, World } from '../../../sim/types.ts'
 import { useStore } from '../../state/store.ts'
 import { findChildren, findPerson } from '../../state/data.ts'
@@ -92,8 +94,8 @@ export interface Family {
   /** Mother's mother, mother's father, father's mother, father's father. 0 = not recorded. */
   grandparents: [number, number, number, number]
   siblings: { id: number; half: boolean }[]
-  /** Present partner first, then others who share a child with the centre. */
-  partners: { id: number; present: boolean }[]
+  /** Present partner first, then those remembered from earlier marriages, then others who share a child with the centre. */
+  partners: { id: number; bond: 'spouse' | 'late' | 'former' | 'parent' }[]
   children: { id: number; children: number[] }[]
 }
 export function familyOf(k: Reader, id: number): Family | null {
@@ -114,12 +116,18 @@ export function familyOf(k: Reader, id: number): Family | null {
   const born = (x: number): number => k.subject(x)?.born ?? 0
   siblings.sort((a, b) => born(a.id) - born(b.id) || a.id - b.id)
   const children = k.children(id).map((x) => ({ id: x, children: k.children(x) }))
-  const partners: Family['partners'] = c.spouse ? [{ id: c.spouse, present: true }] : []
-  for (const { id: x } of children) {
-    const s = k.subject(x)
-    const other = s ? (s.mother === id ? s.father : s.mother) : 0
-    if (other && !partners.some((q) => q.id === other)) partners.push({ id: other, present: false })
+  const partners: Family['partners'] = c.spouse ? [{ id: c.spouse, bond: 'spouse' }] : []
+  // A marriage that ended leaves no trace in the spouse field, only in the memories of whoever lived on.
+  const recalled = (kind: MemoryKind): number[] => c.memories.filter((x) => x.kind === MEMORY_KINDS.indexOf(kind) && x.ref > 0).sort((a, b) => b.tick - a.tick).map((x) => x.ref)
+  const widowed = recalled('death_of_spouse')
+  const add = (x: number, married: boolean): void => {
+    if (x <= 0 || partners.some((q) => q.id === x)) return
+    // A record keeps whom someone was married to on the day they died.
+    const s = k.subject(x), late = widowed.includes(x) || (!!s && s.died >= 0 && s.spouse === id)
+    partners.push({ id: x, bond: late ? 'late' : married ? 'former' : 'parent' })
   }
+  for (const x of [...widowed, ...recalled('parting'), ...recalled('marriage')]) add(x, true)
+  for (const { id: x } of children) { const s = k.subject(x); if (s) add(s.mother === id ? s.father : s.mother, false) }
   return { centre: c, mother: c.mother, father: c.father, grandparents: [m?.mother ?? 0, m?.father ?? 0, f?.mother ?? 0, f?.father ?? 0], siblings, partners, children }
 }
 

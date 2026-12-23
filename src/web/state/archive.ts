@@ -1,9 +1,12 @@
 import type { HistoricalEvent, PersonRecord, World } from '../../sim/types.ts'
 import { EVENT_BLOCK, PEOPLE_BLOCK } from '../../sim/persist/layout.ts'
-import type { WorldManifest } from '../../sim/persist/layout.ts'
-import { blockOf, blocksForTicks, createBlockCache, inTicks, mergeEvents, survivingBlocks } from './blocks.ts'
-import type { LocalArchive } from './localArchive.ts'
-import { fetchJson } from './net.ts'
+import type { AbandonedPast, WorldManifest } from '../../sim/persist/layout.ts'
+import { unpackPeople } from '../../sim/persist/people-block.ts'
+import { blockOf, blocksForTicks, createBlockCache, errorText, inTicks, mergeEvents, reasonText, survivingBlocks } from './blocks.ts'
+import type { BlockCache } from './blocks.ts'
+import { createLocalArchive, deadName } from './localArchive.ts'
+import type { DeadName, LocalArchive } from './localArchive.ts'
+import { fetchJson, MissingFile } from './net.ts'
 import { getState, setState } from './store.ts'
 
 /**
@@ -30,12 +33,14 @@ const source = (): WorldManifest => {
   if (!shown.published) throw new Error('This world has no published history')
   return shown.published.manifest
 }
-const readBlock = <T>(kind: 'events' | 'people', block: number): Promise<T[]> => {
-  const m = source()
-  return fetchJson<T[]>(`worlds/${m.worldId}/${kind}/${block}.json.gz`, m.sequence)
+const readBlock = async <T>(kind: 'events' | 'people', block: number, m = source()): Promise<T[]> => {
+  const data = await fetchJson<unknown>(`worlds/${m.worldId}/${kind}/${block}.json.gz`, m.sequence)
+  return (kind === 'people' ? unpackPeople(data) : data) as T[]
 }
 const eventBlocks = createBlockCache<HistoricalEvent>(EVENT_BUDGET, (b) => readBlock('events', b))
 const peopleBlocks = createBlockCache<PersonRecord>(PEOPLE_BUDGET, (b) => readBlock('people', b))
+/** Names from the registry blocks read so far. They are small, so unlike the records all of them stay. */
+let names = new Map<number, DeadName[]>()
 
 const publishedEvents = (): HistoricalEvent[] => {
   if (!shown.published) return []
@@ -50,15 +55,32 @@ function publish(): void {
   setState({ events: mergeEvents(mergeEvents(known, world.history.recent), world.history.pending) })
 }
 
+/** What led to a snapshot of a timeline that the world has left, for the part the published blocks no longer tell. */
+export async function readAbandoned(manifest: WorldManifest, past: AbandonedPast, snapshot: World): Promise<{ local: LocalArchive; note: string }> {
+  const local = createLocalArchive()
+  const { nextEventId } = snapshot.history
+  const without = 'This moment belongs to a timeline the world has left. The events and deaths after the parting'
+  if (nextEventId <= past.fromEventId) return { local, note: '' }
+  if (!past.folder) return { local, note: `${without} are no longer kept, so they are missing here.` }
+  const file = (kind: 'events' | 'people'): Promise<unknown> => fetchJson<unknown>(`worlds/${manifest.worldId}/${past.folder}/${kind}.json.gz`, manifest.sequence)
+  try {
+    // Without any deaths there is no such file.
+    const [events, people] = await Promise.all([file('events'), file('people').catch((e: unknown) => { if (e instanceof MissingFile) return []; throw e })])
+    local.add((events as HistoricalEvent[]).filter((e) => e.id < nextEventId), unpackPeople(people).filter((p) => p.deathEvent < nextEventId).sort((a, b) => a.deathEvent - b.deathEvent))
+    return { local, note: '' }
+  } catch (e) { return { local, note: `${without} could not be read, so they are missing here. ${reasonText(e)}` } }
+}
+
 /** Connects the store's events to the past of `next`. Published blocks in memory are kept where they still hold. */
 export function showHistory(next: World, history: History, restored = false): void {
   const from = shown.published?.manifest
   const to = history.published?.manifest
-  if (!from || !to || from.worldId !== to.worldId) { eventBlocks.reset(); peopleBlocks.reset() }
+  if (!from || !to || from.worldId !== to.worldId) { eventBlocks.reset(); peopleBlocks.reset(); names = new Map() }
   else if (from.sequence !== to.sequence) {
     // A private copy counts its own events on from the fork, so its ids say nothing about published blocks.
     eventBlocks.reset(survivingBlocks(from, to, restored, shown.local ? 0 : (world?.history.recent[0]?.id ?? 0)))
     peopleBlocks.reset()
+    names = new Map()
   }
   world = next
   shown = history
@@ -131,6 +153,27 @@ export async function findDead(id: number): Promise<PersonRecord | null> {
   return (await shown.local?.person(id)) ?? (await deadIn(blockOf(id, PEOPLE_BLOCK))).find((p) => p.id === id) ?? null
 }
 
+/** Registry files whose names have not been read yet, newest first. */
+export const unreadDead = (): number[] =>
+  world && shown.published ? shown.published.manifest.people.blocks.filter((b) => !names.has(b) && b <= blockOf(world!.people.nextId - 1, PEOPLE_BLOCK)).reverse() : []
+/** Reads the names of all who died, calling `step` whenever more of them are known. */
+export async function readDead(step: () => void): Promise<void> {
+  const into = names
+  for (let batch = unreadDead().slice(0, 4); batch.length > 0; batch = unreadDead().slice(0, 4)) {
+    const lists = await Promise.all(batch.map((b) => peopleBlocks.get(b)))
+    if (names !== into) return
+    batch.forEach((b, i) => into.set(b, lists[i]!.map(deadName)))
+    step()
+  }
+}
+/** Everyone known to have died by now: from the registry files read so far, this browser's own past, and those the world has yet to hand over. */
+export function deadNames(): DeadName[] {
+  if (!world) return []
+  const { tick, history: { pendingDead } } = world, late = new Set(pendingDead.map((p) => p.id))
+  const past = (p: DeadName): boolean => p.deathEvent < shown.endId && p.died <= tick && !late.has(p.id)
+  return [...[...names.values()].flatMap((list) => list.filter(past)), ...(shown.local?.names() ?? []).filter((p) => !late.has(p.id)), ...pendingDead.map(deadName)]
+}
+
 /** Ids of all children of a person, oldest first. */
 export async function childrenOf(id: number): Promise<number[]> {
   const { world } = getState()
@@ -150,13 +193,64 @@ export async function childrenOf(id: number): Promise<number[]> {
   return [...found].sort((a, b) => a - b)
 }
 
-/** All history in memory up to the state `until`, in the form a bundle takes. The private copy may run on meanwhile. */
+/** All history in memory up to the state `until`, in the form a bundle takes. The world on screen may run on or change meanwhile. */
 export async function historyForExport(until: World): Promise<{ events: HistoricalEvent[]; people: PersonRecord[] }> {
-  const { endId } = shown
+  const { endId, local } = shown
+  const { events } = getState()
+  const published = peopleBlocks.loaded()
   const end = until.history.nextEventId
-  const own = await shown.local?.dump()
+  const own = await local?.dump()
   const people = new Map<number, PersonRecord>()
-  for (const [, list] of peopleBlocks.loaded()) for (const p of list) if (p.deathEvent < endId) people.set(p.id, p)
+  for (const [, list] of published) for (const p of list) if (p.deathEvent < endId) people.set(p.id, p)
   for (const p of own?.people ?? []) people.set(p.id, p)
-  return { events: mergeEvents(getState().events, own?.events ?? []).filter((e) => e.id < end), people: [...people.values()].filter((p) => p.deathEvent < end) }
+  return { events: mergeEvents(events, own?.events ?? []).filter((e) => e.id < end), people: [...people.values()].filter((p) => p.deathEvent < end) }
+}
+
+/** Records of about 500 bytes each. The file is put together as one text, and browsers limit those to 536 million characters. */
+const WHOLE_LIMIT = 800_000
+const READ_AT_ONCE = 4
+export interface WholeHistory {
+  events: HistoricalEvent[]
+  people: PersonRecord[]
+  /** Files of the published history that could not be read, each with the reason. Trying again may help. */
+  failed: string[]
+  /** What was left out because it would not fit into one file, oldest records first. */
+  omitted: string[]
+  /** What damage had already taken from the shared world for good. */
+  lost: string[]
+}
+/** The complete history up to the state `until`: what this browser holds, and every published file of the same past. */
+export async function wholeHistory(until: World, say: (text: string) => void, limit = WHOLE_LIMIT): Promise<WholeHistory> {
+  const at = shown
+  const held = await historyForExport(until)
+  const failed: string[] = []
+  const omitted: string[] = []
+  let size = held.events.length + held.people.length
+  const gather = async <T extends { id: number }>(kind: 'events' | 'people', blockSize: number, lastId: number, what: string, cache: BlockCache<T>): Promise<T[]> => {
+    const manifest = at.published?.manifest
+    // Newest first, so that a history too large for one file loses its oldest part.
+    const blocks = (manifest?.[kind].blocks ?? []).filter((b) => b <= blockOf(lastId, blockSize)).sort((a, b) => b - a)
+    const lists: T[][] = []
+    for (let i = 0; i < blocks.length; i += READ_AT_ONCE) {
+      if (size >= limit) {
+        omitted.push(`${what} with numbers below ${((blocks[i]! + 1) * blockSize).toLocaleString('en')}`)
+        break
+      }
+      say(`Reading ${what}, file ${i + 1} of ${blocks.length}`)
+      await Promise.all(blocks.slice(i, i + READ_AT_ONCE).map(async (b) => {
+        try {
+          const list = shown === at && cache.has(b) ? await cache.get(b) : await readBlock<T>(kind, b, manifest)
+          size += list.length
+          lists.push(list)
+        } catch (e) { failed.push(`${what} ${Math.max(1, b * blockSize).toLocaleString('en')} to ${Math.min(lastId, (b + 1) * blockSize - 1).toLocaleString('en')}: ${errorText(e)}`) }
+      }))
+    }
+    return lists.flat().sort((a, b) => a.id - b.id)
+  }
+  const events = (await gather('events', EVENT_BLOCK, at.endId - 1, 'events', eventBlocks)).filter((e) => e.id < at.endId)
+  const people = new Map((await gather('people', PEOPLE_BLOCK, until.people.nextId - 1, 'records of the dead', peopleBlocks)).filter((p) => p.deathEvent < at.endId).map((p) => [p.id, p]))
+  for (const p of held.people) people.set(p.id, p)
+  const lost = (at.published?.manifest.lost ?? []).filter((x) => (x.kind === 'events' ? x.from < at.endId : x.from < until.people.nextId))
+    .map((x) => `${x.kind === 'events' ? 'events' : 'records of the dead'} ${x.from.toLocaleString('en')} to ${x.to.toLocaleString('en')} (${x.reason})`)
+  return { events: mergeEvents(events, held.events), people: [...people.values()].sort((a, b) => a.id - b.id), failed, omitted, lost }
 }

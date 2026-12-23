@@ -131,6 +131,10 @@ export function announce(ctx: SimContext, s: Settlement, tech: number, row: numb
   const { w } = ctx, d = TECH_DEFS[tech]
   // Small improvements pass from hand to hand unnoticed by any chronicle.
   if (d.impact < 3) return 0
+  // Nor is it news when one people more takes up what several neighbours already live by.
+  let known = 0
+  for (const c of w.civs) if (c.endedTick < 0 && c.id !== s.civId && bitHas(c.known, tech)) known++
+  if (known >= 3) return 0
   return ctx.emit({
     type: 'knowledge_spread', importance: d.impact >= 4 ? 2 : 1, title: `${capital(nounOf(d))} reached ${peopleName(w, s)}`,
     description: `${o.text(introduce(w, row))} ${d.description}`, cause: o.cause, causes: [w.tech.first[tech]?.eventId ?? 0, ...o.causes], cell: s.cell,

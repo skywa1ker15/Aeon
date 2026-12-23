@@ -19,9 +19,11 @@ vec3 carried(vec3 p, float shear) {
 }
 /** Displacement from the two smooth channels only: detail in a warp folds the pattern into oily streaks. */
 vec3 bend(vec4 n) { return vec3(n.g - 0.5, n.b - 0.5, 0.7 - 0.7 * (n.g + n.b)); }
-/** Weather systems swirl strongly, cloud fields inside them less, single clouds hardly at all. */
-vec3 systems(vec3 q, vec3 warp) { return (q * vec3(1.0, 1.45, 1.0) + warp * 0.72) * 0.60; }
-vec3 fields(vec3 q, vec3 warp) { return q * vec3(2.4, 3.1, 2.4) + warp * 0.8; }
+/** Turned between layers, so that no layer repeats the grain of the one above it. */
+const mat3 TURN = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
+/** Weather systems swirl, cloud fields inside them less, single clouds hardly at all: a warp steeper than its layer combs round clouds into streaks. */
+vec3 systems(vec3 q, vec3 warp) { return (q * vec3(1.0, 1.35, 1.0) + warp * 0.46) * 0.60; }
+vec3 fields(vec3 q, vec3 warp) { return TURN * (q * 2.9) + warp * 0.42; }
 /** Standard deviations above the level at which cloud begins here. The third part sums the centred finer octaves. */
 float excess(float large, float mid, float detail, float level) { return ((large - 0.5) * 0.40 + (mid - 0.5) * 0.32 + detail) / 0.114 - level + 0.22; }
 float opacityOf(float z) { float t = clamp(z / 2.5, 0.0, 1.0); return 1.0 - exp(-5.5 * t * sqrt(t)); }
@@ -35,14 +37,14 @@ void main() {
   float level = (weather.r - 0.5) * 6.0, tall = weather.g, puffy = 0.10 + 0.42 * tall;
 
   float large = texture(uNoise, systems(carried(p, 0.2), warp)).r;
-  vec3 mp = fields(q, warp), fp = q * vec3(9.0, 10.5, 9.0) + warp * 0.8;
+  vec3 mp = fields(q, warp), fp = TURN * TURN * (q * 9.6) + warp * 0.3;
   vec4 m = texture(uNoise, mp);
-  fp += bend(m) * 0.32;
+  fp += bend(m) * 0.09;
   vec4 f = texture(uNoise, fp);
   float fine = mix(f.r, f.a, puffy) - 0.5, detail = fine * 0.24;
   #ifdef RICH
   // Each finer layer is laid out afresh instead of inheriting the bends above it, which would comb it in one direction.
-  vec3 ep = q * 31.0 + warp * 2.6 + bend(m) * 1.1;
+  vec3 ep = TURN * (q * 31.0) + bend(m) * 0.2;
   vec4 e = texture(uNoise, ep), t = texture(uNoise, q * 121.0);
   detail += (mix(e.r, e.a, puffy) - 0.5) * 0.15 + (t.a - 0.5) * 0.075;
   #endif
@@ -70,7 +72,7 @@ void main() {
   #ifdef RICH
   // High ice cloud: long pale streaks along the wind, only where there is some moisture at all.
   float ice = texture(uNoise, q * vec3(1.6, 5.5, 1.6) + warp * 1.3).r * 0.6 + large * 0.4;
-  float veil = 0.26 * smoothstep(0.52, 0.82, ice - 0.035 * level);
+  float veil = 0.12 * smoothstep(0.58, 0.88, ice - 0.035 * level);
   cloud = cloud + (1.0 - cloud) * veil;
   #endif
   float slant = 1.0 - exp(-3.2 * max(facing, 0.0) / 0.35);

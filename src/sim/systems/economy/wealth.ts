@@ -5,7 +5,7 @@ import type { Civ, Settlement, SimContext, World } from '../../types.ts'
 import { O } from './goods.ts'
 import type { Turn } from './turn.ts'
 
-const COLLECTIVISM = CULTURE_AXES.indexOf('collectivism')
+const COLLECTIVISM = CULTURE_AXES.indexOf('collectivism'), HIERARCHY = CULTURE_AXES.indexOf('hierarchy')
 /** People with these callings are kept by the rest: their keep as a multiple of the average wage. */
 const KEEP: Partial<Record<Occupation, number>> = { ruler: 3, official: 1.6, priest: 1.2, soldier: 0.9, scholar: 1, healer: 1.2, builder: 1, engineer: 1.6, trader: 1, sailor: 1, artist: 0.8, explorer: 0.7, laborer: 0.7, elder: 0.5 }
 const STIPEND = Float64Array.from(OCCUPATIONS, (o) => KEEP[o] ?? 0)
@@ -43,8 +43,10 @@ export function divideIncome(t: Turn, rows: readonly number[]): void {
   if (m === 0) return
   const civ = s.civId ? w.civs.get(s.civId) : undefined
   const settled = t.know.agriculture || t.know.animal_husbandry
-  const sharing = clamp(0.95 - 0.0012 * n - (settled ? 0.3 : 0) + 0.4 * ((w.cultures.get(s.cultureId)?.axes[COLLECTIVISM] ?? 0.5) - 0.5), 0.05, 0.92)
-  const property = clamp((settled ? 0.14 : 0.03) + (t.know.currency ? 0.06 : 0) + 0.12 * t.industry + (hasLaw(civ, 'property_rights') ? 0.05 : 0) + (hasLaw(civ, 'serfdom') ? 0.1 : 0) + (hasLaw(civ, 'slavery') ? 0.12 : 0)
+  const axes = w.cultures.get(s.cultureId)?.axes, money = !!civ?.currency
+  // Where things are bought and sold, neighbours owe each other less; where rank counts, land and herds gather in fewer hands.
+  const sharing = clamp(0.95 - 0.0012 * n - (settled ? 0.3 : 0) - (money ? 0.2 : 0) + 0.4 * ((axes?.[COLLECTIVISM] ?? 0.5) - 0.5), 0.05, 0.92)
+  const property = clamp((settled ? 0.14 + 0.16 * ((axes?.[HIERARCHY] ?? 0.5) - 0.5) : 0.03) + (money ? 0.1 : 0) + 0.12 * t.industry + (hasLaw(civ, 'property_rights') ? 0.05 : 0) + (hasLaw(civ, 'serfdom') ? 0.1 : 0) + (hasLaw(civ, 'slavery') ? 0.12 : 0)
     - (hasLaw(civ, 'land_reform') ? 0.08 : 0) - (hasLaw(civ, 'labour_rights') ? 0.06 : 0) - (hasLaw(civ, 'welfare') ? 0.05 : 0), 0.02, 0.45)
   handOn(t, adults)
 

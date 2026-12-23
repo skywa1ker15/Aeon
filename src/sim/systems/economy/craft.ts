@@ -1,5 +1,6 @@
 import { N_GOODS } from '../../constants.ts'
 import { clamp } from '../../core/dmath.ts'
+import { riverFlow } from '../environment-weather.ts'
 import { G, M, O, VALUE, type Recipe } from './goods.ts'
 import { use } from './stock.ts'
 import { handsForHire, make, type Turn } from './turn.ts'
@@ -69,7 +70,7 @@ function run(t: Turn, r: Recipe, crew: Crew, units: number): number {
 function feasible(t: Turn, g: number): { way: Recipe; limit: number } | null {
   const { s, w } = t
   for (const way of t.know.ways[g]) {
-    let limit = way.river ? 4 * Math.min(200, w.planet.river[s.cell]) : Infinity
+    let limit = way.river ? 4 * Math.min(200, riverFlow(w, s.cell)) : Infinity
     for (const [input, qty] of way.inputs) limit = Math.min(limit, s.stock[input] / qty)
     if (limit > 0.05) return { way, limit }
   }

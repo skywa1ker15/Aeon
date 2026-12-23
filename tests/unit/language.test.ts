@@ -25,9 +25,9 @@ function live(w: World, years: number, each?: (ctx: SimContext) => void): Histor
   return w.history.pending.filter((e) => e.id >= from)
 }
 /** A further settlement speaking the same language, about `km` away. */
-function outpost(w: World, from: Settlement, km: number, size = 40): Settlement {
-  let cell = -1, miss = Infinity
-  for (let c = 0; c < w.planet.grid.count; c++) {
+function outpost(w: World, from: Settlement, km: number, size = 40, at = -1): Settlement {
+  let cell = at, miss = Infinity
+  for (let c = 0; at < 0 && c < w.planet.grid.count; c++) {
     if (w.planet.water[c] !== 0 || w.planet.settlementAt[c]) continue
     const d = Math.abs(crowKm(w, from.cell, c) - km)
     if (d < miss) { miss = d; cell = c }
@@ -186,6 +186,31 @@ describe('language system', () => {
     expect(split.tick).toBeGreaterThan(400 + 300 * 4)
     checkSpeakers(w)
   })
+
+  it('splits along a border on the kind of crowded map that worlds grow, and says so', () => {
+    const w = bareWorld({ size: 60, level: 5 })
+    const [home, other] = [w.settlements.must(1), w.settlements.must(2)]
+    // One people and language, 32 settlements within 700 km, two states side by side.
+    other.languageId = home.languageId
+    for (let r = 0; r < w.people.count; r++) w.people.language[r] = home.languageId
+    const from = w.planet.grid.pos, across = (cell: number): number => from[cell * 3 + 2]! - from[home.cell * 3 + 2]!
+    const cells = Array.from({ length: w.planet.grid.count }, (_, c) => c).filter((c) => w.planet.water[c] === 0 && !w.planet.settlementAt[c] && crowKm(w, c, home.cell) < 350)
+    const step = Math.max(1, Math.floor(cells.length / 30))
+    const civs = ['Tevar', 'Orun'].map((name, i) => w.civs.create((id) => ({ id, name, languageId: 1, capitalId: i ? 0 : home.id, endedTick: -1, laws: [] }) as unknown as Civ))
+    home.civId = civs[0]!.id
+    for (let i = 0; i < 30; i++) {
+      const s = outpost(w, home, 0, 45, cells[i * step])
+      s.civId = civs[across(s.cell) > 0.04 ? 1 : 0]!.id
+      civs[1]!.capitalId ||= s.civId === civs[1]!.id ? s.id : 0
+    }
+    expect(w.settlements.filter((s) => s.civId === civs[1]!.id).length).toBeGreaterThan(5)
+    const splits = live(w, 1500).filter((e) => e.type === 'language_split')
+    expect(splits.length).toBeGreaterThan(0)
+    expect(splits.length).toBeLessThan(8)
+    expect(splits[0]!.tick).toBeGreaterThan(400 + 250 * 4)
+    expect(splits[0]!.cause).toMatch(/a border between/)
+    checkSpeakers(w)
+  }, 30_000)
 
   it('needs contact to be missing: with drift switched off nothing splits', () => {
     const w = bareWorld({ size: 60 })

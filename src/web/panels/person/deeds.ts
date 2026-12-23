@@ -1,4 +1,4 @@
-import { TECH_DEFS } from '../../../sim/systems/technology.ts'
+import { nounOf, TECH_DEFS } from '../../../sim/systems/techdefs.ts'
 import type { World } from '../../../sim/types.ts'
 import type { Selection } from '../../state/store.ts'
 import { isFlag } from './model.ts'
@@ -24,7 +24,7 @@ export function deeds(w: World, s: Subject): Deed[] {
     if (r.leaderId === id && r.endedTick < 0) add(w.tick, 'Leads the faith {x}.', r.name, { kind: 'religion', id: r.id })
   }
   for (const i of w.ideologies) if (i.founderId === id) add(i.foundedTick, `First set out {x} in ${yearText(i.foundedTick)}.`, i.name, { kind: 'ideology', id: i.id })
-  w.tech.first.forEach((f, i) => { if (f && f.inventorId === id) add(f.tick, `Was the first in the world to work out {x}, in ${yearText(f.tick)}.`, TECH_DEFS[i]?.name.toLowerCase() ?? 'a new craft', f.eventId ? { kind: 'event', id: f.eventId } : null) })
+  w.tech.first.forEach((f, i) => { if (f && f.inventorId === id) add(f.tick, `Was the first in the world to work out {x}, in ${yearText(f.tick)}.`, TECH_DEFS[i] ? nounOf(TECH_DEFS[i]) : 'a new craft', f.eventId ? { kind: 'event', id: f.eventId } : null) })
   for (const c of w.cultures) for (const x of c.works ?? []) if (x.personId === id) add(x.tick, `Made {x}, ${/^[aeiou]/i.test(x.form) ? 'an' : 'a'} ${x.form} known across the ${c.name} culture.`, x.title, x.eventId ? { kind: 'event', id: x.eventId } : null)
   for (const a of w.armies) if (a.commanderId === id) add(w.tick, `Commands ${a.name} of {x}.`, w.civs.get(a.civId)?.name ?? 'an unknown people', a.civId ? { kind: 'civ', id: a.civId } : null)
   if (isFlag(s, 'founder')) add(-1e9, `Was one of the first people in this world.`)

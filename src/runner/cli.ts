@@ -4,14 +4,15 @@ import fs from 'node:fs'
 import { parseArgs } from 'node:util'
 import { loadEngine } from './engine.ts'
 import { LockedError } from './lock.ts'
-import { command, compact, exportWorld, importWorld, init, publish, restore, runCycle, snapshot, status, verify, type Env, type Outcome } from './operations.ts'
+import { command, compact, exportWorld, importWorld, init, logLostRun, publish, restore, runCycle, snapshot, status, verify, type Env, type Outcome } from './operations.ts'
 import { runText, statusText, writeFailure, writeSummary } from './report.ts'
 import { count, RefusedError, yearOf } from './session.ts'
 import type { Level } from './storage.ts'
+import { PLANET_SIZES } from '../sim/god/worlds.ts'
 
 const HELP = `node src/runner/cli.ts <command> [--data DIR] [--world ID]
 
-  init      Create a world.              --seed TEXT --name TEXT --burn-in YEARS --activate
+  init      Create a world.              --seed TEXT --name TEXT --size full|medium|small --burn-in YEARS --activate
   run       Bring it up to the present.  --trigger schedule|manual --years N --max-seconds N
   command   Apply an owner submission.   --file FILE (or the variable AEON_COMMANDS) --by NAME --note TEXT
   snapshot  Keep the present state.      --name TEXT
@@ -22,13 +23,17 @@ const HELP = `node src/runner/cli.ts <command> [--data DIR] [--world ID]
   import    Add a world from a file.     --file FILE --name TEXT --activate
   publish   Copy the data for the site.  --out DIR
   status    Show what is saved.          --json
+  log-failure  Add a run to the run log whose every attempt failed.  --reason TEXT --trigger schedule|manual|command --started TIME
 
+"run" and "command" also take --request ID, which keeps the same submission from being applied twice, and
+--after-failure TEXT, the reason an earlier attempt failed, for the run log.
 The data folder is .data unless --data says otherwise. --budget-mb changes the storage limit (700).
-Exit status: 0 done, 1 failed (saved state unchanged), 2 refused (the request itself is at fault).`
+Exit status: 0 done, 1 failed (saved state unchanged) or damage found by "verify" or "export", 2 refused (the request itself is at fault).`
 
 const text = { type: 'string' } as const, flag = { type: 'boolean' } as const
 const OPTIONS = {
-  data: text, world: text, seed: text, name: text, 'burn-in': text, trigger: text, years: text, 'max-seconds': text, file: text, by: text, note: text, snapshot: text, level: text, out: text, 'budget-mb': text,
+  data: text, world: text, seed: text, name: text, size: text, 'burn-in': text, trigger: text, years: text, 'max-seconds': text, file: text, by: text, note: text, snapshot: text, level: text, out: text, 'budget-mb': text,
+  request: text, 'after-failure': text, reason: text, started: text,
   activate: flag, deep: flag, json: flag, help: flag,
 } as const
 
@@ -57,6 +62,7 @@ async function main(argv: string[]): Promise<number> {
   const env: Env = {
     root, engine: loadEngine, log: (line) => console.log(line), by: v.by || process.env['GITHUB_ACTOR'] || 'owner',
     ...(v.world ? { world: v.world } : {}), ...(budget ? { budget: budget * 1048576 } : {}),
+    ...(v.request ? { request: v.request } : {}), ...(v['after-failure'] ? { afterFailure: v['after-failure'] } : {}),
   }
   const report = (title: string, done: Outcome): number => {
     if (!done.saved) return 0
@@ -67,8 +73,9 @@ async function main(argv: string[]): Promise<number> {
 
   switch (verb) {
     case 'init': {
-      const years = number('burn-in', 0, 20_000)
-      return report('A world begins', await init(env, { ...(v.seed ? { seed: v.seed } : {}), ...(v.name ? { name: v.name } : {}), ...(years ? { burnInYears: years } : {}), activate: v.activate ?? false, seconds: seconds ?? 1200 }))
+      const years = number('burn-in', 0, 20_000), gridLevel = PLANET_SIZES[v.size || 'full']
+      if (!gridLevel) throw new RefusedError(`--size must be ${Object.keys(PLANET_SIZES).join(', ')}, not "${v.size}"`)
+      return report('A world begins', await init(env, { config: { gridLevel }, ...(v.seed ? { seed: v.seed } : {}), ...(v.name ? { name: v.name } : {}), ...(years ? { burnInYears: years } : {}), activate: v.activate ?? false, seconds: seconds ?? 1200 }))
     }
     case 'run': {
       const trigger = v.trigger || (process.env['GITHUB_EVENT_NAME'] === 'schedule' ? 'schedule' : 'manual')
@@ -92,14 +99,21 @@ async function main(argv: string[]): Promise<number> {
       const out = need('out')
       const done = await exportWorld(env, out)
       console.log(`Wrote ${done.name}, year ${count(yearOf(done.tick))}, to ${out} (${(done.bytes / 1048576).toFixed(1)} MB)`)
-      return 0
+      for (const p of done.problems) console.error(`  - ${p}`)
+      for (const p of done.lost) console.log(`  - ${p}`)
+      if (done.complete) return 0
+      console.error(done.tick < done.expectedTick
+        ? `This file is not a full backup: the saved data is damaged, and the file holds year ${count(yearOf(done.tick))} instead of year ${count(yearOf(done.expectedTick))}`
+        : 'This file is not a full backup: some of the saved data is damaged, see above')
+      return 1
     }
     case 'verify': {
       const r = await verify(env, v.deep)
       for (const w of r.worlds) console.log(`${w.name} (${w.id}): year ${count(yearOf(w.tick))}, ${count(w.files)} files`)
       for (const p of r.warnings) console.log(`  note: ${p}`)
       for (const p of r.errors) console.error(`  ERROR ${p}`)
-      console.log(r.errors.length > 0 ? `${r.errors.length} error(s) found` : 'All saved data is intact')
+      for (const p of r.lost) console.log(`  lost: ${p}`)
+      console.log(r.errors.length > 0 ? `${r.errors.length} error(s) found` : r.lost.length > 0 ? `No new damage. Earlier damage has cost this data ${r.lost.length} part(s) of its history` : 'All saved data is intact')
       return r.errors.length > 0 ? 1 : 0
     }
     case 'publish': {
@@ -112,6 +126,14 @@ async function main(argv: string[]): Promise<number> {
     case 'status': {
       const s = status(root)
       console.log(v.json ? JSON.stringify(s) : statusText(s))
+      return 0
+    }
+    case 'log-failure': {
+      const trigger = v.trigger || 'manual', started = v.started ? new Date(v.started) : undefined
+      if (trigger !== 'schedule' && trigger !== 'manual' && trigger !== 'command') throw new RefusedError(`--trigger must be schedule, manual or command, not "${trigger}"`)
+      if (started && Number.isNaN(started.getTime())) throw new RefusedError(`--started must be a date and time, not "${v.started}"`)
+      logLostRun(env, { trigger, reason: v.reason?.trim() || 'No reason was given', ...(started ? { startedAt: started } : {}) })
+      console.log('The failed run was added to the run log')
       return 0
     }
     default: throw new RefusedError(`Unknown command "${verb}". Use --help for the list`)

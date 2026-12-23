@@ -6,7 +6,7 @@ import { clamp01, cos, gaussian, sin, smoothstep, TAU } from '../core/dmath.ts'
 import { altitude, cellSizeKm, distanceKm, isCoastal, isLand } from '../core/geo.ts'
 import { MAX_NEIGHBORS, nearestCell } from '../core/grid.ts'
 import type { Rng } from '../core/rng.ts'
-import type { Planet, Settlement, SimContext, World } from '../types.ts'
+import type { Planet, Settlement, SimContext, War, World } from '../types.ts'
 import { gameAt } from './ecology.ts'
 import { knows } from './exploration.ts'
 import type { Hold } from './settlements-size.ts'
@@ -184,6 +184,8 @@ export function atWar(w: World, a: number, b: number): boolean {
 export interface Scratch {
   /** Living settlements at the start of the tick. */
   list: Settlement[]
+  /** Wars going on at the start of the tick. */
+  wars: War[]
   /** Severity of active hazards per cell. */
   danger(cell: number): number
   /** Abandoned permanent place on a cell, most recent first. */
@@ -197,7 +199,7 @@ export interface Scratch {
 export function createScratch(ctx: SimContext): Scratch {
   let cells: Map<number, number> | null = null, ruins: Map<number, Settlement> | null = null
   return {
-    list: ctx.settlements(), holds: new Map(), appeal: new Map(), trade: null,
+    list: ctx.settlements(), wars: ctx.w.wars.filter((x) => x.endTick < 0), holds: new Map(), appeal: new Map(), trade: null,
     ruin(cell) {
       if (!ruins) {
         ruins = new Map()

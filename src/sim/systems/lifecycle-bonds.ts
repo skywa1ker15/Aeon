@@ -23,11 +23,13 @@ export const TUNE = {
   /** Random part of attraction. */
   chemistry: 0.4,
   /** Coefficient of kinship from which marriage is forbidden (half siblings, aunts, uncles), and the dislike of nearer relatives below it. */
-  forbiddenKinship: 0.125, kinAversion: 14,
+  forbiddenKinship: 0.125, kinAversion: 10,
   /** Reach of marriage ties between neighbouring places on foot, and how many times farther people go to a known place when no neighbour suits. */
   marriageRangeKm: 160, farther: 3,
   /** Seasons of mourning before remarriage. */
   mourning: 5,
+  /** Yearly chance that a woman of this age or older for whom no single man can be found becomes the second partner of a married one; falls with schooling. Keeps a small band alive when chance or war leaves it short of men. */
+  shareHusband: 0.5, shareAge: 19,
   /** Yearly chance that an ordinary couple parts, and that a couple living apart does. */
   parting: 0.012, partingApart: 0.12,
   /** Yearly chance that a couple living apart reunites. */
@@ -38,7 +40,7 @@ export const TUNE = {
 }
 
 const SEASONS_OF_YEAR = 4
-const TRAVEL = MODS.indexOf('land_travel')
+const TRAVEL = MODS.indexOf('land_travel'), LITERACY = MODS.indexOf('literacy')
 const HEIGHT = TRAITS.indexOf('height'), STRENGTH = TRAITS.indexOf('strength'), COGNITION = TRAITS.indexOf('cognition'), IMMUNITY = TRAITS.indexOf('immunity')
 const KIN = RELATION_KINDS.indexOf('kin'), ENEMY = RELATION_KINDS.indexOf('enemy'), LOVER = RELATION_KINDS.indexOf('lover'), FRIEND = RELATION_KINDS.indexOf('friend')
 const WIDOWED = MEMORY_KINDS.indexOf('death_of_spouse')
@@ -186,8 +188,8 @@ function inMourning(p: PeopleStore, row: number, tick: number): boolean {
   return false
 }
 
-/** The suitor she accepts, or -1. */
-function choose(ctx: SimContext, rng: Rng, her: number, men: number[], reluctance: number): number {
+/** The suitor she accepts, or -1. Married men are passed over unless `shared`. */
+function choose(ctx: SimContext, rng: Rng, her: number, men: number[], reluctance: number, shared = false): number {
   const { w, tick } = ctx
   const p = w.people
   const years = p.ageYears(her, tick)
@@ -196,7 +198,7 @@ function choose(ctx: SimContext, rng: Rng, her: number, men: number[], reluctanc
   const start = men.length > TUNE.suitors ? rng.int(0, men.length - 1) : 0
   for (let k = 0; k < Math.min(men.length, TUNE.suitors); k++) {
     const him = men[(start + k) % men.length]!
-    if (p.dead[him] || p.spouse[him] !== 0) continue
+    if (p.dead[him] || (p.spouse[him] !== 0 && !shared)) continue
     let score = 0.65 * attraction(w, tick, her, him) + 0.35 * attraction(w, tick, him, her) + common(w, her, him) + rng.normal(0, TUNE.chemistry)
     if (score <= bar) continue
     // Close kin never marry; more distant relatives are less attractive the closer they are.
@@ -261,6 +263,24 @@ export function courtship(ctx: SimContext, rng: Rng, singles: Singles, delay: (s
         return false
       })
     }
+    shareHusbands(ctx, rng, s, unmatched)
+  }
+}
+
+/** Women for whom no single man was left take up with a married man of their own place. A close bond is recorded, not a marriage. */
+function shareHusbands(ctx: SimContext, rng: Rng, s: Settlement, women: number[]): void {
+  const p = ctx.w.people
+  const custom = TUNE.shareHusband * (1 - 0.9 * clamp01(s.mods[LITERACY]!))
+  const left = women.filter((r) => { const years = p.ageYears(r, ctx.tick); return years >= TUNE.shareAge && years < 40 && loverOf(ctx, r) < 0 && rng.chance(custom) })
+  if (left.length === 0) return
+  const men = ctx.residents(s.id).filter((r) => { const years = p.ageYears(r, ctx.tick); return p.sex[r] === 1 && p.spouse[r] !== 0 && p.army[r] === 0 && years >= TUNE.groomAge && years < 55 })
+  for (const her of left) {
+    // With nobody else to hope for she is less particular.
+    const him = choose(ctx, rng, her, men, -0.3, true)
+    if (him < 0) continue
+    // Strong enough to count for `loverOf`; behaviour lets it grow or fade like any other tie.
+    p.relate(her, p.id[him]!, 'lover', 80)
+    p.relate(him, p.id[her]!, 'lover', 80)
   }
 }
 

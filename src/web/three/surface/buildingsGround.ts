@@ -5,6 +5,7 @@ import { BUILDINGS } from '../../../sim/constants.ts'
 import type { Setting } from './buildingsLook.ts'
 import { BUMP, type SharedUniforms } from './buildingsMaterial.ts'
 import { LAYER, TILE } from './buildingsTextures.ts'
+import { FLOOD, FLOOD_GLSL } from './flood.ts'
 
 /**
  * Everything people have done to the ground: paths, streets, yards with soft contact shade, fields, rails, runways.
@@ -74,20 +75,20 @@ function curve(p: readonly number[], step: number): number[] {
 export interface GroundUniforms { uCropColor: { value: THREE.Color[] }; uCropCover: { value: number[] }; uFade: { value: number }; uPaved: { value: number }; /** How far the ground is worn round buildings: more where people live close. */ uTrod: { value: number } }
 
 const COMMON_VERTEX = `
-varying vec4 vMark; varying vec2 vPlace, vHalf;`
+varying vec4 vMark; varying vec2 vPlace, vHalf; varying vec3 vSpot;`
 
 function groundMaterial(shared: SharedUniforms, own: GroundUniforms): THREE.MeshStandardMaterial {
   // Custom blending keeps the mesh in the opaque pass, so it is painted right after the terrain and under everything.
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 })
   m.customProgramCacheKey = () => 'aeon-ground'
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, shared, own)
+    Object.assign(sh.uniforms, shared, own, { uFlood: FLOOD })
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec4 aMark; attribute vec2 aHalf;${COMMON_VERTEX}`)
       // Pull the depth toward the eye along the view ray: nothing moves on screen, but the terrain mesh cannot poke through.
       .replace('#include <project_vertex>', `#include <project_vertex>
-vMark = aMark; vPlace = uv; vHalf = aHalf;
+vMark = aMark; vPlace = uv; vHalf = aHalf; vSpot = position;
 { float d = length(mvPosition.xyz); vec4 near = projectionMatrix * vec4(mvPosition.xyz * (1. - min(.4, (.22 + d * .004) / d)), 1.); gl_Position.z = near.z / near.w * gl_Position.w; }`)
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>${COMMON_VERTEX}
@@ -95,6 +96,7 @@ uniform highp sampler2DArray uKit;
 uniform float uSnow, uWet, uFade, uPaved, uTrod, uNight;
 uniform vec3 uSoil, uCropColor[4];
 uniform float uCropCover[4];
+${FLOOD_GLSL}
 ${BUMP}
 vec4 kit(vec2 p, float layer, float size) { return texture(uKit, vec3(p / size, layer)); }`)
       .replace('#include <normal_fragment_maps>', `
@@ -154,9 +156,9 @@ if (kind == 0) {
   if (uPaved > .5) { tex = kit(p, ${LAYER.cobble}., ${TILE[LAYER.cobble]!.toFixed(1)}); col = mix(vec3(.27, .255, .23) * tex.b * 2., uSoil * .45, tex.a * .7); a = smoothstep(.98, .9, r + soft * .08); }
   else a = smoothstep(1., .35, r + soft * .75 + fine * .1) * .88;
 } else if (kind == 9) {
-  // The pool of light under a street lamp.
-  float r = length(vMark.yz), pool = exp(-r * r * 3.2) * smoothstep(1., .75, r);
-  a = pool * .46 * uNight; totalEmissiveRadiance += vec3(.8, .5, .24);
+  // The pool of light under a street lamp, or round a hearth.
+  float r = length(vMark.yz), pool = exp(-r * r * 4.2) * smoothstep(1., .6, r);
+  a = pool * .46 * uNight; totalEmissiveRadiance += vMark.w > .7 ? vec3(.36, .13, .03) : vec3(.46, .28, .13);
   if (a < .01) discard;
 } else {
   float edge = min(vHalf.x - abs(p.x), vHalf.y - abs(p.y));
@@ -166,6 +168,8 @@ normal = kitBump(normal, -vViewPosition, p, tex.rg * 2. - 1. + vec2(0., furrow),
 roughnessFactor = mix(rough, rough * .42, uWet * .8); col *= 1. - .38 * uWet;
 float drift = uSnow * smoothstep(-.35, .2, soft + uSnow * .5);
 col = mix(col, vec3(.76, .79, .84), drift * .85); a *= 1. - drift * (kind == 4 ? .3 : .45);
+// Flood water stands over paths and yards; the terrain draws it.
+if (uFlood.w > 0.) a *= 1. - smoothstep(.02, .2, floodDepth(vSpot) + soft * .13);
 diffuseColor = vec4(col, clamp(a, 0., 1.) * uFade);
 if (diffuseColor.a < .01) discard;`)
   }
@@ -228,6 +232,8 @@ export function createGround(shared: SharedUniforms): Ground {
       })
       plan.rails.forEach((r, i) => need(`l${i}`, (b) => b.ribbon(r, 4.4, KIND.rail, 0.5)))
       for (const q of plan.fixtures) if (q.type === 'lamp') need(`e${at(q)}`, (b) => b.patch(q.x + Math.sin(q.rot) * 0.95, q.z + Math.cos(q.rot) * 0.95, 17, 17, q.rot, KIND.lamplight, 0.5, 2.8))
+      // Only the fires nearest the eye are real lights; the glow of the others lies on the ground.
+      if (set.inhabited) for (const q of [...plan.buildings.filter((b) => BUILDINGS[b.kind] === 'hearth'), ...plan.fixtures.filter((x) => x.type === 'campfire')]) need(`h${at(q)}`, (b) => b.patch(q.x, q.z, 13, 13, 0, KIND.lamplight, 0.9, 2.6))
       for (const [k, q] of pieces) if (q.seen !== stamp) pieces.delete(k)
 
       let nv = 0, ni = 0

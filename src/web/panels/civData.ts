@@ -1,10 +1,15 @@
 /** Read-only summaries of the world for the civilization and settlement panels. Nothing here writes to state. */
 import { BIOMES, FLAG, N_GOODS, N_TECHS, OCCUPATIONS, TECHS, TECH_WORDS } from '../../sim/constants.ts'
-import type { Civ, Relation, Settlement, TradeRoute, Treaty, War, World } from '../../sim/types.ts'
+import type { Civ, HistoricalEvent, Relation, Settlement, TradeRoute, Treaty, War, World } from '../../sim/types.ts'
 import { bitEach, bitHas } from '../../sim/core/bitset.ts'
 import { cellAreaKm2, isCoastal, hasFreshWater } from '../../sim/core/geo.ts'
+import { VALUE } from '../../sim/systems/economy/goods.ts'
+import { nounOf } from '../../sim/systems/techdefs.ts'
+import type { Resource } from '../../sim/systems/techdefs.ts'
 import { TECH_DEFS } from '../../sim/systems/technology.ts'
+import { ADULT, aptitude, DIFFICULTY, GRASP, offersOf, prepared } from '../../sim/systems/techrules.ts'
 import { humanize } from '../ui/kit.tsx'
+import { lacking } from './techWords.ts'
 
 /** [id, count], largest first. */
 export type Mix = [id: number, count: number][]
@@ -74,8 +79,9 @@ export function roleOf(w: World, row: number): string {
 /** Heading for a group of people with this occupation code. */
 export const occupationName = (o: number): string => (OCCUPATIONS[o] === 'none' || !OCCUPATIONS[o] ? 'No fixed work' : OCCUPATIONS[o] === 'child' ? 'Children' : `${humanize(OCCUPATIONS[o]!)}s`)
 
-export interface GoodRow { good: number; made: number; used: number; stock: number; price: number }
-/** Totals over settlements. The price is the average weighted by what is stored and used. */
+/** `price` compares a good with its normal worth: 1 = normal, 3 = three times as dear. `worth` is what one unit costs in units of food at its normal worth. */
+export interface GoodRow { good: number; made: number; used: number; stock: number; price: number; worth: number }
+/** Totals over settlements. Prices are averages weighted by what is stored and used. */
 export function goodsOf(settlements: readonly Settlement[]): GoodRow[] {
   const out: GoodRow[] = []
   for (let g = 0; g < N_GOODS; g++) {
@@ -85,7 +91,8 @@ export function goodsOf(settlements: readonly Settlement[]): GoodRow[] {
       const k = s.stock[g]! + s.consumed[g]!
       paid += s.price[g]! * k; weight += k; plain += s.price[g]!
     }
-    if (made + used + stock > 0.005) out.push({ good: g, made, used, stock, price: weight > 0 ? paid / weight : plain / settlements.length })
+    const price = weight > 0 ? paid / weight : plain / settlements.length
+    if (made + used + stock > 0.005) out.push({ good: g, made, used, stock, price, worth: price * VALUE[g]! })
   }
   return out
 }
@@ -128,12 +135,26 @@ export function lacksOf(w: World, civ: Civ): { tech: number; holders: number; ot
   }
   return out.sort((a, b) => b.holders - a.holders || (TECH_DEFS[a.tech]?.difficulty ?? 0) - (TECH_DEFS[b.tech]?.difficulty ?? 0))
 }
-/** Every prerequisite is practised, so these could be discovered next. Easiest first. */
-export function withinReach(known: Uint32Array): number[] {
-  const index = new Map(TECHS.map((t, i) => [t as string, i]))
-  return TECH_DEFS.map((d, i) => ({ d, i }))
-    .filter(({ d, i }) => !bitHas(known, i) && d.requires.every((group) => group.some((t) => bitHas(known, index.get(t)!))))
-    .sort((a, b) => a.d.difficulty - b.d.difficulty).map(({ i }) => i)
+/** `short`: prepared places exist, but none has the materials. `hard`: prepared and supplied, but nobody there is learned enough. */
+export interface Reach { ready: number[]; short: { tech: number; lacks: Resource[][] }[]; hard: number[] }
+/** What a civilization could work out next, judged as discovery itself is judged: in one place, with its own knowledge, materials and people. Easiest first. */
+export function withinReach(w: World, civ: Civ, members: readonly Settlement[]): Reach {
+  const places = members.filter((s) => s.population > 0).map((s) => ({ known: s.known, offers: offersOf(w, s), best: 0, id: s.id }))
+  const at = new Map(places.map((x) => [x.id, x])), p = w.people
+  for (let r = 0; r < p.count; r++) {
+    const home = at.get(p.settlement[r]!)
+    if (home && !p.dead[r] && w.tick - p.bornTick[r]! >= ADULT * 4) home.best = Math.max(home.best, aptitude(w, r))
+  }
+  const out: Reach = { ready: [], short: [], hard: [] }
+  for (const t of TECH_DEFS.map((_, i) => i).sort((a, b) => DIFFICULTY[a]! - DIFFICULTY[b]!)) {
+    if (bitHas(civ.known, t)) continue
+    const able = places.filter((x) => prepared(t, x.known)).map((x) => ({ lacks: lacking(t, x.offers), clever: x.best >= GRASP * DIFFICULTY[t]! })).sort((a, b) => a.lacks.length - b.lacks.length)
+    if (able.length === 0) continue
+    if (able.some((x) => x.lacks.length === 0 && x.clever)) out.ready.push(t)
+    else if (able[0]!.lacks.length === 0) out.hard.push(t)
+    else out.short.push({ tech: t, lacks: able[0]!.lacks })
+  }
+  return out
 }
 
 // ───────── relations
@@ -150,6 +171,62 @@ export function relationsOf(w: World, civId: number, treaties: Treaty[]): Relati
 }
 export const warsOf = (w: World, civId: number): War[] =>
   w.wars.filter((x) => x.attackers.includes(civId) || x.defenders.includes(civId)).sort((a, b) => b.startTick - a.startTick)
+
+/** What a war is about. Rebels against bondage or dues, and feuds over earlier raids, share their goal with wars of another kind. */
+export type Aim = War['goal'] | 'bondage' | 'dues' | 'feud'
+export const aimOf = ({ kind, goal }: Pick<War, 'kind' | 'goal'>): Aim =>
+  kind === 'raid' ? 'feud' : kind !== 'rebellion' ? goal : goal === 'liberation' ? 'bondage' : goal === 'resources' ? 'dues' : goal
+
+// ───────── people of note
+/** Something that makes a person important to a civilization. The event is 0 when none is linked. */
+export interface Role { text: string; tick: number; event: number }
+export interface Figure { id: number; /** '' when only the archive of the dead knows it. */ name: string; roles: Role[]; weight: number }
+/** Weight of being named first in one event, by importance. */
+const NOTED = [0, 0, 2, 4, 8, 12]
+const NAMED_AT_MOST = 2
+/**
+ * Rulers, founders, first inventors, commanders and artists of a civilization, and people its major events name. Living or
+ * dead, most important first. Events between several civilizations count only for people known to be its own.
+ */
+export function figuresOf(w: World, civ: Civ, members: readonly Settlement[], events: readonly HistoricalEvent[]): Figure[] {
+  const by = new Map<number, Figure>(), p = w.people
+  const year = (tick: number): string => Math.floor(tick / 4).toLocaleString('en')
+  const add = (id: number, weight: number, role: Role | null, name = ''): void => {
+    if (id <= 0) return
+    let f = by.get(id)
+    if (!f) by.set(id, (f = { id, name: '', roles: [], weight: 0 }))
+    f.name ||= name
+    f.weight += weight
+    if (role) f.roles.push(role)
+  }
+  for (const l of civ.leaders) {
+    const end = l.toTick >= 0 ? l.toTick : civ.endedTick
+    add(l.personId, 10 + Math.min(10, ((end < 0 ? w.tick : end) - l.fromTick) / 16), { text: end < 0 ? `Has led it since year ${year(l.fromTick)}` : `Led it from year ${year(l.fromTick)} to ${year(end)}`, tick: l.fromTick, event: 0 }, l.name)
+  }
+  w.tech.first.forEach((f, t) => { if (f && f.civId === civ.id && TECH_DEFS[t]) add(f.inventorId, 3 * TECH_DEFS[t]!.impact, { text: `First in the world to work out ${nounOf(TECH_DEFS[t]!)}, year ${year(f.tick)}`, tick: f.tick, event: f.eventId }, f.inventorName) })
+  for (const s of members) add(s.founderId, 4, { text: `Founded ${s.name}, year ${year(s.foundedTick)}`, tick: s.foundedTick, event: 0 })
+  const faith = w.religions.get(civ.religionId)
+  if (faith) add(faith.founderId, 10, { text: `Founded its faith, ${faith.name}, year ${year(faith.foundedTick)}`, tick: faith.foundedTick, event: faith.eventId ?? 0 })
+  const own = new Set(members.map((s) => s.id))
+  for (const x of w.cultures.get(civ.cultureId)?.works ?? []) if (own.has(x.settlementId)) add(x.personId, 1 + x.merit / 20, { text: `Made “${x.title}”, ${/^[aeiou]/i.test(x.form) ? 'an' : 'a'} ${x.form}, year ${year(x.tick)}`, tick: x.tick, event: x.eventId })
+  for (const a of w.armies) if (a.civId === civ.id) add(a.commanderId, 4, { text: `Commands ${a.name}`, tick: w.tick, event: 0 })
+
+  const linked = new Set([...by.values()].flatMap((f) => f.roles.map((r) => r.event)))
+  const isOwn = (id: number): boolean => { const r = p.row(id); return by.has(id) || (r >= 0 && own.has(p.settlement[r]!)) }
+  const told = events.filter((e) => e.importance >= 2 && e.people.length > 0 && e.type !== 'leader_change' && e.civs.includes(civ.id) && !linked.has(e.id)).sort((a, b) => b.importance - a.importance || b.id - a.id)
+  const named = new Map<number, number>()
+  for (const e of told) {
+    const alone = e.civs.every((c) => c <= 0 || c === civ.id)
+    e.people.forEach((id, i) => {
+      const n = named.get(id) ?? 0
+      if (n >= NAMED_AT_MOST || !(alone || isOwn(id))) return
+      named.set(id, n + 1)
+      add(id, NOTED[e.importance]! / (i ? 2 : 1), { text: `${e.title}, year ${year(e.tick)}`, tick: e.tick, event: e.id })
+    })
+  }
+  for (const f of by.values()) f.roles.sort((a, b) => a.tick - b.tick)
+  return [...by.values()].sort((a, b) => b.weight - a.weight || a.id - b.id)
+}
 
 // ───────── places
 const compass = (deg: number, pos: string, neg: string): string => `${Math.abs(Math.round(deg))}° ${deg >= 0 ? pos : neg}`

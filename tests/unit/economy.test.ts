@@ -4,7 +4,9 @@ import type { Good, Occupation, Tech } from '../../src/sim/constants.ts'
 import { bitSet } from '../../src/sim/core/bitset.ts'
 import { cellsWithin, findPath } from '../../src/sim/core/grid.ts'
 import { createContext } from '../../src/sim/engine.ts'
-import { addStock, auditStocks, carriage, economySystem, gini, takeStock } from '../../src/sim/systems/economy.ts'
+import { gameAt } from '../../src/sim/systems/ecology.ts'
+import { addStock, auditStocks, carriage, economySystem, expectedFish, expectedGame, gini, takeStock } from '../../src/sim/systems/economy.ts'
+import { observe } from '../../src/sim/systems/disasters/weather.ts'
 import type { Civ, Settlement, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
@@ -114,6 +116,46 @@ describe('economy', () => {
     expect(s.produced[good('food')]).toBeGreaterThan(s.population * 0.8)
   })
 
+  it('waters fields from the river as it runs now', () => {
+    const harvest = (share: number): number => {
+      const w = world(110, [...FARM, 'irrigation']), s = w.settlements.must(1)
+      for (const c of cellsWithin(w.planet.grid, s.cell, 1)) { w.planet.river[c] = 2; w.planet.farmed[c] = 0.3; w.planet.moisture[c] = 0.2 }
+      observe(w).record.flow!.fill(share)
+      run(w, 1, { farmer: 0.4 })
+      return s.produced[0]!
+    }
+    expect(harvest(0.05)).toBeLessThan(harvest(1) * 0.75)
+    expect(harvest(0.6)).toBeCloseTo(harvest(1), 3)
+  })
+
+  it('leaves more of the woods standing where the law protects them', () => {
+    const woods = (laws: Civ['laws']): number => {
+      const w = world(110, FARM), s = w.settlements.must(1)
+      civ(w, s, { laws })
+      const near = cellsWithin(w.planet.grid, s.cell, 1)
+      for (const c of near) w.planet.forest[c] = 0.92
+      run(w, 120, FARMERS, () => { s.foodSecurity = Math.max(s.foodSecurity, 1) })
+      return near.reduce((n, c) => n + w.planet.forest[c]!, 0)
+    }
+    expect(woods([{ law: 'forest_protection', sinceTick: 0 }])).toBeGreaterThan(woods([]) + 0.02)
+  })
+
+  it('leaves the woods on ground that its faith holds sacred, though not when people starve', () => {
+    const grove = (sacredTo: number, foodSecurity = 1): number => {
+      const w = world(80, FARM), s = w.settlements.must(1)
+      const cell = cellsWithin(w.planet.grid, s.cell, 1).find((c) => c !== s.cell && w.planet.water[c] === 0)!
+      for (const c of cellsWithin(w.planet.grid, s.cell, 1)) w.planet.forest[c] = 0.92
+      if (sacredTo) w.religions.must(sacredTo).sacredCells = [{ cell, name: 'Oru Grove', why: 'x' }]
+      run(w, 60, FARMERS, () => { if (foodSecurity < 1) s.foodSecurity = foodSecurity })
+      return w.planet.forest[cell]!
+    }
+    expect(grove(1)).toBeCloseTo(0.92, 6)
+    expect(grove(0)).toBeLessThan(0.915)
+    // Another people's holy wood means nothing to them.
+    expect(grove(2)).toBe(grove(0))
+    expect(grove(1, 0.4)).toBeLessThan(0.92 - 0.001)
+  })
+
   it('turns a drought into failed harvests, dear food, a famine that names the drought, an economic crisis, and relief when the rain returns', () => {
     const w = world(400, FARM), s = w.settlements.must(1), nation = civ(w, s)
     run(w, 60, FARMERS)
@@ -160,6 +202,19 @@ describe('economy', () => {
     expect([stone!.discovered, clay!.discovered, iron!.discovered]).toEqual([true, true, false])
     expect(s.produced[good('stone')]).toBeGreaterThan(0)
     expect(stone!.remaining).toBeLessThan(5000)
+  })
+
+  it('does not dig what only strangers have found', () => {
+    const w = world(120, [...FARM, 'mining', 'copper_working']), s = w.settlements.must(1), other = w.settlements.must(2)
+    const d = w.planet.deposits.create((id) => ({ id, cell: s.cell, kind: 'copper', initial: 500, remaining: 500, discovered: true }))
+    w.maps.must(other.mapId).ores = [d.id]
+    // Nobody here goes looking, so only word from outside can tell them.
+    w.config.rates.discovery = 0
+    run(w, 8, { ...FARMERS, miner: 0.06 })
+    expect([s.produced[good('copper')], d.remaining]).toEqual([0, 500])
+    w.maps.must(s.mapId).ores = [d.id]
+    run(w, 1, { ...FARMERS, miner: 0.06 })
+    expect(s.produced[good('copper')]).toBeGreaterThan(0)
   })
 
   it('digs metal only from a real deposit and reports when it runs out', () => {
@@ -227,6 +282,77 @@ describe('economy', () => {
     run(w, 12, { ...FARMERS, trader: 0.04 }, () => { c.treasury = 0 })
     expect(c.currency!.inflation).toBeGreaterThan(0.2)
     expect(events(w, 'currency').at(-1)!.cause).toContain('250 soldiers')
+  })
+
+  it('keeps the books sound in a year when full granaries leave nobody earning anything', () => {
+    const w = world(60, ['fire', 'agriculture']), p = w.people
+    run(w, 8, { farmer: 0.25 }, () => { for (const s of w.settlements) { s.stock.fill(0); s.stock[0] = 60 * 40 } })
+    expect([...p.wealth.subarray(0, p.count)].every((x) => Number.isFinite(x) && x >= 0)).toBe(true)
+    for (const s of w.settlements) for (const x of [s.treasury, s.inequality, s.prosperity, s.foodSecurity]) expect(Number.isFinite(x)).toBe(true)
+  })
+
+  it('lets starving people who can hardly work find something to eat, but not enough for a crowd', () => {
+    const ration = (size: number): number => {
+      const w = world(size, BAND), s = w.settlements.must(1)
+      s.stock.fill(0)
+      run(w, 3, {})
+      return s.accounts!.yields.at(w.tick % 4)!
+    }
+    expect(ration(30)).toBeGreaterThan(0.5)
+    expect(ration(400)).toBeLessThan(0.3)
+  })
+
+  it('moves more goods between two peoples under a trade treaty, and brings grain to a hungry town without waiting for the yearly fair', () => {
+    const traded = (treaty: boolean): number => {
+      const w = world(120, FARM), [a, b] = neighbours(w), ca = civ(w, a), cb = civ(w, b)
+      if (treaty) w.treaties.create((id) => ({ id, kind: 'trade', members: [ca.id, cb.id], name: 'Treaty of the Ford', signedTick: w.tick, expiresTick: w.tick + 4000, endedTick: -1, terms: [], eventId: 0 }))
+      let sum = 0, seen = 0
+      run(w, 40, { ...FARMERS, trader: 0.002 }, () => {
+        // Each side has plenty of one good and uses up the other as fast as it comes.
+        a.stock[good('salt')] = b.stock[good('cloth')] = 900
+        a.stock[good('cloth')] = b.stock[good('salt')] = 0
+        for (const c of w.caravans) if (c.id > seen) { seen = c.id; sum += c.amount }
+      })
+      return sum
+    }
+    expect(traded(true)).toBeGreaterThan(1.2 * traded(false))
+    const w = world(150, FARM), [a, b] = neighbours(w)
+    b.civId = civ(w, a).id
+    a.stock[0] = 1500
+    b.stock[0] = 0
+    let trips = 0, seen = 0
+    run(w, 12, (s) => (s === a ? { ...FARMERS, trader: 0.02 } : { crafter: 0.1 }), () => { a.stock[0] = 1500; const last = Math.max(0, ...w.caravans.all().map((c) => c.id)); if (last > seen && w.caravans.find((c) => c.good === 0 && c.to === b.id)) trips++; seen = Math.max(seen, last) })
+    expect(trips).toBeGreaterThan(5)
+  })
+
+  it('shares fortunes out again: parents hand property on in equal parts and the very rich give feasts', () => {
+    const w = world(60, FARM), s = w.settlements.must(1), p = w.people, rows = createContext(w).residents(s.id)
+    const grown = rows.filter((r) => p.ageYears(r, w.tick) >= 20 && p.ageYears(r, w.tick) < 45), [parent, first, second, rich] = [rows.find((r) => p.ageYears(r, w.tick) >= 58)!, grown[0]!, grown[1]!, grown[2]!]
+    for (const r of rows) { p.wealth[r] = 2; if (p.mother[r] === p.id[parent] || p.father[r] === p.id[parent]) p.mother[r] = p.father[r] = 0 }
+    p.mother[first] = p.mother[second] = p.id[parent]!
+    p.father[first] = p.father[second] = 0
+    p.wealth[parent] = 60
+    p.wealth[rich] = 3000
+    run(w, 4, FARMERS)
+    expect(p.wealth[first]!).toBeGreaterThan(p.wealth[grown[3]!]! + 2)
+    expect(Math.abs(p.wealth[first]! - p.wealth[second]!)).toBeLessThan(2)
+    const before = p.wealth[rich]!
+    run(w, 40, FARMERS)
+    expect(p.wealth[rich]!).toBeLessThan(before * 0.2)
+    expect(s.inequality).toBeLessThan(0.5)
+  })
+
+  it('tells people what a hunter can really bring home', () => {
+    const w = world(60, BAND), s = w.settlements.must(1), hunters = 12
+    w.species.must(1).pop[0] = 8e6
+    const game = gameAt(w, s.cell, false)
+    const each = expectedGame(game, hunters - 1, 1)
+    run(w, 1, { hunter: (0.85 * hunters) / 60 })
+    // Bare-handed hunters do a little worse than the well-equipped ones people have in mind.
+    expect(s.produced[0]! / hunters).toBeGreaterThan(0.6 * each)
+    expect(s.produced[0]! / hunters).toBeLessThan(1.4 * each)
+    expect(expectedGame(game, 60, 1)).toBeLessThan(0.6 * each)
+    expect(expectedFish(game, 5, 1, true)).toBeGreaterThan(expectedFish(game, 5, 1, false))
   })
 
   it('crosses open sea only with ocean-going ships', () => {

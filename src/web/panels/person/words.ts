@@ -60,6 +60,9 @@ export const POLES: Record<PersonalityTrait, [low: string, high: string]> = {
   curiosity: ['Keeps to the familiar', 'Curious'], caution: ['Hasty', 'Careful'], aggression: ['Gentle', 'Aggressive'], cooperation: ['Goes own way', 'Cooperative'], sociability: ['Prefers solitude', 'Sociable'],
   ambition: ['Content', 'Ambitious'], risk_tolerance: ['Avoids risk', 'Takes risks'], empathy: ['Detached', 'Compassionate'], persistence: ['Gives up early', 'Persistent'], adaptability: ['Set in habits', 'Adaptable'],
 }
+/** Said where the archive kept only the outline of a life. `what` is a list of things that are missing. */
+export const unkept = (s: Subject, what: string): string => `Of ${s.given}’s life only the outline was kept: dates, places, work and family. Nothing is on record about ${their(s)} ${what}.`
+
 /** The two or three strongest leanings as one sentence. */
 export function character(s: Subject): string {
   const ranked = PERSONALITY.map((k, i) => ({ k, d: s.personality[i]! - 128 })).filter((x) => Math.abs(x.d) >= 32).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 3)
@@ -89,8 +92,10 @@ export const skillWords = (v: number): string => pick([[26, 'None'], [64, 'Begin
 const RELATION: Record<RelationKind, string> = { none: 'acquaintance', friend: 'friend', rival: 'rival', mentor: 'teacher', student: 'student', lover: 'lover', enemy: 'enemy', ally: 'ally', kin: 'relative' }
 export const relation = (k: number): string => cap(RELATION[RELATION_KINDS[k] ?? 'none'])
 /** -100..100, from the person toward the other. */
-export const affinity = (s: Subject, v: number): string =>
-  `${They(s)} ${pick([[-74, 'hates'], [-44, 'strongly dislikes'], [-14, 'distrusts'], [15, 'has no strong feelings about'], [45, 'likes'], [75, 'is close to'], [101, 'is devoted to']], v)} ${'{p}'}.`
+export function affinity(s: Subject, v: number): string {
+  const [now, then] = pick([[-74, ['hates', 'hated']], [-44, ['strongly dislikes', 'strongly disliked']], [-14, ['distrusts', 'distrusted']], [15, ['has no strong feelings about', 'had no strong feelings about']], [45, ['likes', 'liked']], [75, ['is close to', 'was close to']], [101, ['is devoted to', 'was devoted to']]], v)
+  return `${They(s)} ${s.died < 0 ? now : then} {p}.`
+}
 
 // ───────── memories
 /** What `ref` usually points to, by kind. */

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { SEASONS } from '../../../sim/constants.ts'
 import { personBiography } from '../../../sim/history/narrative.ts'
-import { TECH_DEFS } from '../../../sim/systems/technology.ts'
+import { nounOf, TECH_DEFS } from '../../../sim/systems/techdefs.ts'
 import type { HistoricalEvent, World } from '../../../sim/types.ts'
 import { eventCoverage, loadEvents } from '../../state/data.ts'
 import { useStore } from '../../state/store.ts'
 import { Button, Empty, EntityLink, Rows, Section } from '../../ui/kit.tsx'
+import { openHistory } from '../historyReading.ts'
 import type { Reader } from './kin.ts'
 import { allEvents, kinIndex } from './model.ts'
 import type { Subject } from './model.ts'
@@ -47,12 +48,12 @@ export function LifeTab({ w, rev, s, kin }: { w: World; rev: number; s: Subject;
           <div className="pp-goal"><p>{say.Their(s)} aim is to {say.goal(n.goal)}.</p><Gauge label="Progress" value={n.goalProgress} words={say.progress(n.goalProgress)} /></div>
         </> : <>
           <p className="pp-lead">{s.given} {say.deathWords(s.cause)}{w.settlements.has(s.settlement) && <> in {place(s.settlement)}</>} in {say.yearText(s.died)}. {s.deathEvent > 0 && events.some((e) => e.id === s.deathEvent) && <EntityLink to={{ kind: 'event', id: s.deathEvent }}>See how it happened</EntityLink>}</p>
-          <Rows rows={[['Last work', say.occupation(s.occupation)], ...shared]} />
+          <Rows rows={[['Last work', say.occupation(s.occupation)], ...shared, ['Standing', s.inner ? say.standing(s.inner.status) : null]]} />
         </>}
       </Section>
       {story.length > 0 && <Section title="Life story"><div className="pp-story">{story.map((p, i) => <p key={i}>{p}</p>)}</div></Section>}
       <Section title={n ? 'What stays in memory' : 'What stayed in memory'}>
-        {s.memories.length === 0 ? <Empty>{s.given} carries no strong memories.</Empty>
+        {s.memories.length === 0 ? <Empty>{!s.detail ? say.unkept(s, 'memories') : `${s.given} ${n ? 'carries' : 'carried'} no strong memories.`}</Empty>
           : <ul className="pp-memories">{[...s.memories].sort((a, b) => b.tick - a.tick).map((m, i) => <li key={i}><Memory s={s} m={m} kin={kin} events={events} /></li>)}</ul>}
       </Section>
       <Events w={w} s={s} own={own} events={events} />
@@ -65,7 +66,7 @@ function Memory({ s, m, kin, events }: { s: Subject; m: Subject['memories'][numb
   const kind = say.refersTo(m.kind)
   // A reference counts as an event only when that event happened when the memory was made.
   const event = kind !== 'person' && m.ref > 0 ? events.find((e) => e.id === m.ref && Math.abs(e.tick - m.tick) <= 4) : undefined
-  const tech = kind === 'tech' && !event && m.ref > 0 ? TECH_DEFS[m.ref]?.name.toLowerCase() : undefined
+  const tech = kind === 'tech' && !event && m.ref > 0 && TECH_DEFS[m.ref] ? nounOf(TECH_DEFS[m.ref]!) : undefined
   const person = kind === 'person' && m.ref > 0 && kin.subject(m.ref)
   return (
     <>
@@ -93,6 +94,7 @@ function Events({ w, s, own, events }: { w: World; s: Subject; own: HistoricalEv
         : <ol className="pp-events">{shown.map((e) => <li key={e.id}><time>Year {say.yearOf(e.tick).toLocaleString('en')}</time><EntityLink to={{ kind: 'event', id: e.id }}>{e.title}</EntityLink></li>)}</ol>}
       {own.length > FIRST_EVENTS && <Button tone="quiet" className="pp-wide" onClick={() => setAll(!all)}>{all ? `Show the latest ${FIRST_EVENTS}` : `Show all ${own.length} events`}</Button>}
       {gap && <Button className="pp-wide" disabled={reading === 'busy'} onClick={read}>{reading === 'busy' ? `Reading ${span}` : `Read events from ${span}`}</Button>}
+      <Button className="pp-wide" onClick={() => openHistory({ kind: 'person', id: s.id })}>Read {say.their(s)} chronicle</Button>
       {reading === 'failed' && <p className="k-note" role="status">The events from {span} could not all be read. The ones that arrived are shown above.</p>}
     </Section>
   )

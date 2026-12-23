@@ -39,19 +39,33 @@ into them.
 ## What happens to a command
 
 - **It is checked first.** Unknown commands, values out of range, and people or places that no longer exist
-  are refused. One mistake refuses the whole submission, and nothing is changed.
+  are refused. So is a command whose person or place has another name in the shared world, as happens when
+  you choose somebody who was born on a private copy. One mistake refuses the whole submission, and nothing
+  is changed.
+- **Whether it fits the moment is judged when its turn comes.** Peace needs a war, for example. Only the first
+  command has to fit the world as it is; the others may count on what the ones before them do. The website
+  points out what does not fit yet.
 - **It really happens.** A command changes the state that the simulation works with, and the consequences
   follow by the normal rules. A created person can fall ill. A war you start can be lost.
-- **It is recorded.** Every command becomes an event in the world's history, and what it causes points back to
-  it. It is also written to a permanent log with your name, the time and the result.
+- **It is recorded.** Every command that changes something inside the world becomes an event in its history,
+  and what it causes points back to it. While a rule is changed, the droughts, famines, wars and the like that
+  it makes more likely point back to the change. Of the groups **Time** and **Worlds**, which act on saved
+  files, only the return to a snapshot leaves an event.
+- **It is logged for good.** Each command, done or not, is also written to a permanent log with your name, the
+  date, the result and your reason. **God mode, Past interventions** shows this log. Going back to a snapshot
+  removes nothing from it; what was undone is marked. A command about another world is in the logs of both.
 - **It may turn out to be impossible.** If a command passes the check but cannot be carried out when its turn
   comes, it is undone and reported as *Not done*. The other commands still count.
 - **There is a way back.** Before the first destructive command of a submission a backup is made. Use **Go
   back to a snapshot** to return to it. The six newest backups are kept.
 
-If you go back to a snapshot and do something else in the same submission, the commands are checked against
-the world as it is now, before the return. A person or place that did not exist yet at that earlier time leads
-to *Not done*.
+If you go back to a snapshot and do something else in the same submission, the people and places in the other
+commands must exist now, before the return. One that did not exist yet at that earlier time leads to *Not
+done*.
+
+Physical rules, rates and settings carry a version number. A world begins with version 1, and every command
+that changes them makes a new one. **God mode, Physical rules** lists each change with its version; snapshots
+name the version they were saved under.
 
 ## The powers
 
@@ -80,7 +94,8 @@ Some of them need a word of explanation:
 
 - **Change the pace of time** sets how many years pass in each scheduled run. See
   [OPERATIONS.md](OPERATIONS.md#speed).
-- **Advance time** adds up to 400 years at once, on top of the normal pace.
+- **Advance time** adds up to 400 years at once, on top of the normal pace. One submission computes for at most
+  15 minutes in all; the years that do not fit are left for the next runs.
 - **Go back to a snapshot** accepts the name of a snapshot, its file name, or a year. See
   [OPERATIONS.md](OPERATIONS.md#going-back-in-time).
 - **Create a world** adds a world beside the present one. Only the active world advances. Every world uses
@@ -107,6 +122,10 @@ The website is the easier way, because it knows the ids of people and places. Th
 `worldId` is the id of the world the commands are for, shown on the website under **Worlds**. A submission may
 be up to 64 KB and the note up to 500 characters. If you fill in the note field of the workflow, it replaces
 the one in the text.
+
+The website also sends the names of the people and places it means, as in `{ "kind": "heal_person", "params": {
+"person": 3950 }, "names": { "person": "Ana Orun" } }`. `names` is optional. With it, a command that would hit
+somebody else who has the same number is refused.
 
 Return to the year 1200, or the newest snapshot before it, and make rain a little scarcer from there on:
 

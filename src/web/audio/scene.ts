@@ -39,7 +39,7 @@ export interface Place {
   /** 0 spring .. 3 winter, for this hemisphere */
   season: number
   birds: Caller[]; animals: Caller[]; insects: number
-  quake: number; eruption: number; wildfire: number; locusts: number; hazardFar: number
+  quake: number; eruption: number; wildfire: number; locusts: number; flood: number; tsunami: number; hazardFar: number
   town: Town | null
   war: { level: number; siege: boolean; guns: boolean; artillery: boolean } | null
 }
@@ -52,7 +52,7 @@ const building = (s: Settlement, ...kinds: Building[]): number => kinds.reduce((
 const knows = (s: Settlement, t: Tech): boolean => bitHas(s.known, TECH_INDEX[t])
 const CRAFT = ACTIONS.indexOf('craft'), BUILD = ACTIONS.indexOf('build'), LIVESTOCK = GOODS.indexOf('livestock')
 /** How far each hazard carries, km. */
-const CARRY: Partial<Record<HazardKind, number>> = { eruption: 260, earthquake: 160, storm: 40, hurricane: 90, wildfire: 30, locusts: 20 }
+const CARRY: Partial<Record<HazardKind, number>> = { eruption: 260, earthquake: 160, storm: 40, hurricane: 90, wildfire: 30, locusts: 20, flood: 25, tsunami: 40 }
 
 function readTown(world: World, s: Settlement): Town {
   const p = world.people
@@ -150,7 +150,7 @@ export function readPlace(world: World, cell: number): Place {
     lake: here === WATER_LAKE ? 1 : fresh > 0 ? 0.4 + 0.6 * (fresh / Math.max(1, around)) : 0,
     river: p.river[cell]!,
     season: ((world.tick % 4) + (g.lat[cell]! < 0 ? 2 : 0)) % 4,
-    birds, animals, insects, quake: quake.level, eruption: eruption.level, wildfire: hazard('wildfire').level, locusts: hazard('locusts').level, hazardFar: Math.max(quake.level > 0 ? quake.far : 0, eruption.level > 0 ? eruption.far : 0),
+    birds, animals, insects, quake: quake.level, eruption: eruption.level, wildfire: hazard('wildfire').level, locusts: hazard('locusts').level, flood: hazard('flood').level, tsunami: hazard('tsunami').level, hazardFar: Math.max(quake.level > 0 ? quake.far : 0, eruption.level > 0 ? eruption.far : 0),
     town: alive && alive.population > 0 ? readTown(world, alive) : null, war: readWar(world, cell, alive),
   }
 }
@@ -205,7 +205,9 @@ export function composeScene(p: Place, hour: number): Scene {
   b.lap = p.lake
   // Discharge spans a stream (1) to a great river (100 and more).
   b.brook = p.river > 0.3 && p.temp > -6 ? (0.45 + 0.25 * ramp(0.3, 6, p.river)) * (1 - 0.7 * ramp(20, 100, p.river)) : 0
-  b.river = ramp(8, 120, p.river)
+  // A river out of its banks roars like a great one, and a tsunami brings the sea inland.
+  b.river = Math.max(ramp(8, 120, p.river), 0.95 * p.flood, 0.5 * p.tsunami)
+  b.sea = Math.max(b.sea, p.tsunami)
 
   // Creatures: birds sing at dawn and dusk and in spring, hunters call at night, insects need warmth.
   const chorus = (0.05 + 0.5 * day + 1.7 * bump(h, 6.3, 1.4) + 0.8 * bump(h, 18.8, 1)) * [1.35, 1, 0.55, 0.3][p.season]! * dry

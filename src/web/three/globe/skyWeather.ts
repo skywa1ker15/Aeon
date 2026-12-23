@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import type { Grid } from '../../../sim/core/grid.ts'
 import type { World } from '../../../sim/types.ts'
-import { nearestCell } from '../../../sim/core/grid.ts'
+import { cellsWithin, nearestCell } from '../../../sim/core/grid.ts'
 import { CLOUD_RADIUS } from './skyScatter.ts'
 import { RELIEF, systemSize } from './skySystems.ts'
 
@@ -52,6 +52,8 @@ function linksOf(g: Grid): Links {
 }
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x)
+/** Cloud is drawn thinner over land than its rain would give, and thinner still around inhabited places (standard deviations), so that ground and people can be read from orbit. */
+const OVER_LAND = 0.35, OVER_HOMES = 1.0, HOME_RINGS = 4
 
 /**
  * RGBA per direction: R = noise level above which cloud appears (from this season's rain and moisture), G = how much of it
@@ -97,6 +99,9 @@ export function createWeatherMap() {
         raw[c * 4 + 2] = clamp01(p.pollution[c]!)
         raw[c * 4 + 3] = 0
       }
+      const homes = new Set<number>()
+      for (const s of w.settlements) if (s.endedTick < 0) for (const c of cellsWithin(g, s.cell, HOME_RINGS)) homes.add(c)
+      for (let c = 0; c < n; c++) if (homes.has(c)) raw[c * 4]! += OVER_HOMES; else if (p.water[c] === 0) raw[c * 4]! += OVER_LAND
       for (const h of w.hazards) {
         if (h.kind === 'wildfire') for (const c of h.cells) raw[c * 4 + 3] = Math.max(raw[c * 4 + 3]!, 0.3 + 0.5 * h.severity)
         // The deck thins around a cyclone, which draws the surrounding cloud into its own spiral.

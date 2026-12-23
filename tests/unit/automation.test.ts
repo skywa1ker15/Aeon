@@ -10,7 +10,7 @@ const RUNNER = `
 import fs from 'node:fs'
 import { execSync } from 'node:child_process'
 const [command, ...rest] = process.argv.slice(2)
-const opt = (k) => { const i = rest.indexOf('--' + k); return i < 0 ? '' : rest[i + 1] }
+const opt = (k) => { const i = rest.indexOf('--' + k); return i >= 0 ? rest[i + 1] : rest.find((x) => x.startsWith('--' + k + '='))?.slice(k.length + 3) ?? '' }
 const data = opt('data'), world = data + '/worlds/w1'
 fs.appendFileSync(process.env.CALLS, JSON.stringify([command, ...rest]) + '\\n')
 const read = () => JSON.parse(fs.readFileSync(world + '/manifest.json', 'utf8'))
@@ -25,9 +25,11 @@ const run = (from, to) => ({ fromTick: from, toTick: to, events: 3, births: 2, d
 const calls = fs.readFileSync(process.env.CALLS, 'utf8').split('\\n').filter((l) => l.startsWith('["' + command + '"')).length
 if (command === 'init') save({ name: 'Testland', seed: opt('seed'), tick: 0, population: 200, snapshots: [], storage: { bytes: 2e6, level: 'ok' } }, run(0, 0))
 if (command === 'run') {
+  if (process.env.REFUSE) { console.error('Refused: This engine reads schemas up to 1'); process.exit(2) }
+  if (process.env.HANG) await new Promise((done) => setTimeout(done, 60_000))
   if (calls <= Number(process.env.FAIL_RUNS ?? 0)) {
     fs.writeFileSync(world + '/half-written', 'x')
-    console.error('Two people share the id 41')
+    console.error('Failed: Two people share the id 41\\n    at step (engine.ts:1)')
     process.exit(1)
   }
   if (calls === 1 && process.env.MEANWHILE) execSync(process.env.MEANWHILE)
@@ -39,6 +41,7 @@ if (command === 'command') {
   try { JSON.parse(fs.readFileSync(opt('file'), 'utf8')) } catch { console.error('Refused: The submission is not valid JSON'); process.exit(2) }
   const m = read(); save({ ...m, applied: fs.readFileSync(opt('file'), 'utf8'), note: opt('note') }, run(m.tick, m.tick))
 }
+if (command === 'log-failure') fs.writeFileSync(world + '/runs.json', JSON.stringify([...JSON.parse(fs.readFileSync(world + '/runs.json', 'utf8')), { status: 'failed', error: opt('reason') }]))
 if (command === 'verify' && process.env.DAMAGED) { console.error('ERROR snapshots/a is missing'); process.exit(1) }
 if (command === 'init' || command === 'run') fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'table of ' + command + '\\n')
 if (command === 'publish') fs.cpSync(data, opt('out'), { recursive: true, filter: (f) => !f.includes('/.') })
@@ -51,11 +54,11 @@ const opt = (k) => a[a.indexOf('--' + k) + 1]
 const issue = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null
 const put = (x) => fs.writeFileSync(file, JSON.stringify(x))
 const call = a[0] + ' ' + a[1]
-if (call === 'api repos/owner/aeon') console.log('true')
+if (call === 'api repos/owner/aeon') console.log(opt('jq') === '.size' ? process.env.REPO_KB : 'true')
 if (call === 'issue list') console.log(issue?.open ? '7' : '')
 if (call === 'issue view') console.log(issue.body)
 if (call === 'issue create') put({ open: true, title: opt('title'), label: opt('label'), body: fs.readFileSync(opt('body-file'), 'utf8') })
-if (call === 'issue edit') put({ ...issue, title: opt('title'), body: fs.readFileSync(opt('body-file'), 'utf8') })
+if (call === 'issue edit') put({ ...issue, title: a.includes('--title') ? opt('title') : issue.title, body: fs.readFileSync(opt('body-file'), 'utf8') })
 if (call === 'issue close') put({ ...issue, open: false })
 `
 const SCRIPTS = path.resolve('scripts/ci')
@@ -97,12 +100,12 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 linux('simulate.sh', () => {
   it('creates the world once, then advances it on top of what is saved', () => {
     expect(script('simulate.sh', { SEED: 'first light', BURN_IN: '200' }).status).toBe(0)
-    expect(calls()[0]).toEqual(expect.arrayContaining(['--seed', 'first light', '--burn-in', '200']))
-    expect(script('simulate.sh', { TRIGGER: 'schedule', YEARS: '50' }).status).toBe(0)
+    expect(calls()[0]).toEqual(expect.arrayContaining(['--seed=first light', '--burn-in=200']))
+    expect(script('simulate.sh', { TRIGGER: 'schedule' }).status).toBe(0)
     expect(manifest().tick).toBe(100)
     expect(commits()).toBe(2)
     expect(calls().map((c) => c[0])).toEqual(['init', 'verify', 'run', 'verify'])
-    expect(calls()[2]).toEqual(expect.arrayContaining(['--trigger', 'schedule', '--years', '50']))
+    expect(calls()[2]).toContain('--trigger=schedule')
     expect(git('ls-tree', '-r', '--name-only', 'world-data').split('\n')).not.toContain('.lock')
     expect(readFileSync(path.join(dir, 'summary'), 'utf8')).toBe('table of init\ntable of run\n')
   })
@@ -112,16 +115,49 @@ linux('simulate.sh', () => {
     expect(script('simulate.sh', { FAIL_RUNS: '2' }).status).toBe(0)
     expect(manifest().tick).toBe(100)
     expect(git('ls-tree', '-r', '--name-only', 'world-data')).not.toContain('half-written')
+    expect(calls().filter((c) => c[0] === 'run').map((c) => c.find((x) => x.startsWith('--after-failure')))).toEqual([undefined, ...Array.from({ length: 2 }, () => '--after-failure=Two people share the id 41')])
   })
 
-  it('leaves the branch alone and passes on the reason when every attempt fails', () => {
+  it('leaves the world alone, passes on the reason and notes the failure in the run log when every attempt fails', () => {
     script('simulate.sh')
     const before = git('rev-parse', 'world-data')
-    expect(script('simulate.sh', { FAIL_RUNS: '9' }).status).toBe(1)
+    expect(script('simulate.sh', { FAIL_RUNS: '9', TRIGGER: 'schedule' }).status).toBe(1)
     expect(calls().filter((c) => c[0] === 'run')).toHaveLength(3)
-    expect(git('rev-parse', 'world-data')).toBe(before)
+    expect(git('diff', '--name-only', before, 'world-data')).toBe('worlds/w1/runs.json')
+    expect(calls().at(-1)).toEqual(expect.arrayContaining(['log-failure', '--trigger=schedule', '--reason=Two people share the id 41']))
+    expect(JSON.parse(show('worlds/w1/runs.json'))).toMatchObject([{ fromTick: 0 }, { status: 'failed', error: 'Two people share the id 41' }])
     expect(readFileSync(path.join(dir, 'output'), 'utf8')).toMatch(/^reason<<[\s\S]*Two people share the id 41/)
     expect(readFileSync(path.join(dir, 'summary'), 'utf8')).toContain('### The world was not advanced')
+  })
+
+  it('stops a runner that hangs, says so, and starts no attempt that could outlast the job', () => {
+    script('simulate.sh')
+    const { status, out } = script('simulate.sh', { HANG: '1', RUN_TIMEOUT: '1s', RETRY_UNTIL: '0' })
+    expect(status).toBe(1)
+    expect(out).toContain('There is no time left for another attempt')
+    expect(JSON.parse(show('worlds/w1/runs.json'))).toMatchObject([{}, { error: '"run" was stopped because it did not finish within 1s' }])
+  })
+
+  it('notes a schedule that is refused, but leaves a refused form to the person who filled it in', () => {
+    script('simulate.sh')
+    expect(script('simulate.sh', { REFUSE: '1', YEARS: '-5', ACTOR: 'owner', GITHUB_RUN_ID: '77' })).toMatchObject({ status: 2, out: expect.not.stringContaining('Attempt 2') as string })
+    expect(calls().at(-1)).toEqual(expect.arrayContaining(['--years=-5', '--by=owner', '--request=77']))
+    expect(readFileSync(path.join(dir, 'output'), 'utf8')).toMatch(/refused<<(.*)\nyes\n\1/)
+    expect(commits()).toBe(1)
+    writeFileSync(path.join(dir, 'output'), '')
+    expect(script('simulate.sh', { REFUSE: '1', TRIGGER: 'schedule' }).status).toBe(2)
+    expect(readFileSync(path.join(dir, 'output'), 'utf8')).not.toContain('refused<<')
+    expect(JSON.parse(show('worlds/w1/runs.json'))).toMatchObject([{}, { error: 'This engine reads schemas up to 1' }])
+  })
+
+  it('creates the world after the first push to a new repository, and does nothing after later ones', () => {
+    expect(script('simulate.sh', { TRIGGER: 'push', SEED: '-5' }).status).toBe(0)
+    expect(calls()[0]).toEqual(expect.arrayContaining(['init', '--seed=-5']))
+    expect(readFileSync(path.join(dir, 'output'), 'utf8')).toBe('')
+    expect(script('simulate.sh', { TRIGGER: 'push' }).status).toBe(0)
+    expect(readFileSync(path.join(dir, 'output'), 'utf8')).toMatch(/^idle<<(.*)\nyes\n\1/)
+    expect(calls().map((c) => c[0])).toEqual(['init', 'verify'])
+    expect(commits()).toBe(1)
   })
 
   it('never mistakes an unreachable repository for a missing world', () => {
@@ -169,9 +205,10 @@ linux('simulate.sh', () => {
 linux('command.sh and authorise.sh', () => {
   it('hands the typed text to the runner byte for byte, whatever it contains', () => {
     script('simulate.sh')
-    const COMMANDS = '{"note":"$(touch hacked) `id` \'; rm -rf / #"}', NOTE = '"; exit 1; $HOME'
-    expect(script('command.sh', { COMMANDS, NOTE, ACTOR: 'owner' }).status).toBe(0)
+    const COMMANDS = '{"note":"$(touch hacked) `id` \'; rm -rf / #"}', NOTE = '-just "; exit 1; $HOME'
+    expect(script('command.sh', { COMMANDS, NOTE, ACTOR: 'owner', GITHUB_RUN_ID: '123' }).status).toBe(0)
     expect(manifest()).toMatchObject({ applied: COMMANDS, note: NOTE })
+    expect(calls().find((c) => c[0] === 'command')).toContain('--request=123')
     const refused = script('command.sh', { COMMANDS: '{"v":1', ACTOR: 'owner' })
     expect(refused).toMatchObject({ status: 2, out: expect.not.stringContaining('Attempt 2') as string })
     expect(commits()).toBe(2)
@@ -180,11 +217,22 @@ linux('command.sh and authorise.sh', () => {
   it('accepts the owner and listed admins only, including whoever re-runs a run', () => {
     const may = (ACTOR: string, TRIGGERING_ACTOR = ACTOR): boolean => script('authorise.sh', { ACTOR, TRIGGERING_ACTOR, OWNER: 'Owner', ADMINS: 'Ada, bob-2' }).status === 0
     expect([may('owner'), may('ada'), may('bob-2')]).toEqual([true, true, true])
+    expect(readFileSync(path.join(dir, 'output'), 'utf8')).toBe('')
     expect([may('bob'), may('eve'), may('owner', 'eve'), may('')]).toEqual([false, false, false, false])
+    expect(readFileSync(path.join(dir, 'output'), 'utf8')).toContain('refused=yes')
   })
 })
 
-linux('site-data.sh and incident.sh', () => {
+linux('calibrate.sh', () => {
+  it('hands the list of seeds to the jobs as the workflow expects it', () => {
+    expect(script('calibrate.sh', {}, 'plan').status).toBe(0)
+    const wanted = JSON.parse(readFileSync('scripts/calibration.json', 'utf8')) as { seeds: string[]; years: number }
+    const given = Object.fromEntries(readFileSync(path.join(dir, 'output'), 'utf8').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), JSON.parse(l.slice(l.indexOf('=') + 1)) as unknown]))
+    expect(given).toEqual({ seeds: wanted.seeds, years: wanted.years })
+  })
+})
+
+linux('site-data.sh, incident.sh and repo-size.sh', () => {
   it('publishes the saved world, and an empty site before the first run', () => {
     const dist = path.join(dir, 'dist')
     mkdirSync(dist)
@@ -208,6 +256,45 @@ linux('site-data.sh and incident.sh', () => {
     expect(issue().body).toContain('Failed runs in a row: 2')
     expect(report('success', 'success')).toBe(0)
     expect(issue().open).toBe(false)
+  })
+
+  it('warns when the repository itself grows large, with one issue that closes when there is room again', () => {
+    const issue = (): Record<string, string> => JSON.parse(readFileSync(path.join(dir, 'issue'), 'utf8')) as Record<string, string>
+    const measure = (mb: number): string => script('repo-size.sh', { REPO_KB: String(mb * 1000), GH_REPO: 'owner/aeon' }).out
+    expect(measure(400)).toBe('The repository takes 400 MB on GitHub, which recommends staying below 10000 MB.\n')
+    expect(measure(5200)).toContain('::warning::The repository takes 5200 MB')
+    expect(existsSync(path.join(dir, 'issue'))).toBe(false)
+    measure(8100)
+    expect(issue()).toMatchObject({ open: true, label: 'aeon-storage', title: 'The repository is getting too large' })
+    measure(8300)
+    expect(issue()).toMatchObject({ open: true, title: 'The repository is getting too large', body: expect.stringContaining('8300 MB') as string })
+    measure(900)
+    expect(issue().open).toBe(false)
+  })
+})
+
+describe('the workflows', () => {
+  const read = (file: string): string => readFileSync(`.github/workflows/${file}.yml`, 'utf8')
+  /** The text of one job, up to the next one. */
+  const job = (file: string, name: string): string => new RegExp(`^  ${name}:\\n(?:(?:    .*|  #.*)?\\n)*`, 'm').exec(read(file))![0]
+  const minutes = (text: string): number[] => [...text.matchAll(/^( +)timeout-minutes: (\d+)$/gm)].map((m) => Number(m[2]))
+
+  it('check who asks before anyone can add years or give commands', () => {
+    expect(job('owner-command', 'command')).toMatch(/authorise\.sh[\s\S]*command\.sh/)
+    expect(job('simulate', 'world')).toMatch(/if: github\.event_name == 'workflow_dispatch'\n +run: bash scripts\/ci\/authorise\.sh[\s\S]*simulate\.sh/)
+  })
+  it('always build and run the newest source, however long a run has waited', () => {
+    for (const text of [job('deploy', 'build'), job('simulate', 'world'), job('owner-command', 'command')]) expect(text).toContain('ref: ${{ github.event.repository.default_branch || github.ref_name }}')
+  })
+  it('end what hangs as a failure, before the job runs out of time and only counts as cancelled', () => {
+    for (const [file, name] of [['deploy', 'build'], ['simulate', 'world'], ['owner-command', 'command']] as const) {
+      const [whole = 0, ...steps] = minutes(job(file, name))
+      expect(steps.length, file).toBeGreaterThan(0)
+      expect(steps.reduce((a, b) => a + b), file).toBeLessThan(whole)
+    }
+  })
+  it('never calibrate because of a push to main', () => {
+    expect(read('calibrate')).toMatch(/push:\n +branches: \['claude\/\*\*'\]\n +paths: \[scripts\/calibration\.json\]/)
   })
 })
 

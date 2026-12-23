@@ -52,14 +52,16 @@ const JOBS: Partial<Record<Occupation, Job>> = {
   artist: { skill: 'crafting', action: 'make_art', likes: ['curiosity', 0.25, 'sociability', 0.1], gift: ['creativity', 0.7], heavy: 0 },
 }
 const column = (fn: (j: Job) => number): Float64Array => Float64Array.from(OCCUPATIONS, (o) => { const j = JOBS[o]; return j ? fn(j) : 0 })
-export const JOB_SKILL = column((j) => SKILL[j.skill])
-export const JOB_ACTION = column((j) => ACT[j.action])
+/** The same for whole numbers used as indices: integers spare the inner loops a conversion each time. */
+const indices = (fn: (j: Job) => number): Uint8Array => Uint8Array.from(column(fn))
+export const JOB_SKILL = indices((j) => SKILL[j.skill])
+export const JOB_ACTION = indices((j) => ACT[j.action])
 export const JOB_HEAVY = column((j) => j.heavy)
-export const LIKE_A = column((j) => PERS[j.likes[0]])
+export const LIKE_A = indices((j) => PERS[j.likes[0]])
 export const LIKE_A_W = column((j) => j.likes[1])
-export const LIKE_B = column((j) => PERS[j.likes[2]])
+export const LIKE_B = indices((j) => PERS[j.likes[2]])
 export const LIKE_B_W = column((j) => j.likes[3])
-export const GIFT = column((j) => TRAIT[j.gift[0]])
+export const GIFT = indices((j) => TRAIT[j.gift[0]])
 export const GIFT_W = column((j) => j.gift[1])
 
 export const FOOD_JOBS = [OCC.forager, OCC.hunter, OCC.fisher, OCC.farmer, OCC.herder] as const

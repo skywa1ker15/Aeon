@@ -1,6 +1,6 @@
 /**
  * Workbench for the whole 3D view: node scripts/shot.mjs "src/web/dev/worldView.html?quality=high" out.png
- * Options: veil=0..1 (the cloud between orbit and ground, alone), quality, hour, level (grid), size, surface=1 (start on the ground), years (real engine), reduced=1.
+ * Options: veil=0..1 (the cloud between orbit and ground, alone), state=URL (an encoded world, as saved by the runner), at=largest|ID (settlement to stand in), quality, hour, level (grid), size, surface=1 (start on the ground), years (real engine), reduced=1.
  * window.__STORE__ exposes the store so a test can fly, select and follow.
  */
 import { createRoot } from 'react-dom/client'
@@ -20,6 +20,8 @@ const num = (k: string, d: number): number => (q.has(k) ? Number(q.get(k)) : d)
 const glob = window as unknown as Record<string, unknown>
 
 async function makeWorld(): Promise<World> {
+  const state = q.get('state')
+  if (state) return (await import('../../sim/persist/codec.ts')).decodeWorld(new Uint8Array(await (await fetch(state)).arrayBuffer()))
   if (q.has('years')) {
     try {
       const [{ createWorld }, { advance }] = await Promise.all([import('../../sim/world.ts'), import('../../sim/engine.ts')])
@@ -53,9 +55,13 @@ function showVeil(amount: number): void {
 if (q.has('veil')) { showVeil(num('veil', 0.5)); await new Promise(() => {}) }
 
 const world = await makeWorld()
+function home() {
+  const live = world.settlements.filter((s) => s.endedTick < 0), at = q.get('at')
+  return (at === 'largest' ? live.reduce((a, b) => (b.population > a.population ? b : a)) : live.find((s) => s.id === Number(at))) ?? live[0]!
+}
 actions.setWorld(world, 'live')
 setState({ quality: (q.get('quality') as AppState['quality']) ?? 'high', hour: num('hour', 10), reducedMotion: q.has('reduced') })
-if (q.has('surface')) setState({ camera: { level: 'surface', cell: num('cell', world.settlements.all()[0]!.cell) } })
+if (q.has('surface')) setState({ camera: { level: 'surface', cell: num('cell', home().cell) } })
 Object.assign(glob, { __STORE__: { getState, setState, actions }, __VIEW__: currentView })
 createRoot(document.getElementById('root')!).render(<div style={{ position: 'fixed', inset: 0 }}><WorldCanvas /></div>)
 const wait = setInterval(() => {

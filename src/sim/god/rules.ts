@@ -5,9 +5,11 @@ import { livingCount, number, Refusal, select, type Act, type Outcome, type Powe
 type RuleName = Exclude<keyof PhysicalRules, 'version' | 'overrides'>
 type RateName = keyof SimConfig['rates']
 
-/** Logs a change of a rule or setting. Systems compare the first `from` with the present value to know how far a rule has moved. */
+/** Logs a change of a rule or setting. Systems compare the first `from` with the present value to know how far a rule has moved. One command makes one new version, however many rules it touches. */
 function record(a: Act, rule: string, from: number, to: number): void {
-  a.w.rules.overrides.push({ rule, from, to, tick: a.w.tick, interventionId: a.interventionId })
+  const { rules } = a.w
+  if (rules.overrides.at(-1)?.interventionId !== a.interventionId) rules.version++
+  rules.overrides.push({ rule, from, to, tick: a.w.tick, interventionId: a.interventionId, version: rules.version })
 }
 const tidy = (x: number): string => String(Math.round(x * 1000) / 1000)
 
@@ -31,7 +33,7 @@ const dialPower = (d: Dial): Power => ({
     a.w.rules[d.rule] = to
     record(a, d.rule, from, to)
     const unit = d.unit === 'x' ? ' times normal' : ` ${d.unit!}`
-    return { title: `${d.name} went from ${tidy(from)} to ${tidy(to)}${unit}`, result: `${d.name} changed from ${tidy(from)} to ${tidy(to)}${unit}. ${d.effect}.`, importance: 4, data: { rule: d.rule, from, to } }
+    return { title: `${d.name} went from ${tidy(from)} to ${tidy(to)}${unit}`, result: `${d.name} changed from ${tidy(from)} to ${tidy(to)}${unit}. ${d.effect}.`, importance: 4, data: { rule: d.rule, from, to, rulesVersion: a.w.rules.version } }
   },
 })
 
@@ -60,7 +62,7 @@ const settingPower = (s: Setting): Power => ({
     a.w.config[s.key] = to
     record(a, s.key, from, to)
     const now = s.key === 'maxPopulation' ? ` ${livingCount(a.w)} people are alive now.` : ''
-    return { title: `${s.name} went from ${from} to ${to}`, result: `${s.name} changed from ${from} to ${to}.${now}`, importance: 2, data: { rule: s.key, from, to } }
+    return { title: `${s.name} went from ${from} to ${to}`, result: `${s.name} changed from ${from} to ${to}.${now}`, importance: 2, data: { rule: s.key, from, to, rulesVersion: a.w.rules.version } }
   },
 })
 
@@ -76,7 +78,7 @@ export const RULE_POWERS: Power[] = [
       const rate = a.text('rate') as RateName, from = a.w.config.rates[rate], to = a.num('value')
       a.w.config.rates[rate] = to
       record(a, `rates.${rate}`, from, to)
-      return { title: `${RATES[rate]} now happen at ${tidy(to)} times the normal rate`, result: `${RATES[rate]}: the rate went from ${tidy(from)} to ${tidy(to)} times normal.`, importance: 3, data: { rule: `rates.${rate}`, from, to } }
+      return { title: `${RATES[rate]} now happen at ${tidy(to)} times the normal rate`, result: `${RATES[rate]}: the rate went from ${tidy(from)} to ${tidy(to)} times normal.`, importance: 3, data: { rule: `rates.${rate}`, from, to, rulesVersion: a.w.rules.version } }
     },
   },
   ...SETTINGS.map(settingPower),
@@ -91,13 +93,13 @@ export const RULE_POWERS: Power[] = [
         else a.w.rules[rule as RuleName] = original
         record(a, rule, now, original)
       }
-      return { title: 'The original rules of the world were restored', result: `Restored ${changes.map((c) => `${c.rule} to ${tidy(c.original)}`).join(', ')}.`, importance: 4 }
+      return { title: 'The original rules of the world were restored', result: `Restored ${changes.map((c) => `${c.rule} to ${tidy(c.original)}`).join(', ')}.`, importance: 4, data: { rulesVersion: a.w.rules.version } }
     },
   },
 ]
 
 /** Rules and rates that differ from the value before their first change. */
-function moved(w: World): { rule: string; now: number; original: number }[] {
+export function moved(w: World): { rule: string; now: number; original: number }[] {
   const first = new Map<string, number>()
   for (const o of w.rules.overrides) if (!first.has(o.rule)) first.set(o.rule, o.from)
   const out: { rule: string; now: number; original: number }[] = []

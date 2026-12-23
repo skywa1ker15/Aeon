@@ -111,8 +111,8 @@ export function describeValue(w: World, spec: ParamSpec, value: number | string 
     }
   }
 }
-/** Label and value of each parameter that says something. */
+/** Label and value of each parameter that says something. Names that were noted with the command come first: ids can mean somebody else in another world. */
 export const describeParams = (w: World, spec: CommandSpec | undefined, command: GodCommand): [label: string, value: string][] =>
   spec
-    ? spec.params.map((p): [string, string] => [p.label, describeValue(w, p, command.params[p.name])]).filter(([, v]) => v !== '')
+    ? spec.params.map((p): [string, string] => [p.label, command.names?.[p.name] ?? describeValue(w, p, command.params[p.name])]).filter(([, v]) => v !== '')
     : Object.entries(command.params).map(([k, v]) => [humanize(k), String(v)])

@@ -16,7 +16,7 @@ import { parseWith, validateWith, type Validation } from './validate.ts'
 import { WORLD_POWERS } from './worlds.ts'
 
 export type { Validation } from './validate.ts'
-export { MAX_COMMANDS, MAX_ENVELOPE_BYTES } from './validate.ts'
+export { MAX_COMMANDS, MAX_ENVELOPE_BYTES, namesIn } from './validate.ts'
 
 const ALL: readonly Power[] = [...PEOPLE_POWERS, ...REALM_POWERS, ...KNOWLEDGE_POWERS, ...NATURE_POWERS, ...TERRAIN_POWERS, ...RULE_POWERS, ...WORLD_POWERS]
 const POWERS: ReadonlyMap<string, Power> = new Map(ALL.map((x) => [x.spec.kind, x]))
@@ -26,9 +26,9 @@ export const COMMANDS: CommandSpec[] = ALL.map((x) => x.spec)
 /** Kinds that the runner carries out itself: time, snapshots and whole worlds. applyCommand refuses them. */
 export const RUNNER_COMMANDS: ReadonlySet<string> = new Set(COMMANDS.filter((c) => c.runner).map((c) => c.kind))
 
-/** Checks kind, types, ranges and that referenced entities exist. Unknown params are rejected. */
+/** Checks kind, types, ranges, that referenced entities exist and bear the names given, and that the command fits the world as it is. Unknown params are rejected. */
 export const validateCommand = (w: World, input: unknown): Validation => validateWith(POWERS, w, input)
-/** Parses and validates a whole submission: size, format, target world, number of commands, and every command. */
+/** Parses and validates a whole submission: size, format, target world, number of commands, and every command. Only the first must fit the world as it is; applyCommand asks that of the others in their turn. */
 export const parseEnvelope = (w: World, json: string): { ok: true; envelope: CommandEnvelope } | { ok: false; errors: string[] } => parseWith(POWERS, w, json)
 
 /** Appends to the permanent log of interventions. The runner uses it for the commands it carries out itself. */
@@ -46,8 +46,8 @@ export function applyCommand(ctx: SimContext, command: GodCommand, by: string): 
   const { w } = ctx
   const owner = signature(by)
   const checked = validateCommand(w, command)
-  // An invalid command is logged by kind only: its parameters were never accepted.
-  if (!checked.ok) return recordIntervention(w, { kind: String((command as GodCommand | null)?.kind).slice(0, 60), params: {} }, owner, checked.error, false)
+  // A malformed command is logged by kind only: its parameters were never accepted.
+  if (!checked.ok) return recordIntervention(w, checked.command ?? { kind: String((command as GodCommand | null)?.kind).slice(0, 60), params: {} }, owner, checked.error, false)
   const power = POWERS.get(checked.command.kind)!
   if (!power.run) return recordIntervention(w, checked.command, owner, `${power.spec.label} is carried out by the runner, not by the simulation`, false)
 

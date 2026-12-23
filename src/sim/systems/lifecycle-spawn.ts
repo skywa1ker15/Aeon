@@ -52,7 +52,9 @@ export type Descent = 'patrilineal' | 'matrilineal' | 'parallel'
  */
 export function descentRule(w: World, cultureId: number): Descent {
   const axes = w.cultures.get(cultureId)?.axes
-  if (!axes) return 'patrilineal'
+  return axes ? descentOf(axes) : 'patrilineal'
+}
+export function descentOf(axes: Float32Array): Descent {
   if (axes[KINSHIP]! < 0.3) return 'parallel'
   return axes[MARTIAL]! < 0.4 ? 'matrilineal' : 'patrilineal'
 }

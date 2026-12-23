@@ -1,5 +1,5 @@
 import {
-  GENOME_BYTES, N_IMMUNITIES, N_MEMORIES, N_NEEDS, N_PERSONALITY, N_RELATIONS, N_SKILLS, N_TRAITS, TECH_WORDS, MEMORY_KINDS, RELATION_KINDS,
+  GENOME_BYTES, N_ANCESTRY, N_IMMUNITIES, N_MEMORIES, N_NEEDS, N_PERSONALITY, N_RELATIONS, N_SKILLS, N_TRAITS, TECH_WORDS, MEMORY_KINDS, RELATION_KINDS,
 } from '../constants.ts'
 import type { MemoryKind, RelationKind } from '../constants.ts'
 
@@ -32,6 +32,8 @@ const SPEC = {
   mtLine: [Uint32Array, 1],
   yLine: [Uint32Array, 1],
   genome: [Uint8Array, GENOME_BYTES],
+  /** Share of descent from each founding people in `genetics.memory.stocks`, about 255 in all. All zero until genetics has counted someone whose parents are unknown. */
+  ancestry: [Uint8Array, N_ANCESTRY],
   traits: [Uint8Array, N_TRAITS],
   personality: [Uint8Array, N_PERSONALITY],
   needs: [Uint8Array, N_NEEDS],
@@ -78,6 +80,10 @@ const SPEC = {
   memRef: [Uint32Array, N_MEMORIES],
 } as const
 
+const codes = <T extends string>(names: readonly T[]): Readonly<Record<T, number>> => Object.fromEntries(names.map((n, i) => [n, i])) as Record<T, number>
+const MEMORY_CODE = codes(MEMORY_KINDS)
+const RELATION_CODE = codes(RELATION_KINDS)
+
 type Spec = typeof SPEC
 export type PeopleColumns = { [K in keyof Spec]: InstanceType<Spec[K][0]> }
 export const PEOPLE_COLUMNS = Object.keys(SPEC) as (keyof Spec)[]
@@ -104,6 +110,7 @@ export class PeopleStore implements Columns {
   mtLine = new Uint32Array(0)
   yLine = new Uint32Array(0)
   genome = new Uint8Array(0)
+  ancestry = new Uint8Array(0)
   traits = new Uint8Array(0)
   personality = new Uint8Array(0)
   needs = new Uint8Array(0)
@@ -140,7 +147,12 @@ export class PeopleStore implements Columns {
   nextId = 1
   given: string[] = []
   family: string[] = []
-  private rows = new Map<number, number>()
+  /**
+   * Row + 1 of the person with id `firstId + i`, 0 when that person is gone. Ids are handed out in order and people live
+   * about a century, so the window from the oldest living person to the newest stays short.
+   */
+  private slots = new Int32Array(0)
+  private firstId = 1
 
   constructor(capacity = 1024) { this.grow(capacity) }
 
@@ -171,11 +183,30 @@ export class PeopleStore implements Columns {
     this.health[row] = 1
     this.given[row] = ''
     this.family[row] = ''
-    this.rows.set(id, row)
+    if (id - this.firstId >= this.slots.length) this.reindex()
+    else this.slots[id - this.firstId] = row + 1
     return row
   }
   /** Row of a living person, or -1 (never lived, already archived, or id 0). */
-  row(id: number): number { return this.rows.get(id) ?? -1 }
+  row(id: number): number {
+    const i = id - this.firstId
+    return i >= 0 && i < this.slots.length ? this.slots[i]! - 1 : -1
+  }
+  /** Rebuilds the id window around the people present, with room for the births of the next years. */
+  private reindex(): void {
+    const { id, count } = this
+    let low = this.nextId, high = 0
+    for (let r = 0; r < count; r++) {
+      const x = id[r]!
+      if (x < low) low = x
+      if (x > high) high = x
+    }
+    const span = Math.max(0, high - low + 1)
+    if (span >= this.slots.length || (this.slots.length > 8192 && span < this.slots.length >> 3)) this.slots = new Int32Array(span + (span >> 1) + 1024)
+    else this.slots.fill(0)
+    this.firstId = low
+    for (let r = 0; r < count; r++) this.slots[id[r]! - low] = r + 1
+  }
   /** True when the person is alive right now. */
   isAlive(id: number): boolean {
     const r = this.row(id)
@@ -201,7 +232,7 @@ export class PeopleStore implements Columns {
     }
     if (weakest > Math.abs(valence)) return
     const at = row * N_MEMORIES + slot
-    this.memKind[at] = MEMORY_KINDS.indexOf(kind)
+    this.memKind[at] = MEMORY_CODE[kind]
     this.memValence[at] = Math.max(-100, Math.min(100, Math.round(valence)))
     this.memTick[at] = tick
     this.memRef[at] = ref
@@ -222,7 +253,7 @@ export class PeopleStore implements Columns {
       this.relId[at] = otherId
       this.relAffinity[at] = 0
     }
-    this.relKind[at] = RELATION_KINDS.indexOf(kind)
+    this.relKind[at] = RELATION_CODE[kind]
     this.relAffinity[at] = Math.max(-100, Math.min(100, Math.round(this.relAffinity[at]! + delta)))
   }
   /** Affinity toward another person, 0 when unknown. */
@@ -233,33 +264,33 @@ export class PeopleStore implements Columns {
 
   /** Removes the dead, keeping row order. Engine only. */
   sweep(): number {
-    let w = 0
-    // Survivors form long unbroken runs, so whole runs move at once.
+    const { dead, count, given, family } = this
+    // Survivors form long unbroken runs between the dead, so whole runs move at once.
     const from: number[] = [], to: number[] = [], length: number[] = []
-    for (let r = 0; r < this.count; r++) {
-      if (this.dead[r]) { this.rows.delete(this.id[r]!); continue }
-      if (w !== r) {
-        const last = from.length - 1
-        if (last >= 0 && from[last]! + length[last]! === r) length[last]!++
-        else { from.push(r); to.push(w); length.push(1) }
-        this.given[w] = this.given[r]!
-        this.family[w] = this.family[r]!
-        this.rows.set(this.id[r]!, w)
+    let w = -1
+    for (let r = 0; r < count; r++) {
+      if (!dead[r]) continue
+      if (w < 0) w = r
+      const start = r + 1
+      let end = start
+      while (end < count && !dead[end]) end++
+      if (end > start) {
+        from.push(start); to.push(w); length.push(end - start)
+        for (let i = start; i < end; i++, w++) { given[w] = given[i]!; family[w] = family[i]! }
       }
-      w++
+      r = end - 1
     }
-    if (from.length > 0) {
-      const self = this as unknown as Record<string, Uint8Array>
-      for (const name of PEOPLE_COLUMNS) {
-        const stride = SPEC[name][1], column = self[name]!
-        for (let i = 0; i < from.length; i++) column.copyWithin(to[i]! * stride, from[i]! * stride, (from[i]! + length[i]!) * stride)
-      }
+    if (w < 0) return 0
+    const self = this as unknown as Record<string, Uint8Array>
+    for (const name of PEOPLE_COLUMNS) {
+      const stride = SPEC[name][1], column = self[name]!
+      for (let i = 0; i < from.length; i++) column.copyWithin(to[i]! * stride, from[i]! * stride, (from[i]! + length[i]!) * stride)
     }
-    const removed = this.count - w
     this.count = w
-    this.given.length = w
-    this.family.length = w
-    return removed
+    given.length = w
+    family.length = w
+    this.reindex()
+    return count - w
   }
 
   /** Used by the persistence codec: columns trimmed to `count`. */
@@ -280,7 +311,7 @@ export class PeopleStore implements Columns {
     p.nextId = data.nextId
     p.given = data.given
     p.family = data.family
-    for (let r = 0; r < p.count; r++) p.rows.set(p.id[r]!, r)
+    p.reindex()
     return p
   }
 }

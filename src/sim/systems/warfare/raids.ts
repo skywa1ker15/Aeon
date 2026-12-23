@@ -61,7 +61,7 @@ function appeal(t: Theatre, s: Settlement, x: Settlement, need: number): number 
   return holds * (Math.min(3, loot / s.population) + land) * (1 - 0.6 * (km(w, s.cell, x.cell) / reachOf(s))) * clamp((1.6 * s.population) / x.population, 0.15, 1.5) * (1 - 0.6 * fortification(x))
 }
 
-/** Sends a party, fights whoever wakes up, and carries off what it can. Returns the event id, 0 when nobody went. */
+/** Sends a party, fights whoever wakes up, and carries off what it can. Returns the event id, 0 when nobody went or it came to little. */
 export function raid(t: Theatre, s: Settlement, x: Settlement, why: string, causes: number[], need: number): number {
   const { ctx, w } = t
   const p = w.people
@@ -88,7 +88,8 @@ export function raid(t: Theatre, s: Settlement, x: Settlement, why: string, caus
   const loot = [food >= 1 ? `${Math.round(food)} rations of food` : '', herd >= 1 ? `${Math.round(herd)} livestock` : ''].filter(Boolean).join(' and ')
   const deaths = deadS.length + deadX.length
   const war = s.civId && x.civId ? atWar(w, s.civId, x.civId) : undefined
-  const eventId = ctx.emit({
+  // A scuffle that cost nobody much leaves bad blood but no mark in history.
+  const eventId = !deaths && food + herd < Math.max(8, 0.1 * x.population) ? 0 : ctx.emit({
     type: 'raid', importance: deaths >= 5 || food > x.population ? 2 : 1, title: success ? `${s.name} raided ${x.name}` : `${x.name} drove off raiders from ${s.name}`,
     description: `${count(party.length, 'fighter')} from ${s.name} led by ${p.fullName(leader)} ${seen ? `were seen near ${x.name} and met by ${count(guards.length, 'defender')}` : `slipped into ${x.name} unseen`}. ${success ? (loot ? `They carried off ${loot}.` : `There was little to take, but they drove the people of ${x.name} off the land both had been using.`) : 'They left with nothing.'}`
       + (deaths ? ` ${count(deadS.length, 'raider')} and ${count(deadX.length, 'defender')} died.` : ' Nobody was killed.'),
@@ -101,9 +102,9 @@ export function raid(t: Theatre, s: Settlement, x: Settlement, why: string, caus
   for (const r of guards) if (!p.dead[r]) p.remember(r, 'war', -30, ctx.tick, eventId)
   if (success && !p.dead[leader]) { p.fame[leader]! += 0.3; p.status[leader] = Math.min(1, p.status[leader]! + 0.04) }
   if (s.civId && x.civId && !war) adjustOpinion(ctx, s.civId, x.civId, -8 - 2 * deadX.length, 8 + 2 * deadX.length, `fighters from ${s.name} raided ${x.name}`, eventId, s.civId)
-  ctx.schedule(ctx.tick + 1, 'warfare:danger', { settlementId: x.id, danger: (success && !loot ? 0.55 : 0.2) + 0.05 * deadX.length, oppression: 0, eventId }, 10)
+  if (eventId) ctx.schedule(ctx.tick + 1, 'warfare:danger', { settlementId: x.id, danger: (success && !loot ? 0.55 : 0.2) + 0.05 * deadX.length, oppression: 0, eventId }, 10)
 
-  if (feud(t, s, x, eventId)) return eventId
+  if (eventId && feud(t, s, x, eventId)) return eventId
   // A wronged and warlike people answers in kind, less often each time.
   const anger = (0.12 + 0.35 * axis(w, x.cultureId, 'martial') + 0.08 * deadX.length) * w.config.rates.conflict
   if ((food + herd >= 5 || deadX.length) && rng.chance(clamp(anger, 0, 0.6))) ctx.schedule(ctx.tick + rng.int(1, 4), 'warfare:reprisal', { from: x.id, to: s.id, eventId })

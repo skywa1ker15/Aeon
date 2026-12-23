@@ -3,7 +3,7 @@ import type { CultureAxis, IdeologyAxis, PersonalityTrait } from '../constants.t
 import { clamp, clamp01, rateToChance } from '../core/dmath.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Civ, Ideology, Settlement, SimContext, System, World } from '../types.ts'
-import { word } from './language.ts'
+import { isUnfitName, word } from './language.ts'
 import { hasTech } from './technology.ts'
 
 const N_AXES = IDEOLOGY_AXES.length
@@ -62,12 +62,13 @@ function ideologyName(w: World, languageId: number, axes: Float32Array): string 
     return raw.charAt(0).toUpperCase() + raw.slice(1)
   }
   const ranked = byWeight(axes)
-  const suffix = (s: string): string => `${s.replace(/[aeiou]+$/, '')}ism`
-  for (const i of ranked) {
-    const name = suffix(stem(i))
-    if (!taken.has(name)) return name
-  }
-  let name = suffix(stem(ranked[0]!) + stem(ranked[1]!).toLowerCase())
+  // A stem of one or two letters is no word, and a harmless word can turn into a bad one with its ending.
+  const named = (x: string): string => { const root = x.replace(/[aeiouāēīōūöüë']+$/, ''), name = `${root}ism`; return root.length < 3 || isUnfitName(name) ? '' : name }
+  let last = ''
+  const free = (x: string): string => { const name = named(x); last ||= name; return taken.has(name) ? '' : name }
+  for (const i of ranked) { const name = free(stem(i)); if (name) return name }
+  for (const i of ranked) for (const j of ranked) if (i !== j) { const name = free(stem(i) + stem(j).toLowerCase()); if (name) return name }
+  let name = last || `The ${w.languages.get(languageId)?.name ?? 'Common'} school`
   while (taken.has(name)) name = `New ${name}`
   return name
 }
@@ -255,8 +256,20 @@ function census(ctx: SimContext): void {
   if (living.length === 0) return
   const p = w.people
   const count = new Map<number, number>()
-  for (let r = 0; r < p.count; r++) if (!p.dead[r] && p.ideology[r]) count.set(p.ideology[r]!, (count.get(p.ideology[r]!) ?? 0) + 1)
+  /** Followers of each ideology per settlement, keyed by both ids in one number. */
+  const local = new Map<number, number>(), SPAN = 2 ** 26
+  for (let r = 0; r < p.count; r++) if (!p.dead[r] && p.ideology[r]) {
+    const id = p.ideology[r]!, key = id * SPAN + p.settlement[r]!
+    count.set(id, (count.get(id) ?? 0) + 1)
+    local.set(key, (local.get(key) ?? 0) + 1)
+  }
   for (const i of living) i.adherents = count.get(i.id) ?? 0
+  // A forgotten ideology keeps the home it had last.
+  const most = new Map<number, number>()
+  for (const [key, n] of local) {
+    const id = Math.floor(key / SPAN)
+    if (n > (most.get(id) ?? 0)) { most.set(id, n); const i = w.ideologies.get(id); if (i) i.homeId = key % SPAN }
+  }
 
   for (const small of living) {
     if (small.adherents === 0) continue
@@ -280,7 +293,8 @@ function end(ctx: SimContext, i: Ideology, title: string, description: string, c
     if (c.ideologyId === i.id) c.ideologyId = into
     for (const f of c.factions) if (f.ideologyId === i.id) f.ideologyId = into
   }
-  ctx.emit({ type: 'ideology', importance: 1, title, description, cause, people: [i.founderId], data: { ideologyId: i.id } })
+  const home = i.homeId ? w.settlements.get(i.homeId) : undefined
+  ctx.emit({ type: 'ideology', importance: 1, title, description, cause, people: [i.founderId], settlements: home ? [home.id] : [], civs: home ? [home.civId] : [], data: { ideologyId: i.id } })
 }
 
 /** Ideas spread settlement by settlement in rotation, so each place is visited once a year. */

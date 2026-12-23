@@ -1,6 +1,7 @@
 /** Owner powers over what people know how to do. */
 import { TECH_INDEX, TECHS } from '../constants.ts'
 import type { Tech } from '../constants.ts'
+import { nounOf } from '../systems/techdefs.ts'
 import { grantTech, hasTech, refreshMods, removeTech, TECH_DEFS } from '../systems/technology.ts'
 import type { Settlement, World } from '../types.ts'
 import { CAUSE, membersOf, OWNER, pick, plural, Refusal, select, sentence, settlementOf, toggle, words, type Params, type Power } from './power.ts'
@@ -12,7 +13,7 @@ function reach(w: World, p: Params): Settlement[] {
   if (p['scope'] === SCOPES[2]) return w.settlements.filter((x) => x.endedTick < 0 && x.population > 0)
   return p['scope'] === SCOPES[1] && s.civId ? membersOf(w, s.civId) : [s]
 }
-const nameOf = (tech: Tech): string => TECH_DEFS[TECH_INDEX[tech]]?.name.toLowerCase() ?? words(tech)
+const nameOf = (tech: Tech): string => TECH_DEFS[TECH_INDEX[tech]] ? nounOf(TECH_DEFS[TECH_INDEX[tech]]) : words(tech)
 
 /** The technique and whatever it rests on that the settlement lacks, simplest first. Of several possible roots the one with least to learn is chosen. */
 function lessons(s: Settlement, tech: Tech, seen: ReadonlySet<Tech> = new Set()): Tech[] {

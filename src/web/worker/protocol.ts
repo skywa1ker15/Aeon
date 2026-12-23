@@ -6,7 +6,8 @@ export type ToWorker =
   | { type: 'load'; id: number; bytes: Uint8Array }
   | { type: 'create'; id: number; options: Omit<CreateWorldOptions, 'onProgress'> }
   | { type: 'play'; speed: number }
-  | { type: 'pause' }
+  /** Stops at the tick reached. Its answer comes after the last state. */
+  | { type: 'pause'; id: number }
   | { type: 'run'; id: number; ticks: number }
   | { type: 'apply'; id: number; command: GodCommand }
   /** A state was taken in; `ms` is what that cost the main thread. */

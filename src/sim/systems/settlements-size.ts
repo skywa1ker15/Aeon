@@ -15,13 +15,13 @@ const HALL = BUILDINGS.indexOf('hall'), SHRINE = BUILDINGS.indexOf('shrine'), TE
 /** A band larger than this struggles to feed itself from one camp and to settle quarrels by talking. */
 const BAND_LIMIT = 48
 /** People whose fields lie within an hour's walk of one village and who can still settle their quarrels among themselves, and what common institutions add. */
-const VILLAGE = 54, BY_RULE = 15, BY_HALL = 12, BY_RITES = 9
+const VILLAGE = 50, BY_RULE = 13, BY_HALL = 11, BY_RITES = 8
 /** Country people within a day's walk bring their business to the greater place. This share of them lives in it. */
-const MARKET_KM = 55, MARKET_SHARE = 0.16
+const MARKET_KM = 55, MARKET_SHARE = 0.32
 /** People who live from one unit of goods traded in a year. A yearly unit of food is a quarter of a person, and most of the worth goes to the partner. */
-const PER_TRADE = 0.1
+const PER_TRADE = 0.15
 /** People at a court: a fixed household and a share of everyone else who pays tribute to it. */
-const COURT = 25, COURT_SHARE = 0.07, COURT_MOST = 800
+const COURT = 40, COURT_SHARE = 0.15, COURT_MOST = 1000
 /** Buildings that give work outside the fields, with the workers of one and their families. */
 const WORKPLACES = ([['temple', 8], ['school', 6], ['library', 5], ['hospital', 12], ['mine', 15], ['port', 15], ['factory', 220], ['power_plant', 50], ['railway', 50], ['laboratory', 30], ['airfield', 30]] as const)
   .map(([b, n]) => [BUILDINGS.indexOf(b), n] as const)
@@ -86,8 +86,8 @@ export function squeeze(ctx: SimContext, x: Scratch, s: Settlement): number {
   return s.population / (h.fields + h.service) - 1
 }
 
-/** 0..1 how much a place has to offer newcomers: room in general, and trades and services that lack hands most of all. */
+/** 0..1 how much a place has to offer newcomers: something for free land, most for trades and services that lack hands. */
 export function openings(ctx: SimContext, x: Scratch, s: Settlement): number {
   const h = holdOf(ctx, x, s), all = h.fields + h.service
-  return clamp01(1.1 - s.population / all) * (0.35 + 0.65 * (h.service / all))
+  return clamp01(1.1 - s.population / all) * (0.25 + 0.75 * (h.service / all))
 }

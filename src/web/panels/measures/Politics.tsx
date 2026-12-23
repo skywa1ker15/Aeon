@@ -56,7 +56,7 @@ function Rulers({ civ }: { civ: Civ }) {
         ['Corruption', formatPercent(g.corruption)], ['Tax', formatPercent(g.taxRate)], ['Soldiers', whole(civ.soldiers)], ['Pays tribute to', civ.overlordId ? <CivLink key="overlord" id={civ.overlordId} /> : null],
       ]} />
       <h4>Rulers</h4>
-      {civ.leaders.length ? <Table caption={`Everyone who has led ${civ.name}, latest first`} unit="rulers" page={6} rows={[...civ.leaders].reverse()} keyOf={(l) => `${l.personId}:${l.fromTick}`} cols={[
+      {civ.leaders.length ? <Table caption={civ.leadersForgotten ? `The founder and the latest rulers of ${civ.name}, latest first. The names of ${civ.leadersForgotten} between them are no longer listed` : `Everyone who has led ${civ.name}, latest first`} unit="rulers" page={6} rows={[...civ.leaders].reverse()} keyOf={(l) => `${l.personId}:${l.fromTick}`} cols={[
         { head: 'Name', cell: (l) => <PersonLink id={l.personId} name={l.name} /> }, { head: 'Years', cell: (l) => `${yearOf(l.fromTick)} to ${l.toTick < 0 ? 'now' : yearOf(l.toTick)}` },
         { head: 'Came to power', wide: true, cell: (l) => capital(l.how) }, { head: 'End', wide: true, cell: (l) => capital(l.end) || 'In power' },
       ]} /> : <Empty>No ruler has been recorded.</Empty>}

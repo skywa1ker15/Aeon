@@ -262,7 +262,7 @@ export function civSummary(w: World, civ: Civ): string {
     rule.push(leader ? `${leader} leads it${now ? `, in office since year ${yearOf(now.fromTick)}` : ''}.` : 'It has no leader at present.')
     rule.push(`Legitimacy stands at ${share(g.legitimacy)} and stability at ${share(g.stability)}.`)
   }
-  if (leaders.length > 1) rule.push(`${capital(small(leaders.length))} people have led it, from ${leaders[0]!.name} in year ${yearOf(leaders[0]!.fromTick)} to ${leaders[leaders.length - 1]!.name}.`)
+  if (leaders.length > 1) rule.push(`${capital(small(leaders.length + (civ.leadersForgotten ?? 0)))} people have led it, from ${leaders[0]!.name} in year ${yearOf(leaders[0]!.fromTick)} to ${leaders[leaders.length - 1]!.name}.`)
   const laws = [...civ.laws].sort((a, b) => b.sinceTick - a.sinceTick).slice(0, 4)
   if (laws.length > 0) rule.push(`Its latest laws: ${list(laws.map((x) => `${spaced(x.law)} (year ${yearOf(x.sinceTick)})`))}.`)
   if (rule.length > 0) out.push(rule.join(' '))

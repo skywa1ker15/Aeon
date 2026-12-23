@@ -3,6 +3,7 @@ import type { PlacedBuilding, SettlementLayout, TerrainField } from './types.ts'
 import { BUILDINGS, TECH_INDEX, type Building, type Tech } from '../../sim/constants.ts'
 import { bitHas } from '../../sim/core/bitset.ts'
 import { hashInts, Rng } from '../../sim/core/rng.ts'
+import { armySignature, pitchCamps, type Camp, type Front } from './surface/armyCamp.ts'
 
 /**
  * How a place is planned.
@@ -26,7 +27,7 @@ export const KIND = Object.fromEntries(BUILDINGS.map((b, i) => [b, i])) as Recor
 /** Small things around the buildings. They follow from technology and work that exist here, never from invented counts. */
 export const FIXTURES = ['tent', 'campfire', 'stall', 'cart', 'boat', 'fence', 'lamp', 'haystack', 'woodpile', 'train', 'plane', 'rack', 'pier'] as const
 export type FixtureType = (typeof FIXTURES)[number]
-export interface Fixture { type: FixtureType; x: number; z: number; y: number; rot: number; size: number; seed: number }
+export interface Fixture { type: FixtureType; x: number; z: number; y: number; rot: number; size: number; seed: number; /** Belongs to the camp of this army, not to the settlement. */ army?: number }
 
 export interface SettlementPlan extends SettlementLayout {
   /** Bearing of the prevailing wind's target, unit vector (east, south). Industry stands on this side. */
@@ -41,6 +42,9 @@ export interface SettlementPlan extends SettlementLayout {
   mainRoads: boolean[]
   /** Nearest open water, when there is some within reach. */
   shore: { x: number; z: number; nx: number; nz: number } | null
+  /** Armies camped here, and the line where they fought within the last season. */
+  camps?: Camp[]
+  front?: Front | null
 }
 
 const TAU = Math.PI * 2
@@ -527,26 +531,44 @@ function drawGroundPlan(world: World, s: Settlement, exact: TerrainField): Groun
   return { cx, cz, green, seed, downwind, streets, homes, by, rings, rail, aqueducts, shore, runways, waterPath, mosaic, spare }
 }
 
-const cache = new WeakMap<TerrainField, Map<number, { ground: GroundPlan; sig: string; plan: SettlementPlan }>>()
+const cache = new WeakMap<TerrainField, Map<number, { ground: GroundPlan | null; sig: string; plan: SettlementPlan }>>()
 
 /** Technologies that change what stands around the buildings. */
 const SHAPING: readonly Tech[] = ['fire', 'shelter', 'wheel', 'rafts', 'sail', 'shipbuilding', 'steam_engine', 'combustion_engine', 'electricity', 'agriculture', 'food_drying', 'masonry', 'arch', 'brickmaking', 'concrete', 'steel', 'automobile', 'flight', 'roads']
 
-/** Full plan with everything the building renderer needs. Returns the same object while nothing relevant changed. */
+/** Full plan with everything the building renderer needs. Returns the same object while nothing relevant changed. Id 0 is open country, where only armies camp. */
 export function planSettlement(world: World, settlementId: number, field: TerrainField): SettlementPlan {
   let perField = cache.get(field)
   if (!perField) cache.set(field, (perField = new Map()))
-  const s = world.settlements.get(settlementId)
-  if (!s) return emptyPlan(settlementId)
+  const s = world.settlements.get(settlementId), armies = armySignature(world, field.cell)
+  if (!s) {
+    const old = perField.get(settlementId), sig = `${armies}`
+    if (old?.sig === sig) return old.plan
+    const plan = encamp(world, field, emptyPlan(settlementId))
+    perField.set(settlementId, { ground: null, sig, plan })
+    return plan
+  }
   const sig = [
     s.buildings.join(), s.kind, s.mobile, s.endedTick >= 0, Math.ceil(s.population / 6), Math.round(s.prosperity * 8), Math.round(s.inequality * 8),
-    Math.round((world.planet.farmed[s.cell] ?? 0) * 20), SHAPING.map((t) => (bitHas(s.known, TECH_INDEX[t]) ? 1 : 0)).join(''),
+    Math.round((world.planet.farmed[s.cell] ?? 0) * 20), SHAPING.map((t) => (bitHas(s.known, TECH_INDEX[t]) ? 1 : 0)).join(''), armies,
   ].join('|')
   const old = perField.get(settlementId)
   if (old?.sig === sig) return old.plan
   const ground = old?.ground ?? drawGroundPlan(world, s, field)
-  const plan = settle(world, s, field, ground)
+  const plan = armies ? encamp(world, field, settle(world, s, field, ground)) : settle(world, s, field, ground)
   perField.set(settlementId, { ground, sig, plan })
+  return plan
+}
+
+/** Adds the tents and fires of armies in the cell. In open country the camps are all there is, so they set the middle and the size. */
+function encamp(world: World, field: TerrainField, plan: SettlementPlan): SettlementPlan {
+  const town = plan.settlementId > 0 ? { x: plan.center.x, z: plan.center.z, r: plan.radius, gates: plan.walls?.gates ?? [] } : null
+  const { camps, front, fixtures } = pitchCamps(world, field.cell, field, town)
+  Object.assign(plan, { camps, front })
+  plan.fixtures.push(...fixtures)
+  if (town || camps.length === 0) return plan
+  plan.center = { x: camps.reduce((n, c) => n + c.x, 0) / camps.length, z: camps.reduce((n, c) => n + c.z, 0) / camps.length }
+  plan.radius = Math.max(...camps.map((c) => Math.hypot(c.x - plan.center.x, c.z - plan.center.z) + c.r + 6))
   return plan
 }
 

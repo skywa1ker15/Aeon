@@ -1,41 +1,28 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { FLAG, OCCUPATIONS } from '../../sim/constants.ts'
 import type { World } from '../../sim/types.ts'
+import { useDead } from '../state/dead.ts'
+import type { DeadName } from '../state/dead.ts'
 import { actions, useStore } from '../state/store.ts'
 import type { Selection } from '../state/store.ts'
 import { Button, cssColor, Empty, Field, formatNumber, formatPercent, humanize, Tabs } from '../ui/kit.tsx'
 import { byDescent, Index, Lifespan, sorted } from './directoryIndex.tsx'
 import type { Column, Descent, Sort } from './directoryIndex.tsx'
+import { scrolled, setDirectory, START, useDirectory } from './directoryFilters.ts'
+import type { Filters, State, Topic } from './directoryFilters.ts'
 
-type Topic = 'civs' | 'settlements' | 'people' | 'faiths' | 'languages' | 'cultures' | 'species'
-type State = 'living' | 'past' | 'all'
+export { openDirectory } from './directoryFilters.ts'
 const TOPICS: { id: Topic; label: string; kind: Selection['kind'] }[] = [
   { id: 'civs', label: 'Civilizations', kind: 'civ' }, { id: 'settlements', label: 'Settlements', kind: 'settlement' }, { id: 'people', label: 'People', kind: 'person' },
   { id: 'faiths', label: 'Faiths', kind: 'religion' }, { id: 'languages', label: 'Languages', kind: 'language' }, { id: 'cultures', label: 'Cultures', kind: 'culture' }, { id: 'species', label: 'Species', kind: 'species' },
 ]
-/** Ready-made questions about the living. Each is a filter, an order, or both. */
+/** Ready-made questions about people. Each is a filter, an order, or both. */
 const PRESETS: { id: string; label: string; flag?: number; sort?: Sort }[] = [
   { id: 'everyone', label: 'Everyone' }, { id: 'famous', label: 'Best known', sort: { by: 'fame', dir: -1 } }, { id: 'oldest', label: 'Oldest', sort: { by: 'age', dir: -1 } },
   { id: 'leaders', label: 'Leaders', flag: FLAG.leader }, { id: 'inventors', label: 'Inventors', flag: FLAG.inventor }, { id: 'soldiers', label: 'Soldiers', flag: FLAG.soldier },
   { id: 'clergy', label: 'Clergy', flag: FLAG.clergy }, { id: 'nobles', label: 'Nobles', flag: FLAG.noble }, { id: 'captives', label: 'Captives', flag: FLAG.captive }, { id: 'founders', label: 'First people', flag: FLAG.founder },
 ]
-
-interface Filters { q: string; state: State; preset: string; settlement: number; civ: number; work: number; tree: boolean; sort: Sort }
-const START: Record<Topic, Filters> = Object.fromEntries(TOPICS.map((t) => [t.id, {
-  q: '', state: t.id === 'languages' ? 'all' : 'living', preset: 'everyone', settlement: 0, civ: 0, work: -1, tree: t.id === 'languages',
-  sort: { by: t.id === 'people' ? 'fame' : 'size', dir: -1 },
-}])) as Record<Topic, Filters>
-/** Survives leaving the view, so coming back finds the same list at the same place. */
-const memory: { topic: Topic; filters: Record<Topic, Filters>; scroll: Partial<Record<Topic, number>> } = { topic: 'civs', filters: START, scroll: {} }
-
-/** Opens the directory at one topic, optionally limited to a settlement or civilization. */
-export function openDirectory(topic: Topic, limit: { settlement?: number; civ?: number } = {}): void {
-  memory.topic = topic
-  memory.filters = { ...memory.filters, [topic]: { ...START[topic], settlement: limit.settlement ?? 0, civ: limit.civ ?? 0 } }
-  delete memory.scroll[topic]
-  actions.open('peoples')
-}
 
 const year = (tick: number): string => Math.floor(tick / 4).toLocaleString('en')
 const NONE = <span aria-label="none">–</span>
@@ -167,6 +154,27 @@ function people(w: World, v: Survey, f: Filters): Listing<number> {
   return { rows: sorted(kept, columns, f.sort), total: v.living, columns, id: (r) => p.id[r]!, name: (r) => p.fullName(r), detail: (r) => `${Math.floor(age(r))}, ${work(r).toLowerCase()}, ${home(r)}` }
 }
 
+/** The same list for those who have died, from what the registry of the dead keeps about them. */
+export function pastPeople(w: World, v: Survey, f: Filters, dead: readonly DeadName[]): Listing<DeadName> {
+  const q = f.q.trim().toLowerCase()
+  const flag = PRESETS.find((x) => x.id === f.preset)?.flag ?? 0
+  const kept = dead.filter((d) => (!flag || d.flags & flag) && (!f.settlement || d.settlement === f.settlement) && (!f.civ || d.civ === f.civ) && (f.work < 0 || d.occupation === f.work) && (!q || d.name.toLowerCase().includes(q)))
+  const work = (d: DeadName): string => { const o = OCCUPATIONS[d.occupation] ?? 'none'; return o === 'none' ? 'None' : humanize(o) }
+  const home = (d: DeadName): string => v.settlementName(d.settlement), civ = (d: DeadName): string => v.civName(d.civ)
+  const age = (d: DeadName): number => (d.died - d.born) / 4
+  const columns: Column<DeadName>[] = [
+    nameColumn((d) => d.name),
+    { id: 'age', label: 'Lived', unit: 'years', track: '96px', from: 420, end: true, value: age, cell: (d) => Math.floor(age(d)) },
+    { id: 'died', label: 'Died in year', track: '96px', from: 480, end: true, value: (d) => d.died, cell: (d) => year(d.died) },
+    { id: 'work', label: 'Last work', track: '104px', from: 620, value: work, first: 1, cell: work },
+    { id: 'home', label: 'Lived in', track: 'minmax(110px, 1fr)', from: 760, value: home, first: 1, cell: home },
+    { id: 'civ', label: 'Civilization', track: 'minmax(110px, 1fr)', from: 1080, value: (d) => civ(d) || '￿', first: 1, cell: (d) => civ(d) || 'Independent' },
+    { id: 'children', label: 'Children', track: '76px', from: 900, end: true, value: (d) => d.children, cell: (d) => d.children || NONE },
+    { id: 'fame', label: 'Fame', track: '64px', end: true, value: (d) => d.fame, cell: (d) => d.fame.toFixed(1) },
+  ]
+  return { rows: sorted(kept, columns, f.sort), total: dead.length, columns, id: (d) => d.id, name: (d) => d.name, detail: (d) => `Died in year ${year(d.died)}, ${home(d)}` }
+}
+
 const BUILD: Record<Topic, (w: World, v: Survey, f: Filters) => unknown> = { civs, settlements, people, faiths, languages, cultures, species }
 const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
 
@@ -179,7 +187,7 @@ function account(w: World, v: Survey, topic: Topic): string {
     return `${now} exist today and ${past} have ended. ${free ? `${plural(free, 'settlement')} ${free === 1 ? 'belongs' : 'belong'} to no civilization.` : ''}`
   }
   if (topic === 'settlements') { const [now, past] = split(w.settlements.all(), (s) => s.endedTick); return `People live in ${plural(now, 'place')}. ${past ? `${past.toLocaleString('en')} more ${past === 1 ? 'was' : 'were'} abandoned or destroyed.` : ''}` }
-  if (topic === 'people') return `${plural(v.living, 'person is', 'people are')} alive in year ${year(w.tick)}. Fame of 1 means known at home, 10 or more known across the world.`
+  if (topic === 'people') return `${plural(v.living, 'person is', 'people are')} alive in year ${year(w.tick)}, and ${plural(w.ledger.deaths, 'person has', 'people have')} died since the beginning. Fame of 1 means known at home, 10 or more known across the world.`
   if (topic === 'faiths') { const [now, past] = split(w.religions.all(), (s) => s.endedTick); return `${now} ${now === 1 ? 'faith has' : 'faiths have'} followers today. ${past} ${past === 1 ? 'has' : 'have'} died out.` }
   if (topic === 'languages') { const [now, past] = split(w.languages.all(), (s) => s.endedTick); return `${now} ${now === 1 ? 'language is' : 'languages are'} spoken today. ${past} ${past === 1 ? 'has' : 'have'} fallen silent.` }
   if (topic === 'cultures') { const [now, past] = split(w.cultures.all(), (s) => s.endedTick); return `${plural(now, 'living culture')}, ${past} in the past.` }
@@ -201,12 +209,13 @@ export function PeoplesView() {
 function Directory({ world: w }: { world: World }) {
   const rev = useStore((s) => s.rev)
   const selection = useStore((s) => s.selection)
-  const [topic, setTopic] = useState(memory.topic)
-  const [all, setAll] = useState(memory.filters)
+  const { topic, filters: all } = useDirectory()
   const scroller = useRef<HTMLElement>(null)
   const f = all[topic]
   const v = useMemo(() => survey(w), [w, rev])
-  const list = useMemo(() => BUILD[topic](w, v, f) as Listing<unknown>, [w, v, topic, f])
+  const gone = topic === 'people' && f.state === 'past'
+  const dead = useDead(gone)
+  const list = useMemo(() => (gone ? pastPeople(w, v, f, dead.list) : BUILD[topic](w, v, f)) as Listing<unknown>, [w, v, topic, f, gone, dead.list])
   const counts: Record<Topic, number> = useMemo(() => {
     const living = <T,>(xs: readonly T[], end: (x: T) => number): number => xs.reduce((n, x) => n + (end(x) < 0 ? 1 : 0), 0)
     return {
@@ -215,10 +224,9 @@ function Directory({ world: w }: { world: World }) {
     }
   }, [w, v])
 
-  useEffect(() => { memory.topic = topic; memory.filters = all }, [topic, all])
-  useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = memory.scroll[topic] ?? 0 }, [topic])
+  useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = scrolled[topic] ?? 0 }, [topic])
   const set = (patch: Partial<Filters>): void => {
-    setAll((x) => ({ ...x, [topic]: { ...x[topic], ...patch } }))
+    setDirectory({ topic, filters: { ...all, [topic]: { ...f, ...patch } } })
     // A new list starts at its beginning; the filters stay in view.
     const s = scroller.current
     const top = s?.querySelector<HTMLElement>('.dir-table')
@@ -227,37 +235,44 @@ function Directory({ world: w }: { world: World }) {
   const meta = TOPICS.find((t) => t.id === topic)!
   const past = { settlements: 'Abandoned', species: 'Extinct' }[topic as string] ?? 'Past'
   const filtered = f.q || f.settlement || f.civ || f.work >= 0 || f.preset !== 'everyone' || f.state !== START[topic].state
-  const homes = useMemo(() => w.settlements.filter((s) => s.endedTick < 0).sort((a, b) => (a.name < b.name ? -1 : 1)), [w, rev])
-  const nations = useMemo(() => w.civs.filter((c) => c.endedTick < 0).sort((a, b) => (a.name < b.name ? -1 : 1)), [w, rev])
+  // The dead may have lived in places and under rulers that are gone as well.
+  const homes = useMemo(() => w.settlements.filter((s) => gone || s.endedTick < 0 || s.id === f.settlement).sort((a, b) => (a.name < b.name ? -1 : 1)), [w, rev, gone, f.settlement])
+  const nations = useMemo(() => w.civs.filter((c) => gone || c.endedTick < 0 || c.id === f.civ).sort((a, b) => (a.name < b.name ? -1 : 1)), [w, rev, gone, f.civ])
   const kinds = list.columns.filter((c) => c.value)
 
   return (
     <div className="dir-root"><div className="dir-frame">
       <nav className="dir-rail" aria-label="Directory">
         <ul>{TOPICS.map((t) => (
-          <li key={t.id}><button type="button" aria-current={t.id === topic ? 'page' : undefined} onClick={() => setTopic(t.id)}>{t.label}<small>{counts[t.id].toLocaleString('en')}</small></button></li>
+          <li key={t.id}><button type="button" aria-current={t.id === topic ? 'page' : undefined} onClick={() => setDirectory({ topic: t.id, filters: all })}>{t.label}<small>{counts[t.id].toLocaleString('en')}</small></button></li>
         ))}</ul>
       </nav>
-      <section aria-label={meta.label} className="dir-main" ref={scroller} onScroll={(e) => { memory.scroll[topic] = e.currentTarget.scrollTop }}>
+      <section aria-label={meta.label} className="dir-main" ref={scroller} onScroll={(e) => { scrolled[topic] = e.currentTarget.scrollTop }}>
         <header className="dir-top">
           <h1>{meta.label}</h1>
           <p>{account(w, v, topic)}</p>
           <div className="dir-filters">
             <Field label="Find by name"><input type="search" value={f.q} onChange={(e) => set({ q: e.target.value })} /></Field>
             {topic === 'people' && <>
-              <Field label="Lives in"><select value={f.settlement} onChange={(e) => set({ settlement: +e.target.value })}><option value={0}>Anywhere</option>{homes.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+              <Field label={gone ? 'Lived in' : 'Lives in'}><select value={f.settlement} onChange={(e) => set({ settlement: +e.target.value })}><option value={0}>Anywhere</option>{homes.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
               <Field label="Work"><select value={f.work} onChange={(e) => set({ work: +e.target.value })}><option value={-1}>Any</option>{OCCUPATIONS.map((o, i) => <option key={o} value={i}>{humanize(o)}</option>)}</select></Field>
             </>}
             {(topic === 'settlements' || topic === 'people') && nations.length > 0 && (
               <Field label="Civilization"><select value={f.civ} onChange={(e) => set({ civ: +e.target.value })}><option value={0}>Any</option>{topic === 'settlements' && <option value={-1}>Independent</option>}{nations.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
             )}
             <OrderField columns={kinds} sort={f.sort} onSort={(sort) => set({ sort })} />
+            {topic === 'people' && <Tabs<State> label="Time" value={gone ? 'past' : 'living'} tabs={[{ id: 'living', label: 'Living' }, { id: 'past', label: 'Past' }]} onChange={(state) => set({ state, sort: f.sort.by === 'status' || f.sort.by === 'died' ? START.people.sort : f.sort })} />}
             {topic === 'people'
               ? <Tabs label="People to show" value={f.preset} tabs={PRESETS} onChange={(id) => set({ preset: id, sort: PRESETS.find((x) => x.id === id)?.sort ?? f.sort })} />
               : <Tabs<State> label="Time" value={f.state} tabs={[{ id: 'living', label: topic === 'settlements' ? 'Inhabited' : 'Today' }, { id: 'past', label: past }, { id: 'all', label: 'All' }]} onChange={(state) => set({ state })} />}
             {topic !== 'people' && topic !== 'settlements' && <label className="dir-check"><input type="checkbox" checked={f.tree} onChange={(e) => set({ tree: e.target.checked })} />Group by descent</label>}
           </div>
-          <p className="dir-count" aria-live="polite">{list.rows.length === list.total ? plural(list.total, 'record') : `${list.rows.length.toLocaleString('en')} of ${plural(list.total, 'record')}`}</p>
+          <p className="dir-count" aria-live="polite">
+            <span>{list.rows.length === list.total ? plural(list.total, 'record') : `${list.rows.length.toLocaleString('en')} of ${plural(list.total, 'record')}`}</span>
+            {dead.busy && <span>Reading the names of the dead.</span>}
+            {dead.error && <span>The names of the dead could not all be read. {dead.error} <Button onClick={dead.read}>Try again</Button></span>}
+            {!dead.busy && !dead.error && dead.unread > 0 && <span>More of the dead are in {dead.unread} files. <Button onClick={dead.read}>Read them</Button></span>}
+          </p>
         </header>
         {list.rows.length > 0
           ? (
@@ -267,8 +282,8 @@ function Directory({ world: w }: { world: World }) {
               sort={f.sort} onSort={(sort) => set({ sort })} scroller={scroller} />
           )
           : list.total === 0
-            ? <Empty>{NOTHING[topic]}</Empty>
-            : <><Empty>Nothing matches these filters.</Empty>{filtered && <Button onClick={() => set({ ...START[topic], sort: f.sort, tree: f.tree })}>Clear filters</Button>}</>}
+            ? !dead.busy && <Empty>{gone ? 'Nobody on record has died yet.' : NOTHING[topic]}</Empty>
+            : <><Empty>Nothing matches these filters.</Empty>{filtered && <Button onClick={() => set({ ...START[topic], sort: f.sort, tree: f.tree, ...(gone && { state: 'past' }) })}>Clear filters</Button>}</>}
       </section>
     </div></div>
   )

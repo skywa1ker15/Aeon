@@ -23,8 +23,8 @@ const SEAM = 1
 export interface Surface {
   world: World
   layer: LayerView
-  /** Map ids limiting the view: none, one viewer, or two to compare. */
-  maps: number[]
+  /** Known cells limiting the view, as bit sets: none, one viewer, or two to compare. */
+  maps: Uint32Array[]
   tints: [Rgb, Rgb]
   hazards: boolean
   /** Highlighted category of the layer, 0 = none. */
@@ -106,7 +106,7 @@ export class GlMap {
       this.upload(UNITS.uColor, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, s.layer.colors, 4)
     }
     const info = new Uint32Array(g.count * 2)
-    const [a, b] = s.maps.map((id) => s.world.maps.get(id)?.cells)
+    const [a, b] = s.maps
     for (let c = 0; c < g.count; c++) {
       info[c * 2] = s.layer.category?.[c] ?? 0
       info[c * 2 + 1] = (p.water[c] === 0 ? 1 : 0) | (a && bitHas(a, c) ? 2 : 0) | (b && bitHas(b, c) ? 4 : 0)

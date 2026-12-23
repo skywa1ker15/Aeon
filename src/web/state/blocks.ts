@@ -133,3 +133,5 @@ export function survivingBlocks(old: WorldManifest, next: WorldManifest, restore
 
 export const megabytes = (bytes: number): string => (bytes < 950_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1e6).toFixed(1)} MB`)
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+/** The same as a sentence of its own. */
+export const reasonText = (e: unknown): string => `${errorText(e).replace(/\.$/, '')}.`

@@ -55,6 +55,8 @@ export function walk(dir: string, prefix = ''): { path: string; bytes: number }[
  */
 export class Transaction {
   readonly root: string
+  /** Called with a history file that cannot be read. It keeps the evidence and returns what may stand in for the content. While it is not set, such a file is an error. */
+  onDamage: ((rel: string, bytes: Buffer, reason: string) => unknown[]) | null = null
   private staged = new Map<string, Buffer>()
   private removed = new Set<string>()
   /** Sizes on disk, read once: nothing there changes before the commit. */

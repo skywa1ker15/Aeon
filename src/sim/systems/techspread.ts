@@ -5,6 +5,7 @@ import { bitHas } from '../core/bitset.ts'
 import { clamp01 } from '../core/dmath.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Civ, Relation, Settlement, SimContext, War, World } from '../types.ts'
+import { speechBarrier } from './language.ts'
 import { nounOf, TECH_DEFS } from './techdefs.ts'
 import type { TechDomain } from './techdefs.ts'
 import type { Arrival } from './techrecord.ts'
@@ -47,42 +48,43 @@ export function lookAround(ctx: SimContext, places: Settlement[]): Surroundings 
 }
 
 const LAND = MODS.indexOf('land_travel'), SEA = MODS.indexOf('sea_travel'), NEWS = MODS.indexOf('communication')
-const SPREAD = 0.14, MAX_LINKS = 8
+const SPREAD = 0.09, MAX_LINKS = 8
 /** 0 closed border .. 1 open: war, tension and distrust keep neighbours from learning from each other. */
 const welcome = (r: Relation | undefined): number => (!r ? 0.7 : r.atWar ? 0.12 : clamp01(0.75 + r.opinion / 250 - r.tension / 140))
-function speech(w: World, a: number, b: number): number {
-  if (a === b) return 1
-  return w.languages.get(a)?.familyId === w.languages.get(b)?.familyId ? 0.8 : 0.6
-}
 
 /** Places a settlement learns from, strongest first. */
 export function linksOf(ctx: SimContext, x: Surroundings, s: Settlement): { links: Link[]; nearestKm: number } {
   const { w } = ctx, R = w.planet.radiusKm, links: Link[] = []
   const reach = 240 * Math.sqrt(Math.max(0.5, s.mods[LAND])) + 200 * Math.max(0, s.mods[SEA] - 1)
-  const partners = x.routes.get(s.id)
+  const partners = x.routes.get(s.id) ?? []
   const civ = s.civId ? w.civs.get(s.civId) : undefined
   let nearest = Infinity
   for (const o of x.places) {
     if (o === s) continue
     const km = R * Math.sqrt(chord2(w, s.cell, o.cell))
     if (km < nearest) nearest = km
+    // The strongest tie counts; between equals the first one named here.
     let strength = 0, via: Via = 'neighbour'
-    const offer = (v: number, how: Via): void => { if (v > strength) { strength = v; via = how } }
-    if (civ && o.civId === civ.id) offer((civ.capitalId === o.id ? 0.8 : 0.55) / (1 + km / 700), 'realm')
+    if (civ && o.civId === civ.id) { strength = (civ.capitalId === o.id ? 0.8 : 0.55) / (1 + km / 700); via = 'realm' }
     else {
-      const rel = civ && o.civId ? x.relation(civ.id, o.civId) : undefined
-      if (km < reach) offer((o.cultureId === s.cultureId ? 0.4 : 0.28) * (1 - km / reach) * welcome(rel), 'neighbour')
-      if (s.occupierId && s.occupierId === o.civId || o.occupierId && o.occupierId === s.civId) offer(0.45, 'occupation')
-      if (civ && civ.capitalId === s.id && o.civId && w.civs.get(o.civId)?.capitalId === o.id
-        && w.treaties.find((t) => t.kind === 'alliance' && t.endedTick < 0 && t.members.includes(civ.id) && t.members.includes(o.civId))) offer(0.4, 'alliance')
+      if (km < reach) strength = Math.max(0, (o.cultureId === s.cultureId ? 0.4 : 0.28) * (1 - km / reach) * welcome(civ && o.civId ? x.relation(civ.id, o.civId) : undefined))
+      if (strength < 0.45 && (s.occupierId && s.occupierId === o.civId || o.occupierId && o.occupierId === s.civId)) { strength = 0.45; via = 'occupation' }
+      if (strength < 0.4 && civ && civ.capitalId === s.id && o.civId && w.civs.get(o.civId)?.capitalId === o.id
+        && w.treaties.find((t) => t.kind === 'alliance' && t.endedTick < 0 && t.members.includes(civ.id) && t.members.includes(o.civId))) { strength = 0.4; via = 'alliance' }
     }
-    const route = partners?.find((r) => r.to === o.id)
-    if (route) offer(route.strength, 'trade')
+    for (const r of partners) if (r.to === o.id) { if (r.strength > strength) { strength = r.strength; via = 'trade' } break }
     if (strength > 0.01) links.push({ to: o, strength, km, via })
   }
   links.sort((a, b) => b.strength - a.strength || a.to.id - b.to.id)
   if (links.length > MAX_LINKS) links.length = MAX_LINKS
   return { links, nearestKm: nearest }
+}
+
+/** People who share what they know with this place: its realm or its own residents, and half of those it is in touch with beyond. */
+export function societyOf(s: Settlement, civ: Civ | undefined, links: readonly Link[]): number {
+  let n = civ ? Math.max(civ.population, s.population) : s.population
+  for (const l of links) if (!civ || l.to.civId !== civ.id) n += 0.5 * l.to.population
+  return n
 }
 
 function tell(w: World, s: Settlement, l: Link, noun: string): Arrival {
@@ -105,7 +107,7 @@ export function exchange(ctx: SimContext, x: Surroundings, s: Settlement, links:
   for (const { law } of laws) open *= law === 'free_trade' ? 1.15 : law === 'censorship' ? 0.7 : law === 'protectionism' ? 0.85 : 1
   const news = Math.sqrt(Math.max(1, s.mods[NEWS]))
   for (const l of links) {
-    const pace = SPREAD * l.strength * open * news * speech(w, s.languageId, l.to.languageId)
+    const pace = SPREAD * l.strength * open * news * (1 - 0.4 * speechBarrier(w, s, l.to))
     for (let i = 0; i < TECH_WORDS; i++) {
       around[i] |= l.to.known[i]
       let offered = (can[i] & l.to.known[i] & ~s.known[i]) >>> 0

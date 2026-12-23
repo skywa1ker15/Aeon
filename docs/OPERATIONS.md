@@ -5,7 +5,8 @@ something has gone wrong.
 
 ## Where to look
 
-- **The website**, under **Worlds**: snapshots, the runs of this world, and how much storage it uses.
+- **The website**, under **Worlds**: snapshots, the runs of this world, failed ones included, and how much
+  storage it uses.
 - **Actions, Advance the world:** every run, with a summary of the years, events, births, deaths, time and
   storage.
 - **Issues:** when a run has failed for good, one issue labelled `aeon-failure` says so. It is rewritten while
@@ -27,8 +28,9 @@ world:
 
 **To change the pace,** send the god command **Change the pace of time** (see [GOD_MODE.md](GOD_MODE.md)).
 
-**To add years once,** run **Advance the world** by hand and fill in **Years**. They come on top of the normal
-pace. Without a number, a run by hand only adds the time that has passed since the last one.
+**To add years once,** run **Advance the world** by hand and fill in **Years**, at most 400. They come on top of
+the normal pace and are listed among your interventions. Without a number, a run by hand only adds the time that
+has passed since the last one. Only the owner and `AEON_ADMINS` can do this.
 
 **The pace follows the clock, not the number of runs.** If GitHub starts a run late or skips one, the next run
 simulates the missing years. One run adds at most 400 years and computes for at most 15 minutes. What does not
@@ -53,20 +55,29 @@ If all three attempts fail, look at the issue or at the last lines of the run:
 |---|---|
 | `Could not reach the data branch` | GitHub had a problem. The next run will most likely work |
 | `Push 5 did not go through` | The same, or saving is not allowed. Check step 3 of [DEPLOYMENT.md](DEPLOYMENT.md) and that no protection rule covers `world-data` |
-| `The world failed its consistency check` | An error in the simulation. The message names it. It may repeat, because the same years are simulated the same way each time. See below |
+| `The world failed its consistency check` | An error in the simulation that the runner could not get past. The message names it. See below |
+| `was stopped because it did not finish within 25m` | The simulation hangs or has become far too slow. The run log shows how long earlier runs took |
 | `was saved by engine ... but this engine reads schemas up to ...` | The code on `main` is older than the world. Bring back the newer code |
 | `Cannot find module`, or an error with file names and line numbers | A mistake in the code. Undo the last change on `main`, or fix it |
 | Only **Website** failed | The world is fine. Check that Pages is on (**Settings, Pages**, source **GitHub Actions**) and run the **Website** workflow |
 
-**If the simulation fails at the same point every time,** the error has to be fixed in the code. Until then
-you can send a god command that changes something in the world, so that events take another course. That may
-avoid the error, but it is not certain to.
+**If the simulation itself fails,** trying again would not help, because the same years are always simulated the
+same way. So the runner goes back to the last season that was sound and lets chance take another course from
+there. If that fails too, it starts the new course further back. The run then goes on. A warning in the run and a
+line in the run log on the website say which year it was and what went wrong, so that the error can be fixed in
+the code. The new course is saved with the world, which therefore still replays exactly.
+
+When no other course helps, the world is saved just before that season, and the next runs fail. Then the code has
+to be fixed. Until that is done you can send a god command that changes something in the world.
 
 GitHub also sends an email about failed scheduled runs, by default to the person who last changed the
 schedule.
 
-Failed attempts are listed on the Actions page and in the issue. They do not appear among the runs on the
-website, because nothing is saved from them.
+A run that failed in all attempts is added to the run log on the website, with the reason. Nothing else is saved
+from it. When only the first or second attempt failed, the run that worked mentions it. If GitHub could not be
+reached at all, the failure is only on the Actions page and in the issue.
+
+A run that you cancel yourself is not reported as a failure.
 
 ## Going back in time
 
@@ -120,7 +131,9 @@ node src/runner/cli.ts export --data ../aeon-backup --out my-world.aeon.gz
 ```
 
 The website can export the open world too (**Worlds, Private worlds, Export the open world**). That file holds
-the complete world, but only the part of its history that the page had loaded.
+the complete world with its whole recorded history and the records of its dead; what the page has not read yet
+is loaded first. Files that cannot be loaded are named, with a button to try again. A history too long for one
+file in a browser loses its oldest records, which are named too; the command above has no such limit.
 
 **To restore a clone** into a repository that has lost its data, or whose data you want to replace:
 
@@ -163,16 +176,33 @@ of each run. To condense at once, in a clone of the data: `node src/runner/cli.t
 ../aeon-backup`, then commit and push.
 
 The `world-data` branch gets one commit per run. After about 60 commits the workflow replaces them with a
-single one that has the same files. GitHub removes the old versions from its servers when it sees fit, so the
-size shown for the repository may lag behind.
+single one that has the same files.
+
+## When the repository grows too large
+
+The size of the world's data and the size of the repository are different things. Every run saves a newly packed
+world, between 1 and 6 MB depending on the number of people. The old versions leave the branch, but GitHub
+normally keeps them on its servers. A repository can therefore grow by 5 to 17 GB a year, while GitHub recommends
+staying below 10 GB.
+
+Every run shows the present size in its summary. From 5 GB on it adds a warning, and from 8 GB on it opens an
+issue labelled `aeon-storage`, which closes itself when there is room again. The world keeps running meanwhile.
+There are two ways to make room:
+
+- Ask [GitHub Support](https://support.github.com) to run garbage collection on the repository. Nothing else
+  changes.
+- Move to a new repository. Clone the data and put it into the empty repository, both as shown under
+  [Backups](#backups); only the newest version of each file goes along. After that push the code to `main` and
+  set the repository up as described in [DEPLOYMENT.md](DEPLOYMENT.md). The order matters: a push of the code to
+  a repository without data creates a new world.
 
 ## Starting over
 
 To begin a new world and keep the old one, use the god commands **Create a world** and **Choose the active
 world**. Only the active world advances.
 
-To erase everything, delete the `world-data` branch (**Code, Branches**). The next run creates a new random
-world. This cannot be undone, so make a backup first.
+To erase everything, delete the `world-data` branch (**Code, Branches**). The next run, or the next push to
+`main`, creates a new random world. This cannot be undone, so make a backup first.
 
 ## The 60-day rule
 

@@ -1,5 +1,6 @@
 /** Rows of the event feed: filtering, year groups, offsets. Pure, no DOM. */
 import type { HistoricalEvent, World } from '../../../sim/types.ts'
+import type { Selection } from '../../state/store.ts'
 import { familyOf } from './kinds.tsx'
 import type { EventFamily } from './kinds.tsx'
 
@@ -28,8 +29,11 @@ export function coverageStart(events: HistoricalEvent[]): number {
   return i
 }
 
-/** Newest first, a heading per year. The gap row appears only when lesser events may be missing below it. */
-export function feedRows(events: HistoricalEvent[], family: EventFamily | 'all', least: number): FeedRow[] {
+/** Whether an event names a person, settlement or civilization. */
+export const names = (e: HistoricalEvent, who: Selection): boolean => (who.kind === 'person' ? e.people : who.kind === 'settlement' ? e.settlements : who.kind === 'civ' ? e.civs : []).includes(who.id)
+
+/** Newest first, a heading per year; `about` limits the list to events that name someone. The gap row appears only when lesser events may be missing below it. */
+export function feedRows(events: HistoricalEvent[], family: EventFamily | 'all', least: number, about: Selection | null = null): FeedRow[] {
   const rows: FeedRow[] = []
   const start = coverageStart(events)
   const partial = least < 3 && events.length > 0 && events[start]!.id > 1
@@ -37,7 +41,7 @@ export function feedRows(events: HistoricalEvent[], family: EventFamily | 'all',
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!
     if (partial && i === start - 1) rows.push({ kind: 'gap', key: 'gap', beforeTick: events[start]!.tick })
-    if (e.importance < least || (family !== 'all' && familyOf(e.type) !== family)) continue
+    if (e.importance < least || (family !== 'all' && familyOf(e.type) !== family) || (about && !names(e, about))) continue
     const y = Math.floor(e.tick / 4)
     if (y !== year) { year = y; rows.push({ kind: 'year', key: `y${y}`, year: y }) }
     rows.push({ kind: 'event', key: `e${e.id}`, event: e })

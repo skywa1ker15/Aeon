@@ -1,6 +1,7 @@
 /** The weather record: what each region is used to, so that a hazard can be judged against its own normal. */
 import { isLand } from '../../core/geo.ts'
 import type { ClimateState, Planet, World } from '../../types.ts'
+import { runoff } from '../../worldgen/hydrology.ts'
 
 type WeatherRecord = NonNullable<ClimateState['record']>
 export interface Weather {
@@ -17,7 +18,7 @@ export const WARM_UP = 20
 
 const blank = (n: number): WeatherRecord => ({
   seasons: 0, rain: new Float32Array(n * 4), temp: new Float32Array(n * 4), lastRain: new Float32Array(n * 4),
-  lastTemp: new Float32Array(n), tempSpread: new Float32Array(n).fill(0.8), snow: new Float32Array(n), dry: new Uint8Array(n), sites: new Int32Array(n * SAMPLES).fill(-1),
+  lastTemp: new Float32Array(n), tempSpread: new Float32Array(n).fill(0.8), snow: new Float32Array(n), dry: new Uint8Array(n), flow: new Float32Array(n).fill(1), sites: new Int32Array(n * SAMPLES).fill(-1),
 })
 function chooseSites(p: Planet, sites: Int32Array): void {
   for (const { index, cells, marine } of p.regions) {
@@ -59,7 +60,60 @@ export function observe(w: World): Weather {
     else if (matters) dry[r] = 0
   }
   rec.seasons++
+  // Twice a year is enough for a mean over four seasons.
+  if (rec.seasons >= 4 && (rec.seasons & 1) === 0) measureRivers(w, rec)
   return { record: rec, season, melt }
+}
+
+/** Puts this season's rain in some regions on record again, after a hazard has changed it. */
+export function recordRain(w: World, regions: Iterable<number>): void {
+  const rec = w.climate.record, { rain } = w.planet
+  if (!rec) return
+  for (const r of regions) {
+    const at = r * SAMPLES, { sites } = rec
+    if (sites[at]! >= 0) rec.lastRain[r * 4 + (w.tick % 4)] = (rain[sites[at]!]! + rain[sites[at + 1]!]! + rain[sites[at + 2]!]!) / SAMPLES
+  }
+}
+
+/** Most that a wet year swells a river. */
+const MOST_FLOW = 3
+/**
+ * How much water rivers carry against the discharge worldgen routed for them: what ran off the region and its neighbours over
+ * the last year, over what runs off in a year of natural normals. Counting the neighbours lets a river cross dry country on
+ * the rain of wetter land, and weather is alike over hundreds of kilometres, so they stand for its basin.
+ */
+function measureRivers(w: World, rec: WeatherRecord): void {
+  const p = w.planet, n = p.regions.length, { sites, lastRain, temp } = rec
+  const flow = (rec.flow ??= new Float32Array(n).fill(1)), now = new Float32Array(n), usual = new Float32Array(n)
+  // Weather set by the owner sits inside the normals of its cells, but the rivers were routed without it.
+  let set: Map<number, [rain: number, temp: number]> | undefined
+  for (const x of w.climate.imposed ?? []) for (let i = 0; i < x.cells.length; i++) {
+    const c = x.cells[i]!, sum = (set ??= new Map()).get(c)
+    set.set(c, [(sum?.[0] ?? 0) + x.rainAdded[i]!, (sum?.[1] ?? 0) + x.tempAdded[i]!])
+  }
+  let shed = 0, natural = 0
+  for (let r = 0; r < n; r++) {
+    if (sites[r * SAMPLES]! < 0) continue
+    let rain = 0, mean = 0
+    for (let k = 0; k < SAMPLES; k++) {
+      const c = sites[r * SAMPLES + k]!, added = set?.get(c)
+      rain += p.precip[c]! - (added?.[0] ?? 0)
+      mean += p.tempMean[c]! - (added?.[1] ?? 0)
+    }
+    const at = r * 4, cells = p.regions[r]!.cells.length
+    usual[r] = runoff(rain / SAMPLES, mean / (SAMPLES * 100)) * cells
+    now[r] = runoff(lastRain[at]! + lastRain[at + 1]! + lastRain[at + 2]! + lastRain[at + 3]!, (temp[at]! + temp[at + 1]! + temp[at + 2]! + temp[at + 3]!) / 4) * cells
+    shed += now[r]!
+    natural += usual[r]!
+  }
+  for (let r = 0; r < n; r++) {
+    if (sites[r * SAMPLES]! < 0) continue
+    let got = now[r]!, normal = usual[r]!
+    for (const o of p.regions[r]!.neighbors) { got += now[o]!; normal += usual[o]! }
+    // Where all rain normally dries up again, rivers only pass through: they fare like the rivers of the whole planet.
+    if (normal <= 0) { got = shed; normal = natural }
+    flow[r] = normal > 0 ? Math.min(MOST_FLOW, got / normal) : 1
+  }
 }
 
 /** Share of the normal rain that did not fall over the last `seasons` (up to 4). Negative after a wet spell. */

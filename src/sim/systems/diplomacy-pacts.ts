@@ -64,7 +64,8 @@ export function worth(ctx: SimContext, sv: Survey, me: Civ, other: Civ, rel: Rel
       return 0.05 + 0.8 * threat + rel.tension / 300 + 0.25 * me.warWeariness + 0.25 * (m.caution - 0.5) + Math.min(0, rel.opinion + 30) / 150 - 0.6 * greed
     case 'border':
       if (f.border < 2 || rel.tension < 18) return 0
-      return 0.08 + rel.tension / 190 + 0.35 * (m.cooperation - 0.5) + 0.3 * threat + rel.opinion / 260 - 0.7 * greed - 0.15 * Math.max(0, 1 - sv.food.get(me.id)!)
+      // Hungry people do not swear to stay off the land next door.
+      return 0.08 + rel.tension / 190 + 0.35 * (m.cooperation - 0.5) + 0.3 * threat + rel.opinion / 260 - 0.7 * greed - 0.6 * Math.max(0, 1 - sv.food.get(me.id)!)
     case 'alliance': {
       if (rel.opinion < -8 || rel.rivalry || me.overlordId || other.overlordId) return 0
       const danger = commonThreat(ctx, sv, me, other)

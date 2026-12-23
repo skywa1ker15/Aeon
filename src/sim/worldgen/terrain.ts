@@ -7,14 +7,16 @@ import type { PhysicalRules, Planet } from '../types.ts'
 import { placeDeposits } from './deposits.ts'
 import { erode } from './erosion.ts'
 import { ascending, blur, chord, components, quantile, spread } from './fields.ts'
+import { maxLakeCells } from './hydro/shared.ts'
+import { basinsOf } from './hydro/water.ts'
 import { Noise } from './noise.ts'
 import { makePlates, randomDirection, strength, traceBorders, type Plates } from './tectonics.ts'
 
 export const MIN_ELEVATION = -9000
 export const MAX_ELEVATION = 7500
-/** Coastline drafts to try, and how many of them to build in full. */
+/** Coastline drafts to try, how many of them to build in full, and how many while none has an enclosed sea. */
 const DRAFTS = 12
-const BUILDS = 3
+const BUILDS = 3, BUILDS_FOR_A_SEA = 6
 
 /** What the crust is made of and has been through. Every array is 0..1 per cell. Drives rocks and ore. */
 export interface Geology {
@@ -57,16 +59,18 @@ export function generateTerrain(gridLevel: number, rng: Rng, rules: PhysicalRule
 
   // Some rolls give one supercontinent or a drowned world. Bad coastlines are dropped before the costly relief is built
   // on them; if every draft is bad, the least bad one is used.
-  let relief: Relief | undefined, spare: Outline | undefined, best = -1, builds = 0
+  let relief: Relief | undefined, spare: Outline | undefined, best = -1, builds = 0, hasSea = false
   const build = (o: Outline): void => {
     const r = shapeCrust(g, o, landShare, rules)
     erode(g, r.height, quantile(r.height, 1 - landShare), spacingKm)
     const sea = quantile(r.height, 1 - landShare)
-    const score = geographyScore(g, (c) => r.height[c]! > sea, 8)
-    if (score > best) { best = score; relief = r }
+    // Waters shut in by land teach sailors before the open ocean does, so a coastline without any counts for less.
+    const enclosed = basinsOf(g, (c) => r.height[c]! <= sea).some((b) => !b.ocean && b.cells.length > maxLakeCells(g))
+    const score = geographyScore(g, (c) => r.height[c]! > sea, 8) - (enclosed ? 0 : 0.25)
+    if (score > best) { best = score; relief = r; hasSea = enclosed }
     builds++
   }
-  for (let i = 0; i < DRAFTS && builds < BUILDS && best < 1; i++) {
+  for (let i = 0; i < DRAFTS && builds < (hasSea ? BUILDS : BUILDS_FOR_A_SEA) && best < 1; i++) {
     const o = drawOutline(g, rng.fork(`draft ${i}`), landShare)
     if (o.score === 1) build(o)
     else if (!spare || o.score > spare.score) spare = o

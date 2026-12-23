@@ -1,15 +1,17 @@
 /**
  * Natural hazards. Each region is judged against its own weather record, faults and fuel; when conditions are
  * dangerous enough a hazard may start. `disasters/impact.strike` then applies real losses and records the event.
- * Settled regions are looked at every season, empty ones in rotation with the rate scaled up to match.
+ * Settled regions are looked at every season, empty ones in rotation with the rate scaled up to match. Weather that breaks out
+ * in empty country stays there, because every settled region is judged by its own weather each season.
  */
-import type { HazardKind } from '../constants.ts'
+import { HAZARD_KINDS, type HazardKind } from '../constants.ts'
 import { clamp, rateToChance } from '../core/dmath.ts'
+import { isLand } from '../core/geo.ts'
 import type { Rng } from '../core/rng.ts'
-import type { Hazard, Settlement, SimContext, System } from '../types.ts'
+import type { Hazard, Settlement, SimContext, System, World } from '../types.ts'
 import {
   droughtSeverity, parch, startDrought, startExtreme, startFlood, startHurricane, startStorm, startWildfire, swelter,
-  watchDrought, watchFlood, watchHurricane, watchStorm, watchTemperature, watchWildfire, type Origin,
+  watchDrought, watchFlood, watchHurricane, watchStorm, watchTemperature, watchWildfire, type Origin, type Reach,
 } from './disasters/climate.ts'
 import { aftershock, ashfall, enrichAsh, eruptAfterUnrest, isUnrest, startEarthquake, startEruption, startTsunami, watchEarthquake, watchVolcanoes } from './disasters/earth.ts'
 import { burden, cull, KINDS, townsIn, wear } from './disasters/impact.ts'
@@ -106,30 +108,52 @@ function townsByRegion(ctx: SimContext): Map<number, Settlement[]> {
   return out
 }
 
-function watchTowns(ctx: SimContext, wx: Weather, region: number, towns: readonly Settlement[], busy: ReadonlySet<string>, rate: number, rng: Rng): void {
-  const main = towns[0]!
-  if (!busy.has(`drought ${region}`)) watchDrought(ctx, wx, region, main.cell, rate, rng)
-  watchFlood(ctx, wx, region, towns.map((s) => s.cell), rate, rng)
-  watchTemperature(ctx, wx, region, main.cell, rate, rng)
-  watchStorm(ctx, wx, region, main.cell, rate, rng)
-  if (!busy.has(`locusts ${region}`) && !busy.has(`blight ${region}`)) watchPests(ctx, wx, region, main, rate, rng)
+/** Kinds that cover whole country. A region gets one of a kind at a time, wherever it broke out, or the same weather would strike and be told twice. */
+const BROAD: readonly HazardKind[] = ['drought', 'flood', 'storm', 'heatwave', 'coldwave', 'locusts', 'blight']
+/** Which kinds each region is under: one bit per kind. */
+type Busy = Uint16Array
+const bits = (...kinds: readonly HazardKind[]): number => kinds.reduce((m, k) => m | (1 << HAZARD_KINDS.indexOf(k)), 0)
+const BIT = Object.fromEntries(HAZARD_KINDS.map((k) => [k, bits(k)])) as Record<HazardKind, number>
+const TEMPERATURE = bits('heatwave', 'coldwave'), PESTS = bits('locusts', 'blight')
+
+/** Marks the regions a hazard holds: the settled ones where it reaches people, and the empty ones it covers. */
+function claim(w: World, busy: Busy, settled: ReadonlyMap<number, unknown>, h: Hazard): void {
+  if (!BROAD.includes(h.kind)) return
+  const { region } = w.planet, bit = BIT[h.kind]
+  busy[region[h.cell]!]! |= bit
+  for (const t of townsIn(w, h.cells)) busy[region[t.s.cell]!]! |= bit
+  // Regions have dozens of cells, so every eighth one finds them.
+  for (let i = 0; i < h.cells.length; i += 8) { const r = region[h.cells[i]!]!; if (!settled.has(r)) busy[r]! |= bit }
+}
+
+/** The regions among `open` that no hazard of these kinds holds yet. */
+const free = (busy: Busy, kinds: number, open: Reach): Reach => (r) => !(busy[r]! & kinds) && open(r)
+
+/** What the season's weather may set off in a region. `at` is the cell it is judged by, `banks` gives the cells a flood could start from. */
+function watchWeather(ctx: SimContext, wx: Weather, region: number, at: number, banks: () => readonly number[], busy: Busy, rate: number, rng: Rng, open: Reach): void {
+  const held = busy[region]!
+  if (!(held & BIT.drought)) watchDrought(ctx, wx, region, at, rate, rng, free(busy, BIT.drought, open))
+  if (!(held & BIT.flood)) watchFlood(ctx, wx, region, banks, rate, rng, free(busy, BIT.flood, open))
+  if (!(held & TEMPERATURE)) watchTemperature(ctx, wx, region, at, rate, rng, free(busy, TEMPERATURE, open))
+  if (!(held & BIT.storm)) watchStorm(ctx, wx, region, at, rate, rng, free(busy, BIT.storm, open))
 }
 
 function run(ctx: SimContext): void {
   const { w, tick } = ctx, p = w.planet
   const wx = observe(w)
-  const busy = new Set<string>()
+  const settled = townsByRegion(ctx)
+  const busy: Busy = new Uint16Array(p.regions.length)
   // Rising severity, so the worst hazard is the last to claim a settlement's hardship.
   for (const h of [...w.hazards.all()].sort((a, b) => a.severity - b.severity || a.id - b.id)) {
     carry(ctx, h, wx)
-    if (!w.hazards.has(h.id)) continue
-    busy.add(`${h.kind} ${p.region[h.cell]!}`)
-    if (KINDS[h.kind].wide) for (const t of townsIn(w, h.cells)) busy.add(`${h.kind} ${p.region[t.s.cell]!}`)
+    // The water of an earlier flood is gone; only its damage lasts.
+    if (w.hazards.has(h.id) && (h.kind !== 'flood' || h.startTick === tick)) claim(w, busy, settled, h)
   }
   const hazards = w.config.rates.hazards
   if (hazards <= 0) return
   const rng = ctx.rng('disasters')
-  const settled = townsByRegion(ctx)
+  let next = w.hazards.nextId
+  const claimNew = (): void => { for (; next < w.hazards.nextId; next++) { const h = w.hazards.get(next); if (h) claim(w, busy, settled, h) } }
   const known = wx.record.seasons >= WARM_UP
   watchVolcanoes(ctx, rng, hazards)
   for (const [r, towns] of settled) {
@@ -138,16 +162,27 @@ function run(ctx: SimContext): void {
     for (const s of towns) settlers += s.population
     watchEarthquake(ctx, cells, rate, rng)
     watchWildfire(ctx, cells, settlers, rate, rng)
-    if (known) watchTowns(ctx, wx, r, towns, busy, rate, rng)
+    if (known) {
+      watchWeather(ctx, wx, r, towns[0]!.cell, () => towns.map((s) => s.cell), busy, rate, rng, () => true)
+      if (!(busy[r]! & PESTS)) watchPests(ctx, wx, r, towns[0]!, rate, rng, free(busy, PESTS, () => true))
+    }
+    claimNew()
   }
   // One look at an empty region stands for the seasons it is passed over.
   const rate = hazards * ctx.dt * ROTATION
+  const empty: Reach = (r) => !settled.has(r)
   for (let r = tick % ROTATION; r < p.regions.length; r += ROTATION) {
     const { cells, marine } = p.regions[r]!
     if (cells.length === 0 || settled.has(r)) continue
     watchEarthquake(ctx, cells, rate, rng)
     if (marine) watchHurricane(ctx, cells, rate, rng)
-    else watchWildfire(ctx, cells, 0, rate, rng)
+    else {
+      watchWildfire(ctx, cells, 0, rate, rng)
+      // Judged at the middle of the region and at its largest river.
+      const middle = cells[cells.length >> 1]!
+      if (known && isLand(p, middle)) watchWeather(ctx, wx, r, middle, () => [cells.reduce((a, c) => (p.river[c]! > p.river[a]! ? c : a))], busy, rate, rng, empty)
+    }
+    claimNew()
   }
 }
 

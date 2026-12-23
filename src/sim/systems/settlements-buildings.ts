@@ -7,9 +7,11 @@ import { MAX_NEIGHBORS } from '../core/grid.ts'
 import type { Rng } from '../core/rng.ts'
 import type { Civ, Settlement, SimContext, World } from '../types.ts'
 import { addStock, takeStock } from './economy.ts'
+import { riverShare } from './environment-weather.ts'
+import { knowsDeposit, mapOf } from './exploration.ts'
 import { templesWanted } from './religion.ts'
 import { people } from './settlements-records.ts'
-import { atWar, has } from './settlements-sites.ts'
+import { has } from './settlements-sites.ts'
 import { refreshMods } from './technology.ts'
 
 const at = <T extends string>(names: readonly T[], name: T): number => names.indexOf(name)
@@ -58,9 +60,9 @@ const isCapital = (x: Site): boolean => x.civ?.capitalId === x.s.id
 const DUG: ReadonlySet<string> = new Set(DEPOSIT_KINDS.filter((k) => k !== 'stone' && k !== 'clay' && k !== 'flint'))
 const oreNear = (x: Site): boolean => (x.ore ??= findOre(x))
 const findOre = (x: Site): boolean => {
-  const { grid } = x.w.planet
+  const { grid } = x.w.planet, mapId = mapOf(x.w, x.s)
   for (const d of x.w.planet.deposits) {
-    if (!d.discovered || d.remaining <= 0 || !DUG.has(d.kind)) continue
+    if (d.remaining <= 0 || !DUG.has(d.kind) || !knowsDeposit(x.w, mapId, d.id)) continue
     if (d.cell === x.s.cell) return true
     for (let k = 0; k < MAX_NEIGHBORS; k++) if (grid.neighbors[x.s.cell * MAX_NEIGHBORS + k] === d.cell) return true
   }
@@ -244,7 +246,7 @@ function buildHomes(ctx: SimContext, s: Settlement, work: number, begin: boolean
 const threatened = (w: World, s: Settlement): boolean => {
   if (s.besiegedBy) return true
   if (!s.civId) return false
-  for (const c of w.civs) if (c.endedTick < 0 && atWar(w, s.civId, c.id)) return true
+  for (const x of w.wars) if (x.endTick < 0 && (x.attackers.includes(s.civId) || x.defenders.includes(s.civId))) return true
   return false
 }
 
@@ -310,9 +312,10 @@ export function decay(ctx: SimContext, s: Settlement, rng: Rng): void {
 /** Fresh water within reach per person's need: rivers, lakes, wells, aqueducts and this season's ground moisture. */
 export function waterSecurity(w: World, s: Settlement): number {
   const p = w.planet
-  const river = p.river[s.cell]!
+  const river = p.river[s.cell]!, share = riverShare(w, s.cell), flow = river * share
   const springs = clamp01(p.moisture[s.cell]! * 2.2) * 220
   const wells = s.buildings[B.well]! * 90 * (0.4 + 0.6 * clamp01(p.moisture[s.cell]! * 3)) + s.buildings[B.aqueduct]! * 1200
-  const open = river > 0.5 ? 200 + 300 * Math.min(20, river) : hasFreshWater(p, s.cell) ? 3000 : 0
+  // A stream fails people as soon as it runs low. A lake evens out dry years, but not the loss of most of its rivers.
+  const open = river > 0.5 ? 200 * Math.min(1, 2 * flow) + 300 * Math.min(20, flow) : hasFreshWater(p, s.cell) ? 3000 * Math.min(1, 2 * share) : 0
   return clamp((springs + wells + open) / Math.max(10, s.population), 0.05, 2)
 }

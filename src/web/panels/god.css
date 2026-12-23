@@ -76,6 +76,7 @@
 .gw-form > .gw-about { margin-top: calc(var(--s3) * -1) }
 .gw-check-line { color: var(--text-3); font-size: var(--t-small) }
 .gw-check-line[data-bad] { color: var(--bad) }
+.gw-check-line[data-doubt] { color: var(--sun) }
 .gw-desk > section { display: grid; gap: var(--s3) }
 .gw-desk > section + section { margin-top: var(--s5); padding-top: var(--s5); border-top: 1px solid var(--line) }
 .gw-desk .gw-title { margin: 0 }
@@ -86,7 +87,7 @@
 .gw-list > li[data-editing]::before { color: var(--sun) }
 .gw-list strong, .gw-results strong, .gw-record strong, .gw-changed strong, .gw-saves strong, .gw-table strong { font-weight: 560 }
 .gw-list p { color: var(--text-2); font-size: var(--t-small); overflow-wrap: anywhere }
-.gw-list .gw-warn { color: var(--sun) }
+.gw-list :is(.gw-warn, .gw-doubt) { color: var(--sun) }
 .gw-list .gw-bad { color: var(--bad) }
 .gw-tools { display: flex; flex-wrap: wrap; gap: var(--s4); padding-top: 2px }
 .gw-tools button { appearance: none; border: 0; background: none; color: var(--text-3); font: inherit; font-size: var(--t-small); padding: 4px 0; cursor: pointer }
@@ -104,6 +105,8 @@
 .gw-record > ol > li { display: grid; gap: var(--s1) var(--s5); padding: var(--s4) 0; border-top: 1px solid var(--line) }
 .gw-record li > div { display: grid; gap: 2px; justify-items: start; max-width: 76ch }
 .gw-when { color: var(--text-3) }
+.gw-when small { display: block; font-size: var(--t-small) }
+.gw-record li[data-undone] strong { text-decoration: line-through; text-decoration-color: var(--text-3) }
 .gw-rules { display: grid; gap: var(--s6) }
 .gw-rules > section + section { padding-top: var(--s5); border-top: 1px solid var(--line) }
 .gw-rules small { font-size: var(--t-small); color: var(--text-3); font-weight: 400 }

@@ -7,6 +7,7 @@ import { cellsWithin } from '../../core/grid.ts'
 import type { Rng } from '../../core/rng.ts'
 import type { Hazard, Planet, Settlement, SimContext, World } from '../../types.ts'
 import { takeStock } from '../economy.ts'
+import { riverFlow } from '../environment-weather.ts'
 import { hasTech, refreshMods } from '../technology.ts'
 import { locate, people, percent, plural } from './words.ts'
 
@@ -156,7 +157,7 @@ function plan(ctx: SimContext, rng: Rng, kind: HazardKind, s: Settlement, force:
 export function hasWater(w: World, s: Settlement): boolean {
   if (s.buildings[BUILDINGS.indexOf('well')]! + s.buildings[BUILDINGS.indexOf('aqueduct')]! > 0) return true
   const p = w.planet
-  if (p.river[s.cell]! > 2) return true
+  if (riverFlow(w, s.cell) > 2) return true
   for (let k = 0; k < 6; k++) {
     const n = p.grid.neighbors[s.cell * 6 + k]!
     if (n >= 0 && p.water[n] === 3) return true

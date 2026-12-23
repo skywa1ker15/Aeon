@@ -28,8 +28,10 @@ const KINDS: Record<Kind, KindInfo> = {
 export const isFriendly = (kind: Kind): boolean => kind !== 'embargo'
 /** Attacking in spite of one of these is a breach of faith; lesser agreements simply lapse. */
 export const isOath = (kind: Kind): boolean => KINDS[kind].oath >= 0.5
-/** Agreements that come and go between neighbours: a repeat within a generation is a note on the first, not news. */
-export const isRoutine = (kind: Kind): boolean => kind === 'trade' || kind === 'non_aggression'
+/** Agreements that lapse without anybody noticing the day: a line on the event of their signing is enough. */
+export const isRoutine = (kind: Kind): boolean => kind === 'trade' || kind === 'non_aggression' || kind === 'embargo'
+/** Years within which the same two states repeating the same agreement is a note on the first event, not news. Peace and submission always are. */
+const REPEAT_YEARS = 40
 export const treatyLabel = (kind: Kind): string => KINDS[kind].label
 
 const ORDINALS = ['', '', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth']
@@ -94,7 +96,7 @@ export function signTreaty(ctx: SimContext, kind: Kind, memberIds: number[], yea
     ].filter(Boolean).join(' '),
     cause: sentence(cause), causes, cell: seat?.cell ?? -1, civs: treaty.members, settlements: seat ? [seat.id] : [], people: leaders, consequences,
     data: { treatyId: treaty.id, kind, years: Math.max(0, Math.round(years)) },
-    ...(isRoutine(kind) ? { key: `diplomacy:${kind}:${Math.min(...treaty.members)}:${Math.max(...treaty.members)}`, keyYears: 50 } : {}),
+    ...(kind !== 'peace' && kind !== 'vassalage' ? { key: `diplomacy:${kind}:${Math.min(...treaty.members)}:${Math.max(...treaty.members)}`, keyYears: REPEAT_YEARS } : {}),
   })
   if (treaty.eventId > 0 && treaty.eventId < w.history.nextEventId - 1) ctx.consequence(treaty.eventId, `Agreed again in year ${ctx.year} as the ${treaty.name}`)
   if (expires > 0) ctx.schedule(expires, 'diplomacy:expire', { treatyId: treaty.id })

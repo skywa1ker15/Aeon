@@ -2,6 +2,7 @@
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { BUILDINGS, IDEOLOGY_AXES, SEASONS } from '../../sim/constants.ts'
+import { describeName } from '../../sim/systems/language/names.ts'
 import type { Culture, Ideology, Language, Religion, World } from '../../sim/types.ts'
 import { Empty, EntityLink, Note, Rows, Section, cssColor, formatPercent, formatYear, humanize } from '../ui/kit.tsx'
 import { CivLink, Entries, Head, Lineage, Lookup, More, PersonLink, PlaceLine, Prose, Scale, Series, SettlementLink, SpreadBars, Swatch, inYear, lower, plural, sentence, useBranches, useEvents, useSpread } from './worldviews/shared.tsx'
@@ -56,7 +57,7 @@ function ReligionBody({ w, rev, x: r }: Body<Religion>) {
       {r.rituals.length > 0 && <Section title="Rituals"><More items={r.rituals} first={6} noun="rituals" className="wv-ruled" render={sentence} /></Section>}
       <Section title="Sacred places">
         {r.sacredCells.length === 0 ? <Empty>No place is sacred to this faith yet.</Empty>
-          : <More items={r.sacredCells} first={5} noun="places" render={(p) => <PlaceLine w={w} cell={p.cell} name={p.name}>{sentence(humanize(p.why))}</PlaceLine>} />}
+          : <More items={r.sacredCells} first={5} noun="places" render={(p) => <PlaceLine w={w} cell={p.cell} name={p.name}>{sentence(humanize(p.why))}{p.visitors ? ` ${plural(p.visitors, 'follower')} went there last year.` : ''}</PlaceLine>} />}
       </Section>
       <Section title="Organisation">
         <Rows rows={[
@@ -90,9 +91,11 @@ function LanguageBody({ w, rev, x: l }: Body<Language>) {
       if (best.length < 8) best.push(r)
       else { let k = 0; for (let i = 1; i < 8; i++) if (p.fame[best[i]!]! < p.fame[best[k]!]!) k = i; if (p.fame[r]! > p.fame[best[k]!]!) best[k] = r }
     }
+    const places = w.settlements.filter((s) => s.languageId === l.id && s.endedTick < 0).sort((a, b) => b.population - a.population).slice(0, 8)
     return {
-      people: best.sort((a, b) => p.fame[b]! - p.fame[a]!).map((r) => ({ id: p.id[r]!, name: p.fullName(r), sex: p.sex[r] })),
-      places: w.settlements.filter((s) => s.languageId === l.id && s.endedTick < 0).sort((a, b) => b.population - a.population).slice(0, 8),
+      people: best.sort((a, b) => p.fame[b]! - p.fame[a]!).map((r) => ({ id: p.id[r]!, name: p.fullName(r), sex: p.sex[r] })), places,
+      // Many places were named by speakers of an older or a neighbouring language.
+      meaning: new Map(places.map((s) => [s.id, describeName(w, l.id, s.name)])),
     }
   }, [w, rev, l.id])
   return (
@@ -117,7 +120,7 @@ function LanguageBody({ w, rev, x: l }: Body<Language>) {
       <Section title="Names">
         {names.people.length + names.places.length === 0 ? <Empty>No living person or inhabited place has a name in this language.</Empty> : <Entries items={[
           ['People', names.people.length ? <Series items={names.people.map((p) => <EntityLink key={p.id} to={{ kind: 'person', id: p.id }}>{p.name}</EntityLink>)} /> : null],
-          ['Places', names.places.length ? <Series items={names.places.map((s) => <span key={s.id}><EntityLink to={{ kind: 'settlement', id: s.id }}>{s.name}</EntityLink>{l.nameMeanings?.[s.name] && ` (${l.nameMeanings[s.name]})`}</span>)} /> : null],
+          ['Places', names.places.length ? <Series items={names.places.map((s) => <span key={s.id}><EntityLink to={{ kind: 'settlement', id: s.id }}>{s.name}</EntityLink>{names.meaning.get(s.id) && ` (${names.meaning.get(s.id)})`}</span>)} /> : null],
         ]} />}
       </Section>
       <Section title="Dialects">

@@ -4,11 +4,13 @@ import { TICKS_PER_YEAR } from '../sim/constants.ts'
 import type { RunRecord } from '../sim/persist/layout.ts'
 import type { CreateWorldOptions } from '../sim/world.ts'
 import type { GodCommand } from '../sim/types.ts'
+import { MAX_NOTE, textProblem } from '../sim/god/validate.ts'
+import { PLANET_SIZES } from '../sim/god/worlds.ts'
 import { plainJson } from './files.ts'
-import { blockPath, type BlockKind } from './history.ts'
+import { blockPath, wasApplied, type BlockKind } from './history.ts'
 import {
-  adoptWorld, count, CYCLE_MS, findSnapshot, flushHistory, indexEntry, logAction, newWorldId, openWorld, owe, readManifest, RefusedError, restoreSnapshot, shiftClock, span, takeSnapshot, watch, yearOf,
-  type OpenWorld, type Session,
+  adoptWorld, count, CYCLE_MS, findSnapshot, flushHistory, indexEntry, logAction, logLine, newWorldId, openWorld, owe, readManifest, RefusedError, restoreSnapshot, shiftClock, span, takeSnapshot, watch, yearOf,
+  type ActionResult, type OpenWorld, type Session,
 } from './session.ts'
 import { advanceWorld, autoSnapshot, checkWorld, tallier } from './simulate.ts'
 
@@ -22,6 +24,8 @@ function nameFromSeed(seed: string): string {
 export interface NewWorld { name?: string; seed: string; config?: CreateWorldOptions['config']; burnInYears?: number; activate?: boolean; seconds?: number }
 /** Creates a world, keeps its first moment as a permanent snapshot, and optionally lets the first years pass before it is shown. */
 export function createWorldIn(s: Session, o: NewWorld, run: RunRecord): OpenWorld {
+  const twin = s.index.worlds.find((x) => x.seed === o.seed)
+  if (twin) throw new RefusedError(`${twin.name} (${twin.id}) already has the seed "${o.seed}", and the same seed grows the same planet and the same first people. Choose another seed, or copy that world with "duplicate_world"`)
   const name = o.name?.trim() || nameFromSeed(o.seed)
   const w = s.engine.create({ id: newWorldId(s, name, o.seed), name, seed: o.seed, ...(o.config ? { config: o.config } : {}), onProgress: (stage) => s.log(stage) })
   const open = adoptWorld(s, w, o.activate ?? false)
@@ -53,6 +57,7 @@ function duplicateWorldIn(s: Session, o: OpenWorld, name: string): OpenWorld {
   }
   copy.manifest.events = structuredClone(o.manifest.events)
   copy.manifest.people = structuredClone(o.manifest.people)
+  if (o.manifest.lost) copy.manifest.lost = structuredClone(o.manifest.lost)
   copy.state.compaction = { ...o.state.compaction }
   takeSnapshot(s, copy, 'named', `Copied from ${o.w.meta.name}`)
   return copy
@@ -71,10 +76,24 @@ function activateWorld(s: Session, id: string): string {
   return `${entry.name} is now the active world`
 }
 
+/** The outcome of asking for `due` ticks of which `ran` were simulated. */
+export const advanced = (o: OpenWorld, ran: number, due: number): string =>
+  `Simulated ${span(ran)}, up to year ${count(yearOf(o.w.tick))}${due > ran ? `; the other ${span(due - ran)} are left for the next runs` : ''}`
+
 export interface Envelope { json: string; note?: string; seconds?: number }
 /** Checks a whole submission first, then applies it in order. Returns every world that must be saved, the addressed one last. */
 export function applyEnvelope(s: Session, e: Envelope, run: RunRecord): OpenWorld[] {
+  const began = performance.now()
+  const badNote = textProblem(e.note ?? '', MAX_NOTE)
+  if (badNote) throw new RefusedError(`The submission was refused and nothing was changed. The note of the workflow ${badNote}`)
   const o = openWorld(s, addressedWorld(s, e.json))
+  if (s.request && wasApplied(s.tx, o.dir, s.request)) {
+    s.log('This submission has been applied before, so nothing is done now. To repeat it, send it as a new one')
+    return []
+  }
+  // One limit for the whole submission: a run that takes too long is stopped from outside, and then nothing is saved.
+  const limit = e.seconds ?? o.w.config.maxRunSeconds
+  const secondsLeft = (): number => Math.max(0, limit - (performance.now() - began) / 1000)
   run.fromTick = run.toTick = o.w.tick
   const parsed = s.engine.parseEnvelope(o.w, e.json)
   if (!parsed.ok) throw new RefusedError(`The submission was refused and nothing was changed. ${parsed.errors.join('. ')}`)
@@ -89,8 +108,8 @@ export function applyEnvelope(s: Session, e: Envelope, run: RunRecord): OpenWorl
       takeSnapshot(s, o, 'backup', `Before "${spec.label}"`)
       backedUp = true
     }
-    let result: { ok: boolean; text: string }
-    if (spec?.runner) result = runnerCommand(s, o, command, e.seconds ?? o.w.config.maxRunSeconds, run, touched)
+    let result: ActionResult & { about?: { id: string; tick: number } }
+    if (spec?.runner) result = runnerCommand(s, o, command, secondsLeft(), run, touched)
     else {
       flushHistory(s, o)
       o.packed = null
@@ -98,9 +117,10 @@ export function applyEnvelope(s: Session, e: Envelope, run: RunRecord): OpenWorl
       const done = s.engine.apply(o.w, command, s.by)
       tally()
       if (!done.ok) watch(o) // an undone command puts copies in place of the events seen before it
-      result = { ok: done.ok, text: done.result }
+      result = { ok: done.ok, text: done.result, eventId: done.eventId }
     }
     logAction(s, o, command, result, remark, !spec?.runner)
+    if (result.about && result.about.id !== o.id) logLine(s, result.about.id, result.about.tick, command, result, remark)
     run.commands++
     s.log(`${result.ok ? 'Done' : 'Not done'}: ${spec?.label ?? command.kind}. ${result.text}`)
     if (result.ok) continue
@@ -124,11 +144,12 @@ function addressedWorld(s: Session, json: string): string {
 }
 
 /** Time travel, snapshots and worlds. A refusal is reported like any failed command, so the rest of the submission still counts. */
-function runnerCommand(s: Session, o: OpenWorld, c: GodCommand, seconds: number, run: RunRecord, touched: Map<string, OpenWorld>): { ok: boolean; text: string } {
+function runnerCommand(s: Session, o: OpenWorld, c: GodCommand, seconds: number, run: RunRecord, touched: Map<string, OpenWorld>): ActionResult & { about?: { id: string; tick: number } } {
   const text = (name: string): string => String(c.params[name] ?? '').trim()
   /** World named by the command, or the addressed one. */
   const target = (): string => text('world') || o.id
-  const done = (result: string): { ok: boolean; text: string } => ({ ok: true, text: result })
+  /** `about` is the world it was done to; when that is not the addressed one, its log gets the line as well. */
+  const done = (result: string, about?: { id: string; tick: number }): ReturnType<typeof runnerCommand> => ({ ok: true, text: result, ...(about && { about }) })
   try {
     switch (c.kind) {
       case 'advance_years': {
@@ -138,8 +159,9 @@ function runnerCommand(s: Session, o: OpenWorld, c: GodCommand, seconds: number,
         const ran = advanceWorld(s, o, planned, seconds, run)
         shiftClock(o, ran)
         if (ran > 0) autoSnapshot(s, o)
-        const left = due - ran
-        return done(`Simulated ${span(ran)}, up to year ${count(yearOf(o.w.tick))}${left > 0 ? `; the other ${span(left)} are left for the next runs` : ''}`)
+        const text = advanced(o, ran, due)
+        if (ran < due) { run.status = 'partial'; s.problems.push(text) }
+        return done(text)
       }
       case 'save_snapshot': {
         const info = takeSnapshot(s, o, 'named', text('label') || `Year ${count(yearOf(o.w.tick))}`)
@@ -154,39 +176,40 @@ function runnerCommand(s: Session, o: OpenWorld, c: GodCommand, seconds: number,
       case 'restore_snapshot': {
         const result = restoreSnapshot(s, o, findSnapshot(o, text('snapshot')))
         run.toTick = o.w.tick
-        return done(result)
+        return result
       }
       case 'create_world': {
         const scratch: RunRecord = { ...run }
-        const made = createWorldIn(s, { name: text('name'), seed: text('seed') || randomSeed(), activate: c.params['activate'] === true }, scratch)
+        const gridLevel = PLANET_SIZES[text('size') || 'full']
+        const made = createWorldIn(s, { name: text('name'), seed: text('seed') || randomSeed(), ...(gridLevel && { config: { gridLevel } }), activate: c.params['activate'] === true }, scratch)
         touched.set(made.id, made)
-        return done(`Created ${made.w.meta.name} (${made.id}) from seed "${made.w.meta.seed}" with ${count(made.w.people.count)} people${s.index.active === made.id ? '. It is now the active world' : '. Time passes there once it is made active'}`)
+        return done(`Created ${made.w.meta.name} (${made.id}) from seed "${made.w.meta.seed}" with ${count(made.w.people.count)} people${s.index.active === made.id ? '. It is now the active world' : '. Time passes there once it is made active'}`, { id: made.id, tick: made.w.tick })
       }
       case 'duplicate_world': {
         const source = target() === o.id ? o : openWorld(s, target())
         const copy = duplicateWorldIn(s, source, text('name') || `${source.w.meta.name} copy`)
         touched.set(copy.id, copy)
-        return done(`Copied ${source.w.meta.name} at year ${count(yearOf(source.w.tick))} to ${copy.w.meta.name} (${copy.id})`)
+        return done(`Copied ${source.w.meta.name} at year ${count(yearOf(source.w.tick))} to ${copy.w.meta.name} (${copy.id})`, { id: copy.id, tick: copy.w.tick })
       }
       case 'set_active_world': {
-        const id = target()
+        const id = target(), { tick } = indexEntry(s, id)
         const made = touched.get(id) ?? (id === o.id ? o : undefined)
-        if (!made) return done(activateWorld(s, id))
+        if (!made) return done(activateWorld(s, id), { id, tick })
         // Not saved yet or about to be saved again: the open copy is the one to change.
         s.index.active = id
         indexEntry(s, id).archived = false
         made.manifest.clockAt = s.now.toISOString()
-        return done(`${made.w.meta.name} is now the active world`)
+        return done(`${made.w.meta.name} is now the active world`, { id, tick: made.w.tick })
       }
       case 'archive_world': {
         const entry = indexEntry(s, target())
         if (c.params['archived'] === false) {
           entry.archived = false
-          return done(`${entry.name} is no longer archived. Time passes there once it is made active`)
+          return done(`${entry.name} is no longer archived. Time passes there once it is made active`, entry)
         }
         if (entry.id === s.index.active) throw new RefusedError(`${entry.name} is the active world. Make another world active first`)
         entry.archived = true
-        return done(`${entry.name} is archived. Its data stays, and it can be made active again`)
+        return done(`${entry.name} is archived. Its data stays, and it can be made active again`, entry)
       }
       case 'rename_world': {
         const id = target(), name = text('name')
@@ -196,7 +219,7 @@ function runnerCommand(s: Session, o: OpenWorld, c: GodCommand, seconds: number,
         world.packed = null
         indexEntry(s, id).name = name
         touched.set(id, world)
-        return done(`${old} is now called ${name}`)
+        return done(`${old} is now called ${name}`, { id, tick: world.w.tick })
       }
       default: return { ok: false, text: `This runner does not know the command "${c.kind}"` }
     }

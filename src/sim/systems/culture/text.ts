@@ -2,6 +2,8 @@
 import { BUILDINGS, CULTURE_AXES } from '../../constants.ts'
 import type { CultureAxis } from '../../constants.ts'
 import type { Culture } from '../../types.ts'
+import { descentOf } from '../lifecycle-spawn.ts'
+import type { Descent } from '../lifecycle-spawn.ts'
 import { AXIS, listOf, variant, yearOf } from './means.ts'
 import type { Means } from './means.ts'
 import { buildingPlan, colorName, styleFor } from './style.ts'
@@ -116,11 +118,15 @@ function art(c: Culture, m: Means): string {
 }
 
 // ───────── customs, morals, thought
+/** The household rules that births and marriages really follow (lifecycle's descentRule). */
+const HOUSEHOLD: Record<Descent, string> = {
+  matrilineal: "Children take their mother's family name, and at marriage the husband moves to his wife's home.",
+  patrilineal: "Children take their father's family name, and at marriage the wife moves to her husband's home.",
+  parallel: "Girls take their mother's family name and boys their father's, and at marriage the wife moves to her husband's home.",
+}
 function customs(c: Culture, m: Means): string[] {
   const a = (k: CultureAxis): number => ax(c, k)
   const options: [number, string][] = [
-    [a('kinship') - 0.55, variant(c, 2, 2) ? 'Cousins are raised in one household and call each other brother and sister.' : 'A new couple lives with the mother\'s family until the first child can walk.'],
-    [0.42 - a('kinship'), 'People choose a craft or a neighbourhood over their family line when they name themselves.'],
     [a('hierarchy') - 0.5, 'At a meal the leading family is served first and others wait.'], [0.32 - a('hierarchy'), 'Anyone may interrupt a leader, and leaders eat last.'],
     [a('collectivism') - 0.5, m.crops.length ? 'Neighbours bring in each field together, one after another, whoever owns it.' : m.game.length ? 'A hunter hands over the whole kill, and an elder divides it.' : m.fish.length ? 'The catch is laid out on the shore and shared by household.' : 'Gathered food is pooled before anyone eats.'],
     [0.4 - a('collectivism'), 'Tools and stores belong to one person, and borrowing without asking is theft.'],
@@ -132,7 +138,7 @@ function customs(c: Culture, m: Means): string[] {
     [a('learning') - 0.45, m.has('writing') ? 'A child who can read a full page aloud is given a feast.' : 'Children must recite the names of plants and stars before they are counted as grown.'],
     [a('austerity') - 0.52, 'Finishing a meal while others have nothing is shameful.'], [0.32 - a('austerity'), 'Hosts compete to serve more than their guests can eat.'],
   ]
-  return options.filter(([s]) => s > 0).sort((x, y) => y[0] - x[0]).slice(0, 4).map(([, t]) => t)
+  return [HOUSEHOLD[descentOf(c.axes)], ...options.filter(([s]) => s > 0).sort((x, y) => y[0] - x[0]).slice(0, 3).map(([, t]) => t)]
 }
 
 /** What each axis praises when high and when low. */

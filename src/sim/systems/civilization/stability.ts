@@ -5,7 +5,7 @@ import { clamp01, rateToChance } from '../../core/dmath.ts'
 import { cellSizeKm, distanceKm } from '../../core/geo.ts'
 import type { Rng } from '../../core/rng.ts'
 import { culturalSimilarityOfSettlements } from '../culture.ts'
-import { languageDistance } from '../language.ts'
+import { speechBarrier } from '../language.ts'
 import { religiousAffinity } from '../religion.ts'
 import { hasTech } from '../technology.ts'
 import { declareWar } from '../warfare.ts'
@@ -14,8 +14,8 @@ import { axis, because, dominantPerson, eventIds, headcount, heaviest, largest, 
 import type { Reason } from './shared.ts'
 import { capacityOf } from './union.ts'
 
-/** Two to three days on foot: how far word of mouth can rule. Riders, roads, letters and officials stretch it, telegraph and rail most. */
-const WORD_KM = 70
+/** Three days on foot: how far word of mouth can rule. Riders, roads, letters and officials stretch it, telegraph and rail most. */
+const WORD_KM = 88
 /** Distance in km at which the capital's word loses its force. */
 export function adminReachKm(w: World, civ: Civ, capital: Settlement): number {
   const travel = Math.sqrt(Math.max(1, mod(capital, 'land_travel')) * Math.max(1, mod(capital, 'communication')))
@@ -39,12 +39,13 @@ export function cohesion(ctx: SimContext, civ: Civ, s: Settlement, memberCount: 
   const drags: Reason[] = [
     { weight: 0.38 * Math.min(1.8, far), text: `the ${Math.round(km)} km to ${capital.name}` },
     { weight: 0.36 * clamp01(1 - culturalSimilarityOfSettlements(w, s, capital)), text: s.cultureId === capital.cultureId ? `ways that had drifted from those of ${capital.name}` : `${w.cultures.get(s.cultureId)?.name ?? 'other'} customs of its own` },
-    { weight: 0.15 * clamp01(languageDistance(w, s.languageId, civ.languageId)), text: 'a different language' },
+    { weight: 0.15 * clamp01(speechBarrier(w, s, capital)), text: 'a different language' },
     { weight: 0.12 * faith, text: 'a different faith' },
     { weight: 0.35 * s.unrest, text: `unrest in ${s.name}`, source: 'local' },
     { weight: 0.3 * clamp01((0.9 - s.foodSecurity) * 1.5), text: `hunger in ${s.name}`, source: 'local' },
     { weight: 0.26 * clamp01(memberCount / capacityOf(civ) - 0.5), text: `the strain of ruling ${memberCount} settlements` },
     { weight: 0.14 * clamp01(s.population / Math.max(1, capital.population) - 0.6), text: `the weight of ${s.name}, which matched ${capital.name} in size` },
+    { weight: 0.1 * clamp01((memberCount - 2) / 12) * clamp01((ctx.tick - civ.foundedTick - 240) / 800), text: `local families grown used to power in the ${Math.floor((ctx.tick - civ.foundedTick) / 4)} years of ${civ.name}` },
     ...(s.mobile ? [{ weight: 0.08, text: 'a life on the move that no ruler could follow' }] : []),
     { weight: 0.35 * clamp01(0.5 - gov.legitimacy) * 2, text: `the weak standing of the government in ${capital.name}`, source: 'central' },
     { weight: 0.22 * gov.corruption * (0.4 + 0.6 * Math.min(1.5, far)), text: `corruption in ${capital.name}`, source: 'central' },
@@ -54,7 +55,8 @@ export function cohesion(ctx: SimContext, civ: Civ, s: Settlement, memberCount: 
   return { value: clamp01(support - drags.reduce((n, d) => n + d.weight, 0)), drags }
 }
 
-const BREAKING_POINT = 0.3
+/** Hold below which a settlement may be drawn into leaving, and below which it starts thinking about it. */
+const BREAKING_POINT = 0.3, WAVERING = 0.5
 /** The settlement most ready to leave takes its like-minded neighbours along. At most one attempt per civ and year. */
 export function considerSecession(ctx: SimContext, civ: Civ, list: readonly Settlement[], rng: Rng): boolean {
   if (list.length < 2) return false
@@ -64,11 +66,15 @@ export function considerSecession(ctx: SimContext, civ: Civ, list: readonly Sett
   const loose = held.filter(({ s }) => s.id !== civ.capitalId && s.id !== home && !s.occupierId && s.population > 0)
   if (loose.length === 0) return false
   const worst = loose.reduce((a, b) => (b.c.value < a.c.value ? b : a))
-  if (worst.c.value >= BREAKING_POINT) return false
-  const rate = 0.12 * (1 - worst.c.value / BREAKING_POINT) * (1 + civ.crisis) * w.config.rates.conflict
+  if (worst.c.value >= WAVERING) return false
+  // Rare while the hold is merely weak, sure within a generation once it is gone.
+  const doubt = 1 - worst.c.value / WAVERING
+  const rate = 0.12 * doubt * doubt * (1 + civ.crisis) * w.config.rates.conflict
   if (!rng.chance(rateToChance(rate, 1))) return false
 
-  const near = adminReachKm(w, civ, w.settlements.must(civ.capitalId)) * 0.7
+  // The province around it goes along: the farther from the capital, the wider the country that looks to its own centre.
+  const capital = w.settlements.must(civ.capitalId)
+  const near = Math.max(1.5 * cellSizeKm(w.planet), Math.min(0.6 * adminReachKm(w, civ, capital), 0.55 * distanceKm(w.planet, worst.s.cell, capital.cell)))
   const group = loose.filter(({ s, c }) => s === worst.s || (c.value < BREAKING_POINT + 0.12
     && (s.cultureId === worst.s.cultureId || c.value < BREAKING_POINT) && distanceKm(w.planet, s.cell, worst.s.cell) < near)).map(({ s }) => s)
   const reasons = worst.c.drags
@@ -188,7 +194,7 @@ export function strains(ctx: SimContext, civ: Civ, list: readonly Settlement[]):
     { weight: 0.3 * unrest, text: `unrest at ${percent(unrest)}`, eventId: event(['rebellion', 'revolution'], 5)?.id },
     { weight: 0.6 * clamp01(decline - 0.15), text: `the loss of ${percent(decline)} of its people within fifty years` },
     { weight: 0.2 * worn, text: 'worn-out fields' },
-    { weight: 0.4 * clamp01(loosely(ctx, civ, list) - 0.2), text: 'provinces that no longer listened' },
+    { weight: 0.7 * clamp01(loosely(ctx, civ, list) - 0.2), text: 'provinces that no longer listened' },
   ]
   if (plague) out.push({ weight: 0.1 + 0.4 * clamp01(decline), text: `plague (${plague.title})`, eventId: plague.id })
   if (spent) out.push({ weight: 0.12, text: `exhausted resources (${spent.title})`, eventId: spent.id })
@@ -204,8 +210,8 @@ function loosely(ctx: SimContext, civ: Civ, list: readonly Settlement[]): number
   return loose / Math.max(1, headcount(list))
 }
 
-/** Below this many people nobody can keep up a common authority. */
-const TOO_FEW = 12
+/** Below this many people nobody can keep up a common authority, and one village of fewer than this has little use for it. */
+const TOO_FEW = 12, HAMLET = 50
 const COLLAPSE_AT = 0.5
 /** Ends a civ whose strains together exceed what it can bear. Large ones leave successor states. */
 export function considerCollapse(ctx: SimContext, civ: Civ, list: readonly Settlement[], rng: Rng): boolean {
@@ -215,9 +221,12 @@ export function considerCollapse(ctx: SimContext, civ: Civ, list: readonly Settl
   const few = people < TOO_FEW
   // The will that founded a state carries it through its first ten years.
   const youth = ctx.tick - civ.foundedTick < 40 ? 0.25 : 1
-  if (!few && !rng.chance(rateToChance(0.35 * youth * Math.max(0, total - COLLAPSE_AT) * (0.7 + 0.6 * (1 - civ.government.stability)), 1))) return false
+  const alone = list.length === 1 && people < HAMLET && rng.chance(rateToChance(0.06, 1))
+  if (!few && !alone && !rng.chance(rateToChance(0.35 * youth * Math.max(0, total - COLLAPSE_AT) * (0.7 + 0.6 * (1 - civ.government.stability)), 1))) return false
   const top = heaviest(load)
-  const cause = few ? `Only ${plural(people, 'person', 'people')} were left${top.length ? ` after ${because(load)}` : ''}` : `It could no longer bear ${because(load)}`
+  const cause = few ? `Only ${plural(people, 'person', 'people')} were left${top.length ? ` after ${because(load)}` : ''}` 
+    : alone ? `${list[0]!.name}, with ${plural(people, 'person', 'people')}, was all that was left of it, and its neighbours no longer took notice of its rulers`
+      : `It could no longer bear ${because(load)}`
   const event = dissolve(ctx, civ, cause, eventIds(top))
   if (!few && list.length >= 4 && people >= 250) raiseSuccessors(ctx, civ, list, event)
   return true

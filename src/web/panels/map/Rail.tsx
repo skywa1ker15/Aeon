@@ -11,7 +11,7 @@ import { HAZARD_COLORS } from './palette.ts'
 const pct = (v: number): string => (v > 0 && v < 0.01 ? 'under 1%' : formatPercent(v))
 
 export function Viewpoint({ list, viewer, other, known, onViewer, onOther }: {
-  list: { civs: Viewer[]; places: Viewer[]; placesTotal: number }; viewer: Viewer | null; other: Viewer | null; known: Knowledge | null
+  list: { everyone: Viewer | null; civs: Viewer[]; places: Viewer[]; placesTotal: number }; viewer: Viewer | null; other: Viewer | null; known: Knowledge | null
   onViewer: (key: string) => void; onOther: (key: string) => void
 }) {
   const options = (skip?: string): ReactNode => (
@@ -20,18 +20,20 @@ export function Viewpoint({ list, viewer, other, known, onViewer, onOther }: {
       {list.places.length > 0 && <optgroup label={list.placesTotal > list.places.length ? `Independent places, largest ${list.places.length} of ${list.placesTotal}` : 'Independent places'}>{list.places.filter((v) => v.key !== skip).map((v) => <option key={v.key} value={v.key}>{v.name}</option>)}</optgroup>}
     </>
   )
-  const none = list.civs.length + list.places.length === 0
+  const none = !list.everyone
   return (
     <section className="mv-block" aria-label="Whose map">
       <Field label="Whose map">
         <select value={viewer?.key ?? ''} disabled={none} onChange={(e) => onViewer(e.target.value)}>
           <option value="">Observer, sees everything</option>
+          {list.everyone && <option value={list.everyone.key}>All living peoples together</option>}
           {options()}
         </select>
       </Field>
       {none && <Note>Nobody in this world keeps a map yet.</Note>}
-      {viewer && known && !other && <Note>{viewer.name} knows {pct(known.planet)} of the planet and {pct(known.land)} of its land. Known country is drawn as it is now, the rest is blank.</Note>}
-      {viewer && (
+      {!viewer && known && <Note>All living peoples together know {pct(known.planet)} of the planet and {pct(known.land)} of its land. <button type="button" className="k-link" onClick={() => onViewer(list.everyone!.key)}>Show only that</button></Note>}
+      {viewer && known && !other && <Note>{viewer.name} {viewer === list.everyone ? 'together know' : 'knows'} {pct(known.planet)} of the planet and {pct(known.land)} of its land. Known country is drawn as it is now, the rest is blank.</Note>}
+      {viewer && viewer !== list.everyone && (
         <Field label="Compare with">
           <select value={other?.key ?? ''} onChange={(e) => onOther(e.target.value)}>
             <option value="">No one</option>

@@ -1,5 +1,7 @@
 import { DT, TICKS_PER_YEAR } from './constants.ts'
 import { hashInts, hashString, Rng } from './core/rng.ts'
+import type { PeopleStore } from './core/people.ts'
+import type { EntityTable } from './core/table.ts'
 import { addConsequence, emitEvent, killPerson } from './history/log.ts'
 import type { Civ, Settlement, SimContext, System, World } from './types.ts'
 import { godSystem } from './god/system.ts'
@@ -42,32 +44,60 @@ const collectHandlers = (): void => {
   }
 }
 
+/**
+ * The entries that have not ended, in order of creation. Long histories hold many ruins, so the answer is kept until
+ * something is created or ends. What has ended never returns.
+ */
+function standing<T extends Settlement | Civ>(table: EntityTable<T>): () => T[] {
+  let size = -1, next = -1, last: T[] = []
+  return () => {
+    let same = table.size === size && table.nextId === next
+    for (let i = 0; same && i < last.length; i++) same = last[i]!.endedTick < 0
+    if (!same) { size = table.size; next = table.nextId; last = table.filter((x) => x.endedTick < 0) }
+    return last.slice()
+  }
+}
+
 export function createContext(w: World): SimContext {
-  let rowsBySettlement: Map<number, number[]> | null = null
-  /** Rows the index covers. Children born since then are added when somebody asks next. */
+  const p = w.people, detour = w.meta.detour ?? 0
+  /** Rows of everyone who has lived in a settlement this tick, and the ones there now, true until `changes` moves on. */
+  interface Roll { all: number[]; here: number[]; changes: number }
+  const rolls: (Roll | undefined)[] = []
+  /** Rows the rolls cover. Children born since then are added when somebody asks next. */
   let indexed = 0
-  const p = w.people
-  const index = (): Map<number, number[]> => {
-    const m = (rowsBySettlement ??= new Map<number, number[]>())
-    for (; indexed < p.count; indexed++) {
-      if (p.dead[indexed]) continue
-      const sid = p.settlement[indexed]!
-      const list = m.get(sid)
-      if (list) list.push(indexed)
-      else m.set(sid, [indexed])
-    }
-    return m
+  // Births add rows; deaths and moves are entered in the ledger. None of the three ever falls, so an equal sum means an unchanged roll.
+  const changes = (): number => p.count + w.ledger.deaths + w.ledger.moves
+  const enter = (sid: number, row: number): void => {
+    while (rolls.length <= sid) rolls.push(undefined)
+    const roll = rolls[sid]
+    if (roll) roll.all.push(row)
+    else rolls[sid] = { all: [row], here: [], changes: -1 }
+  }
+  const index = (): void => {
+    const { dead, settlement, count } = p, first = indexed === 0
+    for (; indexed < count; indexed++) if (!dead[indexed]) enter(settlement[indexed]!, indexed)
+    if (!first) return
+    const now = changes()
+    for (const roll of rolls) if (roll) { roll.here = roll.all.slice(); roll.changes = now }
   }
   const ctx: SimContext = {
     w, tick: w.tick, year: Math.floor(w.tick / TICKS_PER_YEAR), season: w.tick % TICKS_PER_YEAR, dt: DT,
-    rng: (key) => new Rng(hashInts(w.meta.seedHash, hashString(key), w.tick)),
+    rng: (key) => new Rng(detour === 0 ? hashInts(w.meta.seedHash, hashString(key), w.tick) : hashInts(w.meta.seedHash, hashString(key), w.tick, detour)),
     emit: (e) => emitEvent(w, e),
-    consequence: (id, text) => addConsequence(w, id, text),
+    consequence: (id, text, minor) => addConsequence(w, id, text, minor),
     schedule: (tick, kind, payload = {}, priority = 100) => w.queue.push(Math.max(tick, w.tick), kind, payload, priority),
     residents(sid) {
-      const list = index().get(sid)
-      if (!list) return []
-      return list.filter((r) => p.dead[r] === 0 && p.settlement[r] === sid)
+      if (indexed < p.count) index()
+      const roll = rolls[sid], now = changes()
+      if (!roll) return []
+      if (roll.changes !== now) {
+        const { dead, settlement } = p, { all } = roll, here: number[] = []
+        for (let i = 0; i < all.length; i++) { const r = all[i]!; if (dead[r] === 0 && settlement[r] === sid) here.push(r) }
+        roll.here = here
+        roll.changes = now
+      }
+      // Callers own what they get: they sort it, shuffle it, and kill or move people while walking through it.
+      return roll.here.slice()
     },
     kill: (row, cause, opts) => killPerson(ctx, row, cause, opts),
     move(row, sid) {
@@ -75,26 +105,33 @@ export function createContext(w: World): SimContext {
       if (from === sid || p.dead[row]) return
       p.settlement[row] = sid
       w.ledger.moves++
-      if (row >= indexed) return
-      const list = rowsBySettlement?.get(sid)
-      if (list) { if (!list.includes(row)) list.push(row) } else rowsBySettlement?.set(sid, [row])
+      if (row < indexed && !rolls[sid]?.all.includes(row)) enter(sid, row)
     },
-    settlements: () => w.settlements.filter((s: Settlement) => s.endedTick < 0),
-    civs: () => w.civs.filter((c: Civ) => c.endedTick < 0),
+    settlements: standing(w.settlements),
+    civs: standing(w.civs),
     signals: { hardship: new Map(), pushFactors: new Map() },
   }
   return ctx
 }
 
-/** Refreshes cached settlement populations from the people themselves. */
+/** Refreshes cached settlement and civ populations from the people themselves. */
 export function recount(w: World): void {
-  const n = new Map<number, number>()
-  const p = w.people
-  for (let r = 0; r < p.count; r++) if (!p.dead[r]) n.set(p.settlement[r]!, (n.get(p.settlement[r]!) ?? 0) + 1)
-  for (const s of w.settlements) {
-    s.population = s.endedTick < 0 ? (n.get(s.id) ?? 0) : 0
+  const n = headcount(w.people, w.settlements.nextId), places = w.settlements.all(), civs = w.civs.all()
+  // -1 = no settlement. Such a civ keeps its last number until civilization.ts dissolves it.
+  const members = new Int32Array(w.civs.nextId).fill(-1)
+  for (let i = 0; i < places.length; i++) {
+    const s = places[i]!
+    s.population = s.endedTick < 0 ? (n[s.id] ?? 0) : 0
     if (s.population > s.peakPopulation) s.peakPopulation = s.population
+    if (s.endedTick < 0 && s.civId > 0) members[s.civId] = Math.max(0, members[s.civId]!) + s.population
   }
+  for (let i = 0; i < civs.length; i++) if (civs[i]!.endedTick < 0 && members[civs[i]!.id]! >= 0) civs[i]!.population = members[civs[i]!.id]!
+}
+/** Living people per settlement id. */
+function headcount({ dead, settlement, count }: PeopleStore, ids: number): Int32Array {
+  const n = new Int32Array(ids)
+  for (let r = 0; r < count; r++) if (!dead[r]) n[settlement[r]!]!++
+  return n
 }
 
 export interface StepTimings { [system: string]: number }

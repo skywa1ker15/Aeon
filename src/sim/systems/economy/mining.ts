@@ -1,6 +1,7 @@
 import { rateToChance } from '../../core/dmath.ts'
 import type { EntityTable } from '../../core/table.ts'
 import type { Deposit, Planet } from '../../types.ts'
+import { knowsDeposit, mapOf, noteDeposit } from '../exploration/maps.ts'
 import { DEPOSIT_LABEL, G, M, O, ORE_OF, VALUE } from './goods.ts'
 import { gain } from './stock.ts'
 import { make, reach, type Turn } from './turn.ts'
@@ -31,8 +32,8 @@ export function dig(t: Turn, spare: number): void {
   const { s, w } = t
   const near = depositsNear(w.planet, s.cell)
   if (near.length === 0) return
-  const miners = s.labor[O.miner]
-  for (const d of near) if (!d.discovered && ORE_OF[d.kind].notice === Infinity && t.know.ores[d.kind]) d.discovered = true
+  const miners = s.labor[O.miner], mapId = mapOf(w, s)
+  for (const d of near) if (ORE_OF[d.kind].notice === Infinity && t.know.ores[d.kind]) noteDeposit(w, mapId, d)
   if (((t.ctx.tick + s.id) & 3) === 0) prospect(t, near, miners + 0.1 * t.effort)
   const hands = (miners + 0.5 * spare) * s.mods[M.mine] * t.tool
   if (hands <= 0) return
@@ -41,7 +42,7 @@ export function dig(t: Turn, spare: number): void {
   let total = 0
   for (let i = 0; i < near.length; i++) {
     const d = near[i], ore = ORE_OF[d.kind]
-    if (!d.discovered || d.remaining <= 0 || !t.know.ores[d.kind] || s.stock[ore.good] >= 2 * t.goal[ore.good]) continue
+    if (d.remaining <= 0 || !t.know.ores[d.kind] || s.stock[ore.good] >= 2 * t.goal[ore.good] || !knowsDeposit(w, mapId, d.id)) continue
     // The best of a deposit is taken first, so it gets harder as it empties.
     rate[i] = ore.perWorker * (d.cell === s.cell ? 1 : 0.6) * (0.35 + (0.65 * d.remaining) / d.initial)
     pull[i] = rate[i] * VALUE[ore.good] * s.price[ore.good] * s.price[ore.good]
@@ -56,15 +57,15 @@ export function dig(t: Turn, spare: number): void {
   }
 }
 
-/** Once a year people notice what lies near their paths; ores are recognised only by those who know what they are for. */
+/** Once a year people notice what lies near their paths; ores are recognised only by those who know what they are for, and what strangers found is news here. */
 function prospect(t: Turn, near: readonly Deposit[], eyes: number): void {
-  if (!near.some((d) => !d.discovered && d.remaining > 0 && t.know.ores[d.kind])) return
-  const { ctx, w, s } = t
+  const { ctx, w, s } = t, mapId = mapOf(w, s)
+  if (!near.some((d) => d.remaining > 0 && t.know.ores[d.kind] && !knowsDeposit(w, mapId, d.id))) return
   const rng = ctx.rng(`economy:prospect:${s.id}`)
   for (const d of near) {
-    if (d.discovered || d.remaining <= 0 || !t.know.ores[d.kind]) continue
+    if (d.remaining <= 0 || !t.know.ores[d.kind] || knowsDeposit(w, mapId, d.id)) continue
     if (!rng.chance(rateToChance(ORE_OF[d.kind].notice * Math.min(1.5, eyes / 10) * w.config.rates.discovery, 1))) continue
-    d.discovered = true
+    noteDeposit(w, mapId, d)
     const rows = ctx.residents(s.id).filter((r) => w.people.ageYears(r, ctx.tick) >= 14)
     const finders = rows.filter((r) => w.people.occupation[r] === O.miner)
     const finder = rows.length ? rng.pick(finders.length ? finders : rows) : -1
@@ -83,7 +84,7 @@ function exhaust(t: Turn, d: Deposit): void {
   const { ctx, s, w } = t, name = DEPOSIT_LABEL[d.kind], good = ORE_OF[d.kind].good
   if (d.remaining > 0) gain(w, s, good, d.remaining)
   d.remaining = 0
-  const left = depositsNear(w.planet, s.cell).filter((o) => o !== d && o.discovered && o.remaining > 0 && ORE_OF[o.kind].good === good).length
+  const left = depositsNear(w.planet, s.cell).filter((o) => o !== d && o.remaining > 0 && knowsDeposit(w, mapOf(w, s), o.id) && ORE_OF[o.kind].good === good).length
   ctx.emit({
     type: 'resource_depleted', importance: ORE_OF[d.kind].notice === Infinity ? 1 : 2, title: `The ${name} near ${s.name} is worked out`,
     description: `Miners from ${s.name} took the last of a ${name} deposit that once held ${Math.round(d.initial)} units.`,

@@ -16,26 +16,27 @@ export function MindTab({ w, s }: { w: World; s: Subject }) {
   const [all, setAll] = useState(false)
   const skills = useMemo(() => SKILLS.map((_, i) => ({ i, v: s.skills[i]! })).sort((a, b) => b.v - a.v), [s])
   const shown = all ? skills : skills.filter((x) => x.v >= 26).slice(0, 6)
-  const faith = w.religions.get(s.religion), culture = w.cultures.get(s.culture), idea = s.now ? w.ideologies.get(s.now.ideology) : undefined
+  const faith = w.religions.get(s.religion), culture = w.cultures.get(s.culture), idea = s.inner ? w.ideologies.get(s.inner.ideology) : undefined
   return (
     <>
-      <Section title="Character">
+      {!s.detail && <Section title="Character and skills"><Empty>{say.unkept(s, 'character or skills')}</Empty></Section>}
+      {s.detail && <Section title="Character">
         {ageOf(s, w.tick) >= 3 && <p className="pp-lead">{say.character(s)}</p>}
         {PERSONALITY.map((k, i) => <Poles key={k} low={say.POLES[k][0]} high={say.POLES[k][1]} value={s.personality[i]! / 255} words={say.lean(s.personality[i]!)} />)}
         <Note>The middle of each line is the average of the first people in this world.</Note>
-      </Section>
+      </Section>}
       <Section title="Beliefs">
         <div className="pp-story">
           {faith ? <p>{s.given} {alive ? 'follows' : 'followed'} <EntityLink to={{ kind: 'religion', id: faith.id }}>{faith.name}</EntityLink>, {FAITH[faith.kind]}.{faith.deities.length > 0 && ` It honours ${say.list(faith.deities.slice(0, 3).map((d) => d.name))}.`}{faith.tenets[0] && ` It teaches: ${faith.tenets[0].replace(/\.$/, '')}.`}</p> : <p>{s.given} {alive ? 'follows' : 'followed'} no recorded faith.</p>}
           {culture?.morals && <p>What the <EntityLink to={{ kind: 'culture', id: culture.id }}>{culture.name}</EntityLink> hold to be right: {culture.morals}</p>}
-          {s.now ? idea ? <p>In politics {say.they(s)} holds to <EntityLink to={{ kind: 'ideology', id: idea.id }}>{idea.name}</EntityLink>. {idea.summary}</p> : <p>{say.They(s)} holds to no named political idea.</p> : null}
+          {s.inner ? idea ? <p>In politics {say.they(s)} {alive ? 'holds' : 'held'} to <EntityLink to={{ kind: 'ideology', id: idea.id }}>{idea.name}</EntityLink>. {idea.summary}</p> : <p>{say.They(s)} {alive ? 'holds' : 'held'} to no named political idea.</p> : null}
         </div>
       </Section>
-      <Section title="Skills">
+      {s.detail && <Section title="Skills">
         {shown.length === 0 ? <Empty>{s.given} {alive ? 'has not learned a trade yet' : 'had not learned a trade'}.</Empty> : shown.map(({ i, v }) => <Gauge key={i} label={say.skillName(i)} value={v / 255} words={say.skillWords(v)} />)}
         <Button tone="quiet" className="pp-wide" onClick={() => setAll(!all)}>{all ? 'Show the strongest skills' : `Show all ${SKILLS.length} skills`}</Button>
-      </Section>
-      <Section title="Knowledge">{s.now ? <Known known={s.now.knowledge} s={s} /> : <Empty>What {s.given} knew was not archived. {isFlag(s, 'literate') ? `${say.They(s)} could read and write.` : ''}</Empty>}</Section>
+      </Section>}
+      <Section title="Knowledge">{s.inner ? <Known known={s.inner.knowledge} s={s} /> : <Empty>What {s.given} knew was not archived. {isFlag(s, 'literate') ? `${say.They(s)} could read and write.` : ''}</Empty>}</Section>
     </>
   )
 }
@@ -51,10 +52,10 @@ function Known({ known, s }: { known: Uint32Array; s: Subject }) {
     })
     return [...g]
   }, [known])
-  const n = bitCount(known)
+  const n = bitCount(known), alive = s.died < 0
   return (
     <>
-      <p className="pp-lead">{n === 0 ? `${s.given} practises no craft yet.` : `${s.given} can practise and teach ${say.plural(n, 'craft')}.`} {isFlag(s, 'literate') ? `${say.They(s)} can read and write.` : ''}</p>
+      <p className="pp-lead">{n === 0 ? `${s.given} ${alive ? 'practises no craft yet' : 'practised no craft'}.` : `${s.given} ${alive ? 'can' : 'could'} practise and teach ${say.plural(n, 'craft')}.`} {isFlag(s, 'literate') ? `${say.They(s)} ${alive ? 'can' : 'could'} read and write.` : ''}</p>
       {groups.length > 0 && <Rows rows={groups.map(([d, xs]) => [d, say.cap(xs.join(', '))])} />}
     </>
   )

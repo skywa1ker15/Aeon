@@ -7,7 +7,7 @@ import type { Rng } from '../../core/rng.ts'
 import type { Deposit, EmitInput, GeoFeature, Settlement, SimContext, World } from '../../types.ts'
 import { contact, relationOf } from '../diplomacy.ts'
 import { placeName } from '../language.ts'
-import { mapOf, rememberPeople } from './maps.ts'
+import { knowsDeposit, mapOf, noteDeposit, rememberPeople } from './maps.ts'
 import { direction } from './travel.ts'
 
 /** 12345 -> "12,345" without locale functions. */
@@ -75,15 +75,10 @@ const TELLTALE: Partial<Record<DepositKind, Tech[]>> = {
 }
 export const recognises = (s: Settlement, kind: DepositKind): boolean => TELLTALE[kind]?.some((t) => bitHas(s.known, TECH_INDEX[t])) ?? true
 
-/** Marks the buried resources these people notice as discovered and returns them. `keen` is the chance per deposit. */
-export function prospect(buried: readonly Deposit[], s: Settlement, rng: Rng, keen: number): Deposit[] {
-  const found: Deposit[] = []
-  for (const d of buried) {
-    if (d.discovered || !recognises(s, d.kind) || !rng.chance(keen)) continue
-    d.discovered = true
-    found.push(d)
-  }
-  return found
+/** Puts the buried resources these people notice on their map and returns the ones that are news to them. `keen` is the chance per deposit. */
+export function prospect(w: World, buried: readonly Deposit[], s: Settlement, rng: Rng, keen: number): Deposit[] {
+  const mapId = mapOf(w, s)
+  return buried.filter((d) => !knowsDeposit(w, mapId, d.id) && recognises(s, d.kind) && rng.chance(keen) && noteDeposit(w, mapId, d))
 }
 export const RESOURCE_NAMES: Record<DepositKind, string> = {
   stone: 'good building stone', clay: 'potting clay', flint: 'flint', copper: 'copper ore', tin: 'tin ore', iron: 'iron ore', gold: 'gold', salt: 'salt', coal: 'coal', oil: 'oil seeps', uranium: 'uranium ore', rare_earth: 'rare earth ores',

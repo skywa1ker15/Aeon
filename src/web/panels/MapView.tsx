@@ -7,7 +7,7 @@ import { actions, useStore } from '../state/store.ts'
 import type { Overlays, Selection } from '../state/store.ts'
 import { Button, Empty } from '../ui/kit.tsx'
 import './map.css'
-import { compareMaps, knowledgeOf, livingSettlements, viewers } from './map/areas.ts'
+import { compareMaps, EVERYONE, knowledgeOf, livingSettlements, viewers } from './map/areas.ts'
 import type { Seen } from './map/areas.ts'
 import { buildLayer, layerInfo } from './map/layers.ts'
 import type { LayerId, LegendItem } from './map/layers.ts'
@@ -59,17 +59,20 @@ function PlanetMap({ world }: { world: World }) {
 
   const list = useMemo(() => viewers(world), [world, rev])
   const byKey = (key: string) => (key ? [...list.civs, ...list.places].find((v) => v.key === key) ?? null : null)
-  const viewer = byKey(choices.viewer), found = byKey(choices.other), other = viewer && found?.key !== viewer.key ? found : null
-  const mapA = viewer?.mapId ?? 0, mapB = other?.mapId ?? 0
+  const viewer = choices.viewer === EVERYONE ? list.everyone : byKey(choices.viewer), found = byKey(choices.other)
+  const other = viewer && viewer !== list.everyone && found?.key !== viewer.key ? found : null
+  const mapA = viewer?.cells ?? null, mapB = other?.cells ?? null
   const layerId = other ? 'political' : choices.layer
   const variant = choices.variants[layerId] ?? layerInfo(layerId).variants?.[0]?.id ?? ''
 
   const seen = useMemo<Seen>(() => {
-    const a = mapA ? world.maps.get(mapA)?.cells : undefined, b = mapB ? world.maps.get(mapB)?.cells : undefined
-    return a ? (c) => bitHas(a, c) || (!!b && bitHas(b, c)) : () => true
+    return mapA ? (c) => bitHas(mapA, c) || (!!mapB && bitHas(mapB, c)) : () => true
   }, [world, rev, mapA, mapB])
-  const layer = useMemo(() => buildLayer(world, layerId, variant, seen), [world, rev, layerId, variant, seen])
-  const known = useMemo(() => (mapA ? knowledgeOf(world, mapA) : null), [world, rev, mapA])
+  const ores = viewer?.ores
+  const layer = useMemo(() => buildLayer(world, layerId, variant, seen, ores), [world, rev, layerId, variant, seen, ores])
+  // The observer sees everything, and is told how much of it living people have seen.
+  const surveyed = mapA ?? list.everyone?.cells ?? null
+  const known = useMemo(() => (surveyed ? knowledgeOf(world, surveyed) : null), [world, rev, surveyed])
   const comparison = useMemo(() => (mapA && mapB ? compareMaps(world, mapA, mapB) : null), [world, rev, mapA, mapB])
   const homeCentre = useMemo(() => quietMeridian(world.planet.grid, (c) => isLand(world.planet, c)), [world, rev])
   const centre = choices.centre ?? homeCentre
@@ -122,7 +125,8 @@ function PlanetMap({ world }: { world: World }) {
     if (item.select) actions.select(item.select)
     if (item.cell !== undefined) stage.current?.focus(item.cell, 3)
   }
-  const describe = (cell: number): string => (comparison ? comparedAt(world, mapA, mapB, cell, viewer!.name, other!.name) : layer.read(cell))
+  const unseen = other ? `Neither ${viewer!.name} nor ${other.name} has been here.` : viewer === list.everyone ? 'No living people have this place on their maps.' : `${viewer?.name} has not been here.`
+  const describe = (cell: number): string => (mapA && mapB ? comparedAt(mapA, mapB, cell, viewer!.name, other!.name) : layer.read(cell))
 
   return (
     <div className="mv">
@@ -131,14 +135,14 @@ function PlanetMap({ world }: { world: World }) {
         {failure ? <div className="mv-fail"><Empty>This browser could not draw the map. It reported: {failure}.</Empty></div> : (
           <div className="mv-host" ref={host} tabIndex={0} role="application" aria-label="Flat map of the planet. Arrow keys move it, plus and minus zoom, Enter selects the place under the centre mark." />
         )}
-        <div ref={tip} className="mv-tip" hidden={!aim} aria-hidden="true">{aim && <Readout world={world} aim={aim} seen={seen} blank={other ? `Neither ${viewer!.name} nor ${other.name} has been here.` : `${viewer?.name} has not been here.`} value={describe(aim.cell)} layer={layerId} />}</div>
+        <div ref={tip} className="mv-tip" hidden={!aim} aria-hidden="true">{aim && <Readout world={world} aim={aim} seen={seen} blank={unseen} value={describe(aim.cell)} layer={layerId} />}</div>
         <p className="mv-hidden" role="status">{aim?.byKey ? spoken(world, aim, seen, describe(aim.cell), layerId) : ''}</p>
         {place && (
           <section className="k-panel mv-place" aria-label="Selected place">
             <h3>{seen(place.cell) || selection?.kind !== 'cell' ? place.title : 'Blank on this map'}</h3>
             {seen(place.cell)
               ? <>{place.text && <p>{place.text}</p>}{!['', place.title, `Held by ${place.title}`].includes(describe(place.cell)) && <p>{describe(place.cell)}</p>}<p className="mv-dim">{cellFacts(world, place.cell, layerId)}</p></>
-              : <p>{other ? `Neither ${viewer!.name} nor ${other.name}` : viewer?.name} has {other ? '' : 'never '}been there.</p>}
+              : <p>{unseen}</p>}
             <div>
               <Button tone="main" onClick={() => { actions.flyTo(place.cell, 'globe'); actions.open('observe') }}>Show on the planet</Button>
               {place.settlement > 0 && <Button onClick={() => { actions.flyTo(place.cell, 'surface'); actions.open('observe') }}>Go down to it</Button>}
@@ -178,8 +182,7 @@ function Readout({ world, aim, seen, blank, value, layer }: { world: World; aim:
 const spoken = (w: World, a: Aim, seen: Seen, value: string, layer: LayerId): string =>
   seen(a.cell) ? [a.hit?.title ?? cellTitle(w, a.cell), a.hit?.text, value, hazardsAt(w, a.cell), cellFacts(w, a.cell, layer)].filter(Boolean).join('. ') : 'Blank on this map.'
 
-function comparedAt(w: World, a: number, b: number, cell: number, nameA: string, nameB: string): string {
-  const has = (id: number): boolean => { const m = w.maps.get(id); return !!m && bitHas(m.cells, cell) }
-  const x = has(a), y = has(b)
+function comparedAt(a: Uint32Array, b: Uint32Array, cell: number, nameA: string, nameB: string): string {
+  const x = bitHas(a, cell), y = bitHas(b, cell)
   return x && y ? `Known to ${nameA} and ${nameB}` : x ? `Known only to ${nameA}` : y ? `Known only to ${nameB}` : 'Known to neither'
 }

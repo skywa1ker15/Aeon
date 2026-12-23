@@ -11,7 +11,7 @@ import { createWeatherMap } from './globe/skyWeather.ts'
 
 const NOISE_SEED = 0x5ca1e
 /** Camera height above the surface, in planet radii, where clouds have gone and where they are whole. */
-const CLEAR = 0.10, FULL = 1.3
+const CLEAR = 0.12, FULL = 1.8
 const TIERS = { low: { steps: 5, rich: false, noise: 32, stars: 2400 }, medium: { steps: 7, rich: true, noise: 48, stars: 4500 }, high: { steps: 9, rich: true, noise: 64, stars: 6500 } } as const
 
 /**

@@ -18,6 +18,8 @@ export interface Season {
   /** Stock each place would like to hold: places x goods. */
   goals: Float64Array
   slot: Map<number, number>
+  /** Who leads the caravans of a place this season. */
+  leaders: Map<number, number>
   /** Scratch, one number per nearby cell. */
   share: Float64Array
   earned: Float64Array
@@ -74,7 +76,7 @@ export function openSeason(ctx: SimContext): Season {
     for (const c of h.cells) spoilt.set(c, Math.min(spoilt.get(c) ?? 1, 1 - harm * clamp01(h.severity)))
   }
   return {
-    ctx, places, spoilt, gathered: new Map(), worked: new Map(), goals: new Float64Array(places.length * N_GOODS), slot: new Map(places.map((s, i) => [s.id, i])),
+    ctx, places, spoilt, gathered: new Map(), worked: new Map(), goals: new Float64Array(places.length * N_GOODS), slot: new Map(places.map((s, i) => [s.id, i])), leaders: new Map(),
     share: new Float64Array(8), earned: new Float64Array(N_OCCUPATIONS),
   }
 }

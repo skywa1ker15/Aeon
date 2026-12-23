@@ -1,4 +1,4 @@
-import type { Civ, HistoryState, SimContext, StatSeries, World } from '../types.ts'
+import type { Civ, HistoryState, Settlement, SimContext, StatSeries, World } from '../types.ts'
 import { CIV_KINDS, DEATH_CAUSES, TECH_INDEX, TICKS_PER_YEAR } from '../constants.ts'
 import type { DeathCause, Tech } from '../constants.ts'
 import { bitHas } from '../core/bitset.ts'
@@ -70,7 +70,7 @@ function candidates(ctx: SimContext, watch: Watch, now: Mark, earliest: number):
   if (disease && worstDeaths >= 10 && worstDeaths / mean(short) >= 0.12 && killedBy(worst, lately) * 2 >= worstDeaths) {
     out.push({
       kind: 'plague', key: `disease:${worst}`, weight: Math.min(3, 1 + worstDeaths / mean(short) / 0.24), from: short.tick, name: `The ${titled(disease.name)} ${/plague/i.test(disease.name) ? 'Years' : 'Plague'}`,
-      why: `${disease.name} killed ${num(worstDeaths)} people ${between(short.tick, now.tick)}, when the world held about ${num(mean(short))}.`, causes: [disease.eventId],
+      why: `${disease.name} killed ${num(worstDeaths)} people ${between(short.tick, now.tick)}, when the world held about ${num(mean(short))}.`, causes: [disease.eventId], settlements: (disease.places ?? []).slice(-6).reverse(),
     })
   }
 
@@ -98,12 +98,13 @@ function candidates(ctx: SimContext, watch: Watch, now: Mark, earliest: number):
   // Hunger, or a shrinking population without one clear killer.
   const starved = deaths(short, 'starvation'), change = now.population / Math.max(1, long.population)
   const famines = w.history.recent.filter((e) => e.type === 'famine' && e.tick >= short.tick).sort((a, b) => b.importance - a.importance || a.id - b.id).slice(0, 4)
+  const hungry = famines.flatMap((e) => e.settlements).slice(0, 6)
   if (starved / mean(short) >= 0.08 && deaths(lately, 'starvation') * 2 >= starved) {
-    out.push({ kind: 'hunger', key: 'hunger', weight: Math.min(2.2, 1 + starved / mean(short) / 0.2), from: short.tick, name: 'The Great Hunger', why: `${num(starved)} people starved ${between(short.tick, now.tick)}, ${share(starved / mean(short))} of the average population.`, causes: famines.map((e) => e.id) })
+    out.push({ kind: 'hunger', key: 'hunger', weight: Math.min(2.2, 1 + starved / mean(short) / 0.2), from: short.tick, name: 'The Great Hunger', why: `${num(starved)} people starved ${between(short.tick, now.tick)}, ${share(starved / mean(short))} of the average population.`, causes: famines.map((e) => e.id), settlements: hungry })
   }
   if (change <= 0.75) {
     const ranked = now.byCause.map((n, i) => [DEATH_CAUSES[i]!, n - (long.byCause[i] ?? 0)] as const).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 2)
-    out.push({ kind: 'decline', key: 'decline', weight: 1.1 + (0.75 - change), from: long.tick, name: 'The Long Decline', why: `The population fell from ${num(long.population)} to ${num(now.population)} in ${num(years)} years. Most deaths were from ${list(ranked.map(([c, n]) => `${c} (${num(n)})`))}.`, causes: famines.map((e) => e.id) })
+    out.push({ kind: 'decline', key: 'decline', weight: 1.1 + (0.75 - change), from: long.tick, name: 'The Long Decline', why: `The population fell from ${num(long.population)} to ${num(now.population)} in ${num(years)} years. Most deaths were from ${list(ranked.map(([c, n]) => `${c} (${num(n)})`))}.`, causes: famines.map((e) => e.id), settlements: hungry })
   }
 
   // The end of a people that once held a quarter of humanity.
@@ -244,8 +245,10 @@ export function trackEras(ctx: SimContext, watch: Watch, population: number, byS
   const name = uniqueName(w, best.name)
   eras.push({ name, fromTick: from, toTick: w.tick, why: best.why })
   watch.era = { kind: best.kind, key: best.key }
+  // An age that belongs to no people or place in particular is recorded where most people live.
+  const seat = best.civs?.length || best.settlements?.length ? undefined : ctx.settlements().reduce<Settlement | undefined>((a, s) => (!a || bySettlement[s.id]! > bySettlement[a.id]! ? s : a), undefined)
   ctx.emit({
     type: 'era', importance: 3, title: `${name} begins`, description: `A new age is counted from year ${yearOf(from)}: ${inTitle(name)}. ${best.why}`, cause: best.why, causes: best.causes,
-    civs: best.civs ?? [], settlements: best.settlements ?? [], data: { era: name, fromYear: yearOf(from) },
+    civs: seat ? [seat.civId] : best.civs ?? [], settlements: seat ? [seat.id] : best.settlements ?? [], data: { era: name, fromYear: yearOf(from) },
   })
 }

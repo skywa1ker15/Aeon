@@ -4,7 +4,7 @@ import type { HistoryScope } from '../../sim/history/query.ts'
 import type { HistoricalEvent, World } from '../../sim/types.ts'
 import { useStore } from '../state/store.ts'
 import { Empty, Field, formatNumber, formatPercent, humanize, Note, Tabs } from '../ui/kit.tsx'
-import { EntityPicker, useScopeFacts, yearNumber } from './historyParts.tsx'
+import { EntityPicker, StoredStatus, useScopeFacts, useStoredEvents, yearNumber } from './historyParts.tsx'
 import type { ScopeFacts } from './historyParts.tsx'
 
 type Pair = 'civ' | 'settlement' | 'period'
@@ -107,6 +107,9 @@ export function Compare({ world: w, rev }: { world: World; rev: number }) {
   const ids: [number, number] = pair === 'period' ? [0, 0] : [state[pair][0] || fallback[pair][0], state[pair][1] || fallback[pair][1]]
   const scopes = useMemo<[HistoryScope, HistoryScope]>(() => (pair === 'period' ? [{ kind: 'planet' }, { kind: 'planet' }] : [{ kind: pair, id: ids[0] }, { kind: pair, id: ids[1] }]), [pair, ids[0], ids[1]])
   const a = useScopeFacts(w, scopes[0], rev), b = useScopeFacts(w, scopes[1], rev)
+  // Counts are only fair when the smaller events of both sides are in memory too.
+  const [sa, sb] = pair === 'period' ? period : [a, b]
+  const first = useStoredEvents(sa.from, sa.to), second = useStoredEvents(sb.from, sb.to)
   const names: [string, string] = pair === 'period' ? period.map((p) => `Years ${yearNumber(p.from)} to ${yearNumber(p.to)}`) as [string, string] : [a.name, b.name]
 
   const rows = useMemo((): ReturnType<typeof compare> => {
@@ -161,8 +164,9 @@ export function Compare({ world: w, rev }: { world: World; rev: number }) {
                 <tbody>{rows.map((r) => <tr key={r.label}><th scope="row">{WITH_UNIT[r.label] ?? r.label}</th><td>{shown(r.a)}</td><td>{shown(r.b)}</td></tr>)}</tbody>
               </table>
               {rows.length > 0
-                ? <Note>Events are counted from those loaded so far. Major ones are always among them.{pair === 'civ' && ' One food unit feeds one adult for one season.'}</Note>
+                ? <Note>{first.missing + second.missing > 0 ? 'Events are counted from those loaded so far. Major ones are always among them.' : 'All stored events of both sides are counted.'}{pair !== 'period' && ' Each side counts what happened between its beginning and its end.'}{pair === 'civ' && ' One food unit feeds one adult for one season.'}</Note>
                 : <Empty>There is nothing measured to compare here yet.</Empty>}
+              <div className="hist-status" aria-live="polite"><StoredStatus stored={first.busy || first.error || first.missing >= second.missing ? first : second} /></div>
             </div>
             <div>
               {pair !== 'period' && <Tabs label="Line up by" value={state.align} onChange={(align) => set({ align })} tabs={[{ id: 'calendar', label: 'Same calendar years' }, { id: 'age', label: 'Years since each began' }]} />}

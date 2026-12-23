@@ -67,6 +67,11 @@ export function rainRatio(w: World, cell: number): number {
   return w.planet.rain[cell]! / Math.max(1, seasonalRain(w, cell, w.tick))
 }
 
+/** Water in the rivers around a cell over the last year against normal: 1 = normal, 0 = dry beds. The first year of a world counts as normal. */
+export const riverShare = (w: World, cell: number): number => w.climate.record?.flow?.[w.planet.region[cell]!] ?? 1
+/** Discharge of the river in a cell as it runs now, in the units of planet.river, which holds the normal discharge. */
+export const riverFlow = (w: World, cell: number): number => w.planet.river[cell]! * riverShare(w, cell)
+
 /** Typical tree cover (0..1) of each biome in balance, in BIOMES order. Cells differ a little, see hydrology.forestAt. */
 export const FOREST_COVER = Float32Array.from([0, 0, 0, 0, 0.03, 0.72, 0.75, 0.95, 0.05, 0.1, 0.16, 0.92, 0, 0.35, 0.08])
 if (FOREST_COVER.length !== BIOMES.length) throw new Error('FOREST_COVER must cover every biome')
@@ -115,12 +120,14 @@ const growthAt = (t: number): number => (t <= 2 ? 0 : t < 15 ? (t - 2) / 13 : 1)
 /** Water the sun could evaporate in a year, mm (Turc). Written out here because it runs twice per land cell and season. */
 const evaporation = (t: number): number => (t > -9 ? 300 + 25 * t + 0.05 * t * t * t : 60)
 
-/** The season's weather everywhere, and the fast answer of soil moisture and plants to it. Over water only temperature is kept. */
+/** The season's weather everywhere, and the fast answer of soil moisture and plants to it. Over water only temperature and rain are kept. */
 export function runWeather(ctx: SimContext): void {
   const { w } = ctx, p = w.planet, cg = climateGrid(p.grid)
   weatherFields(ctx, cg)
   const { weather, links, hemisphere, wetSeason } = cg
-  const { tempMean, tempSwing, precip, temp, rain, snow, water, river, moisture, vegetation, soil, pollution, farmed, biome } = p
+  const { tempMean, tempSwing, precip, temp, rain, snow, water, river, moisture, vegetation, forest, soil, pollution, farmed, biome, region } = p
+  const flows = w.climate.record?.flow, grazed = new Float32Array(p.regions.length)
+  for (let r = 0; r < grazed.length; r++) grazed[r] = p.regions[r]!.grazed ?? 0
   const phase = SEASON_PHASE[ctx.season]!, tilt = ruleForcing(w.rules).swing
   const fert = fertilisation(w), regrowth = Math.min(1, 0.35 * w.config.rates.ecology)
   for (let c = 0; c < temp.length; c++) {
@@ -129,13 +136,12 @@ export function runWeather(ctx: SimContext): void {
     const annual = tempMean[c]! + (weather[a]! + weather[b]!) * 0.5
     const t100 = annual + swing * phase
     temp[c] = t100
-    if (water[c] !== WATER_NONE) continue
-
     const normal = precip[c]!
     // Dry places have the least reliable rain.
     const luck = 1 + (normal < 850 ? 0.54 - 0.00035 * normal : 0.2425) * (weather[a + 2]! + weather[b + 2]!) * 0.5
     const mm = normal * 0.125 * (1 + wetSeason[c]! * phase) * (weather[a + 1]! + weather[b + 1]!) * (luck > 0.05 ? luck : 0.05)
     rain[c] = mm
+    if (water[c] !== WATER_NONE) continue
 
     // Snow lies from about 1 C down and is complete by -7 C if enough falls.
     const t = t100 * 0.01, old = snow[c]!
@@ -152,8 +158,10 @@ export function runWeather(ctx: SimContext): void {
     const mean = annual * 0.01
     const x = (4.6 * (mm * (1 - 0.7 * cold) + melt)) / evaporation((t + mean) * 0.5), held = x * (1 + x * (0.5 + x * 0.1667))
     let ground = held / (1 + held)
-    const flow = river[c]!
-    if (flow > 1) ground += (1 - ground) * (flow < 60 ? 0.008 * flow : 0.48)
+    if (river[c]! > 1) {
+      const flow = river[c]! * (flows?.[region[c]!] ?? 1)
+      ground += (1 - ground) * (flow < 60 ? 0.008 * flow : 0.48)
+    }
     if (biome[c] === WETLAND) ground = 0.7 + 0.3 * ground
     const m = moisture[c]! + 0.5 * (ground - moisture[c]!)
     moisture[c] = m
@@ -169,6 +177,8 @@ export function runWeather(ctx: SimContext): void {
       goal *= 1 - 0.6 * (dirt < 1 ? dirt : 1)
       pollution[c] = dirt > 0.001 ? dirt * POLLUTION_KEPT : 0
     }
+    // Wild herds keep open country cropped, but most leaves of a closed forest hang out of their reach.
+    goal *= 1 - (grazed[region[c]!] ?? 0) * (1 - 0.6 * forest[c]!)
     goal = goal > 1 ? 1 : goal > 0 ? goal : 0
     const v = vegetation[c]!
     vegetation[c] = v + (goal - v) * (v < goal ? regrowth * growthAt(t) : 0.22)

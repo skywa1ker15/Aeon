@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { FLOOD, FLOOD_GLSL } from './flood.ts'
 import { HALF, LEVEL_N, STEPS } from './terrainCore.ts'
 import { MACRO_N, MACRO_STEP, V_SCALE } from './terrainMacro.ts'
 import { DETAIL } from './terrainTextures.ts'
@@ -59,6 +60,26 @@ vec2 stage(vec2 p) {
   vec2 a0 = texelFetch(uHeight, ivec3(i, l), 0).rg, b0 = texelFetch(uHeight, ivec3(i + ivec2(1, 0), l), 0).rg;
   vec2 a1 = texelFetch(uHeight, ivec3(i + ivec2(0, 1), l), 0).rg, b1 = texelFetch(uHeight, ivec3(i + ivec2(1, 1), l), 0).rg;
   return mix(mix(a0, b0, t.x), mix(a1, b1, t.x), t.y);
+}
+/* Level of the water sheet. A dry vertex takes the level of the water one or two vertices away, so the sheet runs flat into the
+   bank instead of climbing it; far from any water it lies deep in the ground. */
+float sheet(vec2 p, float s, float ground) {
+  float a = max(abs(p.x), abs(p.y));
+  int l = a < REACH.z - 4. ? 2 : a < REACH.y - 16. && uFine > .5 ? 1 : 0;
+  vec2 g = clamp(p / STEP[l] + ${f(LEVEL_N / 2)}, 0., ${f(LEVEL_N - 1.001)});
+  ivec2 i = ivec2(g); vec2 t = g - vec2(i);
+  vec4 y = vec4(texelFetch(uHeight, ivec3(i, l), 0).g, texelFetch(uHeight, ivec3(i + ivec2(1, 0), l), 0).g, texelFetch(uHeight, ivec3(i + ivec2(0, 1), l), 0).g, texelFetch(uHeight, ivec3(i + ivec2(1, 1), l), 0).g);
+  vec4 k = (vec4((1. - t.x) * (1. - t.y), t.x * (1. - t.y), (1. - t.x) * t.y, t.x * t.y) + 1e-3) * step(vec4(-5000.), y);
+  float n = k.x + k.y + k.z + k.w;
+  if (n > 0.) return dot(y, k) / n;
+  float low = 1e5;
+  for (int r = 1; r <= 2; r++) for (int d = 0; d < 9; d++) {
+    if (d == 4) continue;
+    ivec2 q = ivec2(clamp((p + vec2(d % 3 - 1, d / 3 - 1) * s * float(r)) / STEP[l] + ${f(LEVEL_N / 2 + 0.5)}, 0., ${f(LEVEL_N - 1)}));
+    float w = texelFetch(uHeight, ivec3(q, l), 0).g;
+    if (w > -5000.) low = min(low, w);
+  }
+  return low < 1e4 ? low : ground - 200.;
 }
 /* Patch corner to stage position; odd vertices slide onto the coarser grid as the patch nears its far limit. */
 vec2 stagePoint() {
@@ -254,6 +275,16 @@ if (depth > 0.) {
 N = normalize(N + bump * flatten);
 N = normalize(mix(N, vec3(0., 1., 0.), puddle));
 if (puddle > 0.) { float fr = .02 + .98 * pow(1. - max(dot(N, V), 0.), 5.); gGlow += skyColour(reflect(-V, N)) * fr * puddle; shine = mix(shine, .08, puddle); albedo *= 1. - .45 * puddle; }
+// A flood: brown water over the low ground, ruffled by the wind, with the ground just showing where it is shallow.
+float over = uFlood.w > 0. ? floodDepth(vW) + (pf.r - .5) * .3 : 0.;
+if (over > .02) {
+  float k = smoothstep(.02, .2, over);
+  vec4 r1 = det(${DETAIL.water}, (P - uWind * uTime * .5) / 9., dx / 9., dy / 9.), r2 = det(${DETAIL.water}, (Q - uWind.yx * uTime * .3) / 31., dx / 31., dy / 31.);
+  vec3 W = normalize(vec3((r1.gb + r2.gb) * .14, 1.).xzy);
+  float fr = .02 + .98 * pow(1. - max(dot(W, V), 0.), 5.);
+  albedo = mix(albedo, mix(albedo * .6, vec3(.15, .105, .06), clamp(.45 + over * .9, 0., .96)), k);
+  N = normalize(mix(N, W, k)); gGlow = mix(gGlow, skyColour(reflect(-V, W)) * fr, k); shine = mix(shine, .12, k); gAO = mix(gAO, 1., k);
+}
 diffuseColor.rgb = albedo; gRough = clamp(shine, .05, 1.); gN = N;
 `
 
@@ -329,7 +360,7 @@ export function stageMaterial(kind: 'ground' | 'water', uniforms: StageUniforms,
   if (low) m.defines = { ...m.defines, STAGE_LOW: 1 }
   m.customProgramCacheKey = () => `aeon-${kind}-${low}`
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, uniforms)
+    Object.assign(s.uniforms, uniforms, ground ? { uFlood: FLOOD } : {})
     const swap = (src: string, chunk: string, code: string): string => src.replace(`#include <${chunk}>`, code)
     let v = s.vertexShader.replace('#include <common>', `#include <common>\n${VERTEX_HEAD}\n${ground ? 'uniform vec4 uSun; varying float vShade;' : 'uniform float uTime; uniform vec4 uSky; uniform vec2 uWind;'}`)
     v = swap(v, 'beginnormal_vertex', 'vec3 objectNormal = vec3(0., 1., 0.);')
@@ -347,11 +378,11 @@ if (uSun.w > .5) {
 }
 vW = transformed;`.replace('SHADE_STEPS', low ? '8' : '13') : /* glsl */ `
 vec2 at = stagePoint(), hw = stage(at);
-float level = max(hw.y, hw.x - 40.), deep = clamp((level - hw.x) * .4 - .4, 0., 1.);
+float level = sheet(at, aPatch.z / 32., hw.x), deep = clamp((level - hw.x) * .4 - .4, 0., 1.);
 float ph = dot(at, uWind), swell = sin(ph * .11 - uTime * .9) * .6 + sin(ph * .067 + at.x * .05 - uTime * .63) * .8;
 vec3 transformed = vec3(at.x, level + swell * deep * .22 * uSky.w * step(length(at - uEye.xy), 1500.), at.y);
 vW = transformed;`)
-    let p = s.fragmentShader.replace('#include <common>', `#include <common>\n${FRAGMENT_HEAD}\n${ground ? 'uniform sampler2D uPlan; uniform vec4 uPlanRect; uniform vec3 uRock; uniform float uClear; uniform vec2 uWoods; varying float vShade;' : 'uniform vec2 uWind;'}`)
+    let p = s.fragmentShader.replace('#include <common>', `#include <common>\n${FRAGMENT_HEAD}\n${ground ? 'uniform sampler2D uPlan; uniform vec4 uPlanRect; uniform vec3 uRock; uniform float uClear; uniform vec2 uWoods, uWind; varying float vShade;' + FLOOD_GLSL : 'uniform vec2 uWind;'}`)
     p = p.replace('void main() {', 'void main() {\n  float gRough, gAO; vec3 gN, gGlow = vec3(0.);')
     p = swap(p, 'map_fragment', ground ? GROUND : WATER)
     p = swap(p, 'roughnessmap_fragment', 'float roughnessFactor = gRough;')

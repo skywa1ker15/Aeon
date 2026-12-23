@@ -1,0 +1,13 @@
+/* The question before a private world is closed, and the offer to open one that was left behind. */
+.sh-ask { box-sizing: border-box; width: min(580px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--line-strong); border-radius: var(--r2); background: var(--surface-solid); color: var(--text); font-size: var(--t-body); line-height: 1.5; box-shadow: 0 24px 80px rgb(0 0 0 / .5) }
+.sh-ask::backdrop { background: rgb(5 6 7 / .55) }
+.sh-ask h2 { margin: 0 0 var(--s2); font-size: var(--t-title); font-weight: 560; line-height: 1.25 }
+.sh-ask p { margin: 0 0 var(--s4); color: var(--text-2); overflow-wrap: anywhere }
+.sh-ask .sh-ask-bad { color: var(--bad) }
+.sh-left { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); margin-top: var(--s5); padding-top: var(--s5); border-top: 1px solid var(--line) }
+.sh-left p { margin: 0; flex: 1 1 100%; color: var(--text) }
+@media (max-width: 640px) {
+  .sh-ask .sh-row { display: grid }
+  .sh-strip:has(.k-link + .k-link) { flex-wrap: wrap; row-gap: 0 }
+  .sh-strip:has(.k-link + .k-link) p { flex: 1 1 100% }
+}

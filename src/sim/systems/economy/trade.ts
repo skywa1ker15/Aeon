@@ -64,23 +64,27 @@ function bestCargo(season: Season, from: Settlement, to: Settlement, capacityOfR
 }
 
 /** The resident who leads the caravan: the most skilled merchant, or whoever bargains best. */
-function leadTrader(ctx: SimContext, s: Settlement): number {
-  const p = ctx.w.people, skill = SKILLS.indexOf('trading')
+function leadTrader(season: Season, s: Settlement): number {
+  const known = season.leaders.get(s.id)
+  if (known !== undefined) return known
+  const { ctx } = season, p = ctx.w.people, skill = SKILLS.indexOf('trading')
   let best = -1, top = -1
   for (const r of ctx.residents(s.id)) {
     if (p.army[r] || p.health[r] < 0.4 || ctx.tick - p.bornTick[r] < 15 * 4) continue
     const score = p.skills[r * N_SKILLS + skill] + (isMerchant(p.occupation[r]) ? 300 : 0)
     if (score > top) { top = score; best = r }
   }
-  return best < 0 ? 0 : p.id[best]
+  const id = best < 0 ? 0 : p.id[best]
+  season.leaders.set(s.id, id)
+  return id
 }
 
-function send(ctx: SimContext, route: TradeRoute, from: Settlement, to: Settlement, cargo: Cargo, effort: number): number {
-  const { w } = ctx
+function send(season: Season, route: TradeRoute, from: Settlement, to: Settlement, cargo: Cargo, effort: number): number {
+  const { ctx } = season, { w } = ctx
   const amount = load(from, cargo.good, cargo.amount)
   if (amount <= 0) return 0
   const arriveTick = ctx.tick + Math.max(1, Math.ceil(effort / (PACE * landSpeed(from))))
-  const c = w.caravans.create((id) => ({ id, routeId: route.id, good: cargo.good, amount, departTick: ctx.tick, arriveTick, from: from.id, to: to.id, traderId: leadTrader(ctx, from) }))
+  const c = w.caravans.create((id) => ({ id, routeId: route.id, good: cargo.good, amount, departTick: ctx.tick, arriveTick, from: from.id, to: to.id, traderId: leadTrader(season, from) }))
   ctx.schedule(arriveTick, 'economy:arrive', { caravanId: c.id })
   if (!route.goods.includes(cargo.good)) route.goods.push(cargo.good)
   return amount
@@ -88,7 +92,7 @@ function send(ctx: SimContext, route: TradeRoute, from: Settlement, to: Settleme
 
 /** One yearly exchange. Goods are bartered for goods; what one side cannot match is paid from its public chest, or shared among kin. */
 function exchange(season: Season, route: TradeRoute, a: Settlement, b: Settlement, effort: number, routes: Map<number, number>): void {
-  const { ctx } = season, { w } = ctx, treaty = accord(w, a, b)
+  const { w } = season.ctx, treaty = accord(w, a, b)
   const out = bestCargo(season, a, b, capacity(w, a, routes.get(a.id) ?? 1), effort, treaty), back = bestCargo(season, b, a, capacity(w, b, routes.get(b.id) ?? 1), effort, treaty)
   const worth = (c: Cargo | null): number => (c ? (c.amount * VALUE[c.good] * (a.price[c.good] + b.price[c.good])) / 2 : 0)
   const settle = (c: Cargo, seller: Settlement, buyer: Settlement, returned: number): void => {
@@ -100,7 +104,7 @@ function exchange(season: Season, route: TradeRoute, a: Settlement, b: Settlemen
       // Nobody gives away much more than they get.
       c.amount *= Math.min(1, (1.3 * returned + paid + 0.5 * GIFTS) / price)
     }
-    send(ctx, route, seller, buyer, c, effort)
+    send(season, route, seller, buyer, c, effort)
   }
   const outWorth = worth(out), backWorth = worth(back)
   if (out) settle(out, a, b, backWorth)
@@ -195,7 +199,7 @@ function openRoute(ctx: SimContext, a: Settlement, b: Settlement, way: { path: n
   const abroad = a.civId !== b.civId && !!a.civId && !!b.civId
   if (abroad && !relationOf(w, a.civId, b.civId)) contact(ctx, a.civId, b.civId, `traders travelled between ${a.name} and ${b.name}`)
   // Between two states the first route is news; inside one, only trade between large towns.
-  if (a.mobile || b.mobile || a.population + b.population < (abroad ? 100 : 500)) return
+  if (a.mobile || b.mobile || a.population + b.population < (abroad ? 160 : 500)) return
   const [seller, buyer] = a.price[g] <= b.price[g] ? [a, b] : [b, a]
   const km = Math.round(way.path.length * cellSizeKm(w.planet))
   ctx.emit({

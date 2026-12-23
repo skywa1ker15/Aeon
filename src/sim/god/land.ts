@@ -140,7 +140,7 @@ function relocate(a: Act, s: Settlement, out: Aftermath): void {
     const km = Math.round(distanceKm(w.planet, old, to))
     ctx.signals.hardship.set(s.id, ctx.emit({
       type: 'migration', importance: rows.length >= 100 ? 3 : 2, title: `${s.name} moved to higher ground`, cell: to, ...link,
-      description: `Water covered ${s.name}. Its ${plural(rows.length, 'resident')} left their buildings and half of their goods behind and settled again ${km} km away.`, data: { distanceKm: km, population: rows.length },
+      description: `Water covered ${s.name}. Its ${plural(rows.length, 'resident')} left their buildings and half of their goods behind and settled again ${km} km away.`, data: { distanceKm: km, population: rows.length, fromCellId: old },
     }))
     out.moved.push(s.name)
     return

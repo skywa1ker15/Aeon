@@ -2,47 +2,37 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import { chronicle, eventsFor } from '../../sim/history/query.ts'
 import type { HistoryScope } from '../../sim/history/query.ts'
 import { sentences } from '../../sim/history/phrases.ts'
-import type { HistoricalEvent, PersonRecord, World } from '../../sim/types.ts'
-import { eventCoverage, findPerson, loadEvents } from '../state/data.ts'
+import type { HistoricalEvent, World } from '../../sim/types.ts'
+import { findChildren, findPerson } from '../state/data.ts'
+import { FAMILY_LIMIT, readFamily } from '../state/family.ts'
+import type { FamilyRecords } from '../state/family.ts'
 import { actions, useStore } from '../state/store.ts'
+import { cellOf } from '../shell/entity.ts'
 import { Button, Empty, Field, Tabs } from '../ui/kit.tsx'
 import './history.css'
 import { Compare } from './historyCompare.tsx'
 import { Descent } from './historyDescent.tsx'
-import { choices, EntityPicker, PeriodSlider, scopeId, SCOPES, spanText, useScopeFacts, yearNumber } from './historyParts.tsx'
+import { choices, EntityPicker, PeriodSlider, scopeId, SCOPES, spanText, StoredStatus, useScopeFacts, useStoredEvents, yearNumber } from './historyParts.tsx'
 import type { Curve, ScopeKind } from './historyParts.tsx'
+import { DETAIL, page, setReading, useReading } from './historyReading.ts'
+import type { Mode, Reading } from './historyReading.ts'
 
-type Mode = 'chronicle' | 'compare' | 'descent'
 type Chapter = ReturnType<typeof chronicle>[number]
-interface Reading { mode: Mode; scope: HistoryScope; /** Chosen years; null = the whole lifetime of the scope. */ period: { from: number; to: number } | null; /** Lowest importance told. */ least: number }
 const LEVELS: { value: number; label: string }[] = [
   { value: 0, label: 'Everything, with births and deaths' }, { value: 1, label: 'Local events and up' }, { value: 2, label: 'Notable events and up' }, { value: 3, label: 'Major events and up' }, { value: 4, label: 'Turning points only' },
 ]
-/** A planet is told by its major events, a person by everything that happened to them. */
-const DETAIL: Record<ScopeKind, number> = { planet: 3, civ: 2, settlement: 1, region: 2, person: 0, family: 0 }
-/** More stored files than this are read only when asked for. */
-const AUTO_LOAD_FILES = 6
-
-const memory: { reading: Reading; scroll: number } = { reading: { mode: 'chronicle', scope: { kind: 'planet' }, period: null, least: DETAIL.planet }, scroll: 0 }
-/** Opens the chronicle at one civilization, settlement, person, family or region. */
-export function openHistory(scope: HistoryScope): void {
-  memory.reading = { mode: 'chronicle', scope, period: null, least: DETAIL[scope.kind] }
-  memory.scroll = 0
-  actions.open('history')
-}
-
 /** Written history of the world, comparison of two parts of it, and the rise and end of civilizations. */
 export function HistoryView() {
   const world = useStore((s) => s.world)
   const rev = useStore((s) => s.rev)
-  const [reading, setReading] = useState(memory.reading)
+  const reading = useReading(), set = setReading
   const scroller = useRef<HTMLDivElement>(null)
-  const set = useCallback((patch: Partial<Reading>): void => setReading((r) => { memory.reading = { ...r, ...patch }; return memory.reading }), [])
-  useEffect(() => { if (scroller.current) scroller.current.scrollTop = memory.scroll }, [])
+  // A record beside this view can open another chronicle while it is on screen.
+  useEffect(() => { if (scroller.current) scroller.current.scrollTop = page.scroll }, [reading.scope])
   if (!world) return <div className="hist-root"><div className="hist-scroll"><div className="hist-top"><h1>History</h1><Empty>No world is open.</Empty></div></div></div>
   return (
     <div className="hist-root">
-      <div className="hist-scroll" ref={scroller} onScroll={(e) => { memory.scroll = e.currentTarget.scrollTop }}>
+      <div className="hist-scroll" ref={scroller} onScroll={(e) => { page.scroll = e.currentTarget.scrollTop }}>
         <nav className="hist-modes" aria-label="Ways to read history">
           <Tabs<Mode> label="Ways to read history" value={reading.mode} onChange={(mode) => { set({ mode }); scroller.current?.scrollTo(0, 0) }}
             tabs={[{ id: 'chronicle', label: 'Chronicle' }, { id: 'compare', label: 'Compare' }, { id: 'descent', label: 'Splits and mergers' }]} />
@@ -55,59 +45,31 @@ export function HistoryView() {
   )
 }
 
-interface Stored { /** Files of smaller events that are not in memory yet. */ missing: number; busy: boolean; error: string; load: () => void }
-/** Reads the stored events of the chosen years. Major events are already loaded with the world. */
-function useStoredEvents(from: number, to: number, wanted: boolean, loaded: readonly HistoricalEvent[]): Stored {
-  const missing = useMemo(() => { if (!wanted) return 0; const c = eventCoverage(from, to); return c.needed - c.loaded }, [from, to, wanted, loaded])
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const load = useCallback((): void => {
-    setBusy(true)
-    setError('')
-    loadEvents(from, to).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false))
-  }, [from, to])
-  useEffect(() => setError(''), [from, to, wanted])
-  useEffect(() => {
-    if (!missing || missing > AUTO_LOAD_FILES || busy || error) return
-    // Waits until the slider rests.
-    const t = setTimeout(load, 300)
-    return () => clearTimeout(t)
-  }, [missing, busy, error, load])
-  return { missing, busy, error, load }
-}
-
-interface Kin { records: PersonRecord[]; /** Birth of the earliest known ancestor. */ since: number }
-const NO_KIN: Kin = { records: [], since: -1 }
-/** Records of the dead parents and grandparents of a person, so a family's story reaches back beyond the living. */
-function useAncestors(w: World, scope: HistoryScope): Kin {
+interface Kin extends FamilyRecords { id: number; /** The archive of the dead is being read for this family. */ busy: boolean }
+const NO_KIN: Kin = { id: 0, records: [], since: -1, capped: false, gaps: false, busy: false }
+/** Dead relatives of a person, up and down the line, so a family's story reaches beyond the living. Read again as a private copy runs on. */
+function useFamilyRecords(w: World, scope: HistoryScope): Kin {
   const [kin, setKin] = useState(NO_KIN)
-  const id = scope.kind === 'family' ? scope.id : 0
+  const mode = useStore((s) => s.mode)
+  const id = scope.kind === 'family' && scope.id > 0 ? scope.id : 0
+  const latest = useRef(w)
+  latest.current = w
   useEffect(() => {
-    setKin(NO_KIN)
+    setKin(id ? { ...NO_KIN, id, busy: true } : NO_KIN)
     if (!id) return
-    let live = true
-    void (async () => {
-      const found: PersonRecord[] = [], seen = new Set<number>()
-      let front = [id], since = w.tick
-      // Five generations back at most.
-      for (let depth = 0; depth < 6 && front.length; depth++) {
-        const next: number[] = []
-        for (const who of front) {
-          if (!who || seen.has(who)) continue
-          seen.add(who)
-          const row = w.people.row(who)
-          const r = row >= 0 ? null : w.history.pendingDead.find((p) => p.id === who) ?? await findPerson(who).catch(() => null)
-          if (r) found.push(r)
-          if (row >= 0 || r) since = Math.min(since, row >= 0 ? w.people.bornTick[row]! : r!.born)
-          next.push(row >= 0 ? w.people.mother[row]! : r?.mother ?? 0, row >= 0 ? w.people.father[row]! : r?.father ?? 0)
-        }
-        front = next
-      }
-      if (live) setKin({ records: found, since: Math.max(0, since) })
-    })()
-    return () => { live = false }
-  }, [id, w])
-  return kin
+    let live = true, timer: ReturnType<typeof setTimeout> | undefined
+    const read = async (): Promise<void> => {
+      const at = latest.current
+      const found = await readFamily(at, id, { person: findPerson, children: findChildren })
+      if (!live) return
+      setKin({ ...found, id, busy: false })
+      const watch = (): void => { timer = setTimeout(() => { if (latest.current.tick === at.tick) watch(); else void read() }, 2000) }
+      watch()
+    }
+    void read()
+    return () => { live = false; clearTimeout(timer) }
+  }, [id, w.meta.id, mode])
+  return kin.id === id ? kin : NO_KIN
 }
 
 function Chronicle({ world: w, rev, reading, set }: { world: World; rev: number; reading: Reading; set: (r: Partial<Reading>) => void }) {
@@ -115,12 +77,12 @@ function Chronicle({ world: w, rev, reading, set }: { world: World; rev: number;
   const loaded = useDeferredValue(useStore((s) => s.events))
   const version = useDeferredValue(rev)
   const selection = useStore((s) => s.selection)
-  const { records, since } = useAncestors(w, scope)
+  const { records, since, capped, gaps, busy: tracing } = useFamilyRecords(w, scope)
   const about = useScopeFacts(w, scope, rev)
   // A family's story starts with its earliest known member.
   const facts = since < 0 ? about : { ...about, from: since }
   const from = Math.max(facts.from, reading.period?.from ?? facts.from), to = Math.max(from + 1, Math.min(facts.to, reading.period?.to ?? facts.to))
-  const stored = useStoredEvents(from, to, least < 3, loaded)
+  const stored = useStoredEvents(from, to, least < 3)
 
   const own = useMemo(() => eventsFor(w, loaded, scope, records), [w, version, loaded, scope, records])
   // A period ends where the next one starts, so its last moment counts only when nothing follows.
@@ -143,11 +105,13 @@ function Chronicle({ world: w, rev, reading, set }: { world: World; rev: number;
   const choose = (kind: ScopeKind): void => {
     if (kind === 'planet') { set({ scope: { kind }, period: null, least: DETAIL.planet }); return }
     // Starts with what is selected, or with the most important one of its kind.
+    const here = kind === 'region' && selection ? cellOf(w, loaded, selection) : -1
     const same = selection && (selection.kind === kind || (kind === 'family' && selection.kind === 'person')) ? selection.id : 0
-    const id = same || scopeSwap(scope, kind) || (choices(w, kind, '')[0]?.id ?? -1)
+    const id = here >= 0 ? w.planet.region[here]! : same || scopeSwap(scope, kind) || (choices(w, kind, '', { events: loaded })[0]?.id ?? -1)
     set({ scope: { kind, id }, period: null, least: DETAIL[kind] })
   }
   const nobody = scope.kind !== 'planet' && scope.id < 0
+  const person = facts.name.replace(/^The family of /, '')
   const title = scope.kind === 'planet' ? `The history of ${facts.name}` : facts.name
 
   return (
@@ -157,7 +121,7 @@ function Chronicle({ world: w, rev, reading, set }: { world: World; rev: number;
         {!nobody && <p>{told.length > 0 ? `${told.length === 1 ? 'One recorded event' : `${told.length.toLocaleString('en')} recorded events`}, ${spanText(from, to, w.tick)}. Select any sentence to open its event.` : `${sentenceStart(spanText(from, to, w.tick))}.`}</p>}
         <div className="hist-controls">
           <Field label="Chronicle of"><select value={scope.kind} onChange={(e) => choose(e.target.value as ScopeKind)}>{SCOPES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></Field>
-          {scope.kind !== 'planet' && <EntityPicker world={w} kind={scope.kind} value={scopeId(scope)} name={nobody ? '' : facts.name.replace(/^The family of /, '')} label="Name" onPick={(id) => set({ scope: { kind: scope.kind as 'civ', id }, period: null })} />}
+          {scope.kind !== 'planet' && <EntityPicker world={w} kind={scope.kind} value={scopeId(scope)} name={nobody ? '' : person} label="Name" onPick={(id) => set({ scope: { kind: scope.kind as 'civ', id }, period: null })} />}
           <Field label="Tell"><select value={least} onChange={(e) => set({ least: +e.target.value })}>{LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}</select></Field>
           {eras.length > 0 && scope.kind !== 'person' && (
             <Field label="Years"><select value={!reading.period ? 'all' : era < 0 ? 'own' : era} onChange={(e) => { const x = eras[+e.target.value]; set({ period: x ? { from: x.fromTick, to: x.toTick < 0 ? w.tick : x.toTick } : null }) }}>
@@ -168,9 +132,10 @@ function Chronicle({ world: w, rev, reading, set }: { world: World; rev: number;
         </div>
         {!nobody && facts.to - facts.from > 8 && <PeriodSlider start={facts.from} end={facts.to} from={from} to={to} curve={curve} marks={eras.slice(1).map((e) => e.fromTick)} onChange={(a, b) => set({ period: a <= facts.from && b >= facts.to - 4 ? null : { from: a, to: b } })} />}
         <div className="hist-status" aria-live="polite">
-          {stored.busy && <p>Reading the stored events of these years.</p>}
-          {!stored.busy && stored.error && <p>{stored.error} <Button onClick={stored.load}>Try again</Button></p>}
-          {!stored.busy && !stored.error && stored.missing > AUTO_LOAD_FILES && <p>Smaller events of these years are in {stored.missing} more files. <Button onClick={stored.load}>Read them</Button></p>}
+          {tracing && <p>Reading the archive of the dead for the relatives of {person}.</p>}
+          {capped && <p>This family is very large. Its story covers the ancestors on record and the first {FAMILY_LIMIT} descendants found.</p>}
+          {!capped && gaps && <p>The records of some relatives were not found, so their part of the story may be missing.</p>}
+          <StoredStatus stored={stored} />
         </div>
       </header>
       {chapters.length > 0

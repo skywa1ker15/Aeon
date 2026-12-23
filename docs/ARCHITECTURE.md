@@ -22,7 +22,7 @@ src/web       React interface, Three.js views, sandbox worker, audio
 
 ## Hard rules
 
-1. **Determinism.** `src/sim` never uses `Math.random`, `Date`, `performance`, locale functions, or `Math.sin/cos/tan/exp/log/pow/atan2/...` (use `core/dmath.ts`; `**` with non-integer exponents is also out). Randomness comes from `ctx.rng('unique key')`, which is derived from seed, key and tick. Nothing random is saved, so save + load + run equals run.
+1. **Determinism.** `src/sim` never uses `Math.random`, `Date`, `performance`, locale functions, or `Math.sin/cos/tan/exp/log/pow/atan2/...` (use `core/dmath.ts`; `**` with non-integer exponents is also out). Randomness comes from `ctx.rng('unique key')`, which is derived from seed, key and tick. Nothing random is saved, so save + load + run equals run. One exception is saved: `meta.detour`, a number the runner raises when some season cannot be computed. It is mixed into every draw from then on, so the world gets past that season on another course and still replays exactly.
 2. **Node runs the TypeScript directly** (type stripping): imports carry the `.ts` extension, types use `import type`, and there are no enums, namespaces or constructor parameter properties.
 3. **State is plain data** in `World` (see `types.ts`). No Map, Set, Date, functions or class instances except EntityTable, EventQueue, PeopleStore. The codec then saves new fields by itself. Module-level mutable state is forbidden in `src/sim` except pure caches keyed by immutable input.
 4. **Every event has a cause** and, where one exists, links to earlier events through `causes`. Use `ctx.signals.hardship` to find the hazard, famine or war behind a hardship.
@@ -49,7 +49,8 @@ A system may read anything but writes only its own columns. Shared writes go thr
 | planet.owner | `civilization.recomputeTerritory` only |
 | planet.settlementAt | settlements (`newSettlement`, moves, `endSettlement`) |
 | hazards | disasters (`triggerHazard`) |
-| species.pop, species.domesticatedTick, region.habitat | ecology; economy removes game through `harvestGame` |
+| climate.record: the weather of the last year and its normals, and how full the rivers run | disasters (`observe`). `planet.river` is the normal discharge; read what a river carries now with `riverFlow` |
+| species.pop, species.domesticatedTick, region.habitat, region.grazed (what wild herds take from the plants) | ecology; economy removes game through `harvestGame` |
 | needs, occupation, action, goal, skills, relationships, stress, settlement.labor | behaviour (others may call `remember`, `relate`, nudge stress) |
 | stock, price, produced, consumed, treasury, wealth, foodSecurity, trade, deposits, needs.food | economy (`addStock`, `takeStock` for others) |
 | infection, immune, diseases, sanitation | health |

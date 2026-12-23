@@ -3,6 +3,7 @@ import { MODS, WATER_NONE } from '../../constants.ts'
 import { clamp } from '../../core/dmath.ts'
 import { MAX_NEIGHBORS } from '../../core/grid.ts'
 import type { SimContext, Species, World } from '../../types.ts'
+import { riverFlow } from '../environment-weather.ts'
 import { AREA, HUNTED, KILLED, LOSS_SLOTS, STREAM, VEG, isWaterRegion } from './regions.ts'
 
 /** kg of meat that feed one adult for a season, and the edible share of a carcass. */
@@ -38,13 +39,14 @@ function grounds(w: World, cell: number, marine: boolean): Ground[] {
       if (land && !atSea) share = (CATCH_LAND * clamp(p.vegetation[c]! / Math.max(0.05, e?.[VEG] ?? p.vegetation[c]!), 0.2, 2) * (1 - 0.8 * p.farmed[c]!)) / region.cells.length
     } else if (atSea) {
       if (!land) share = (CATCH_SEA * boats) / region.cells.length
-    } else if (e && e[STREAM]! > 0 && (!land || p.river[c]! >= 1)) {
+    } else if (e && e[STREAM]! > 0 && (!land || riverFlow(w, c) >= 1)) {
       fresh = true
       share = CATCH_FRESH / Math.max(1, e[STREAM]! * region.cells.length)
     }
     if (share <= 0) continue
-    const known = out.find((g) => g.region === r)
-    if (known) known.share += share * skill
+    let i = 0
+    while (i < out.length && out[i]!.region !== r) i++
+    if (i < out.length) out[i]!.share += share * skill
     else out.push({ region: r, share: share * skill, fresh })
   }
   return out
@@ -59,10 +61,14 @@ const isGame = (s: Species, marine: boolean, fresh: boolean): boolean => {
 const reachable = (g: Ground, s: Species): number => Math.min(0.5, g.share * appeal(s))
 
 function stock(w: World, ground: Ground[], marine: boolean): number {
+  const species = w.species.all()
   let food = 0
-  for (const g of ground) for (const s of w.species.all()) {
-    const here = s.pop[g.region] ?? 0
-    if (here > 0 && isGame(s, marine, g.fresh)) food += here * reachable(g, s) * s.bodyMassKg * FOOD_PER_KG
+  for (let k = 0; k < ground.length; k++) {
+    const g = ground[k]!
+    for (let i = 0; i < species.length; i++) {
+      const s = species[i]!, here = s.pop[g.region] ?? 0
+      if (here > 0 && isGame(s, marine, g.fresh)) food += here * reachable(g, s) * s.bodyMassKg * FOOD_PER_KG
+    }
   }
   return food
 }

@@ -78,11 +78,13 @@ export function legitimacyTarget(ctx: SimContext, p: Polity, c: Character, suita
   const tenure = reign && reign.toTick < 0 ? Math.min(1, (ctx.tick - reign.fromTick) / 60) : 0
   const settled = Math.min(1, (ctx.tick - civ.government.sinceTick) / 160)
   const creed = ctx.w.ideologies.get(civ.ideologyId)?.axes
+  // Priests who preach for the government reach only those who share its faith.
+  const church = civ.institutions.find((i) => i.kind === 'church')?.strength ?? 0
   let accord = 0
   if (creed) for (let i = 0; i < creed.length; i++) accord += creed[i]! * p.creed[i]!
   return clamp01(
-    0.54 + 0.3 * (Math.min(1.1, p.food) - 0.9) + 0.18 * (p.prosperity - 0.4) - 0.3 * p.unrest - 0.12 * p.stress - 0.27 * Math.max(0, p.inequality - 0.4) * (1.35 - 0.7 * p.culture('hierarchy')) - 0.25 * civ.government.corruption
-    - 0.7 * Math.max(0, civ.government.taxRate - 0.12) + 0.14 * (p.faithShare - 0.5) * p.culture('spirituality') + 0.07 * tenure + 0.08 * settled + 0.16 * (c.skill - 0.3) + 0.08 * (c.empathy - 0.5)
+    0.45 + 0.3 * (Math.min(1.1, p.food) - 0.9) + 0.18 * (p.prosperity - 0.4) - 0.3 * p.unrest - 0.12 * p.stress - 0.27 * Math.max(0, p.inequality - 0.4) * (1.35 - 0.7 * p.culture('hierarchy')) - 0.25 * civ.government.corruption
+    - 0.7 * Math.max(0, civ.government.taxRate - 0.12) + 0.14 * (p.faithShare - 0.5) * p.culture('spirituality') + 0.06 * church * p.faithShare + 0.07 * tenure + 0.08 * settled + 0.22 * (c.skill - 0.3) + 0.1 * (c.empathy - 0.5)
     + 0.18 * p.fortune - 0.18 * civ.warWeariness - 0.14 * (1 - administration(p)) - 0.12 * p.diversity + 0.12 * accord + 0.25 * clamp(suitability, -0.6, 0.2) - 0.12 * p.crisis,
   )
 }

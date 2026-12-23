@@ -1,6 +1,6 @@
-# Applies god commands from the owner to the shared world. The website has no login, so this is
-# the only way in: GitHub shows "Run workflow" to people with write access, and the first step
-# narrows that to the owner and AEON_ADMINS.
+# Applies god commands from the owner to the shared world. The website has no login, so the world can only
+# be reached through GitHub: here, and in simulate.yml, which can add years. GitHub shows "Run workflow" to
+# people with write access, and the first step of both narrows that to the owner and AEON_ADMINS.
 name: Owner command
 run-name: Owner command from ${{ github.actor }}
 
@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
           persist-credentials: false
       - name: Check who is asking
         run: bash scripts/ci/authorise.sh
@@ -48,6 +48,7 @@ jobs:
           package-manager-cache: false
       # The typed text only ever travels through environment variables and a file, never through the shell's parser.
       - run: bash scripts/ci/command.sh
+        timeout-minutes: 80
         env:
           GH_TOKEN: ${{ github.token }}
           COMMANDS: ${{ inputs.commands }}

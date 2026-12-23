@@ -1,6 +1,7 @@
 import {
   CULTURE_AXES, DEATH_CAUSES, IDEOLOGY_AXES, N_BUILDINGS, N_GOODS, N_MODS, N_OCCUPATIONS, N_TECHS, N_TRAITS, SCHEMA_VERSION, TECH_WORDS,
 } from '../constants.ts'
+import { bitHas } from '../core/bitset.ts'
 import { columnStride, PEOPLE_COLUMNS } from '../core/people.ts'
 import type { PeopleStore } from '../core/people.ts'
 import { DEFAULT_CONFIG, DEFAULT_RULES } from '../defaults.ts'
@@ -47,10 +48,21 @@ const fillMissing = (target: Record<string, unknown>, defaults: object): void =>
   }
 }
 
+/** Rule changes were not numbered at first: count them up from version 1, one step for each command. */
+function numberRules(rules: World['rules']): void {
+  let version = 1, by = 0
+  for (const o of rules.overrides) {
+    version = o.version ??= version + (o.interventionId === by ? 0 : 1)
+    by = o.interventionId
+  }
+  rules.version = Math.max(rules.version, version)
+}
+
 /** Gives a world from an older engine of the same schema everything the current one expects. A no-op for current saves. */
 export function fillDefaults(w: World): World {
   fillMissing(w.config as unknown as Record<string, unknown>, DEFAULT_CONFIG)
   fillMissing(w.rules as unknown as Record<string, unknown>, DEFAULT_RULES)
+  numberRules(w.rules)
   for (const s of w.settlements) {
     s.known = grown(s.known, TECH_WORDS); s.recorded = grown(s.recorded, TECH_WORDS)
     s.mods = grown(s.mods, N_MODS, 1); s.buildings = grown(s.buildings, N_BUILDINGS)
@@ -58,6 +70,8 @@ export function fillDefaults(w: World): World {
     s.labor = grown(s.labor, N_OCCUPATIONS)
   }
   for (const c of w.civs) c.known = grown(c.known, TECH_WORDS)
+  // Deposits were once known to everybody who had the place on their map.
+  for (const m of w.maps) m.ores ??= w.planet.deposits.filter((d) => d.discovered && bitHas(m.cells, d.cell)).map((d) => d.id)
   for (const c of w.cultures) c.axes = grown(c.axes, CULTURE_AXES.length, 0.5)
   for (const i of w.ideologies) i.axes = grown(i.axes, IDEOLOGY_AXES.length)
   const { tech, economy: e, genetics: g } = w

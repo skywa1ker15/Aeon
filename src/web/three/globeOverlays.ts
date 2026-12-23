@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { nearestCell } from '../../sim/core/grid.ts'
 import type { World } from '../../sim/types.ts'
+import { livingMaps } from '../panels/map/areas.ts'
 import type { AppState, Selection } from '../state/store.ts'
 import { HazardOverlay, KNOWN, VeilOverlay } from './globe/overlayAreas.ts'
 import { LabelOverlay } from './globe/overlayLabels.ts'
@@ -202,9 +203,5 @@ function knownTo(w: World, who: Selection | null): Uint32Array[] {
   const s = who?.kind === 'settlement' ? w.settlements.get(who.id) : row >= 0 ? w.settlements.get(w.people.settlement[row]!) : undefined
   const civ = who?.kind === 'civ' ? w.civs.get(who.id) : s ? w.civs.get(s.civId) : undefined
   const own = [...bits(civ?.mapId), ...bits(s?.mapId)]
-  if (own.length > 0) return own
-  const living = new Set<number>()
-  for (const x of w.civs) if (x.endedTick < 0) living.add(x.mapId)
-  for (const x of w.settlements) if (x.endedTick < 0) living.add(x.mapId)
-  return [...living].flatMap(bits)
+  return own.length > 0 ? own : livingMaps(w)
 }

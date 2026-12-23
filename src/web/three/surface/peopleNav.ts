@@ -28,7 +28,9 @@ export class NavGrid {
 
   constructor(field: TerrainField, layout: SettlementLayout) {
     this.field = field
-    this.half = Math.min(430, Math.max(70, layout.radius * 1.3 + 35))
+    // Armies camp outside the settlement and have to find their way as well.
+    const camps = (layout as { camps?: { x: number; z: number; r: number }[] }).camps ?? []
+    this.half = Math.min(430, Math.max(70, layout.radius * 1.3 + 35, ...camps.map((c) => Math.max(Math.abs(c.x - layout.center.x), Math.abs(c.z - layout.center.z)) + c.r + 12)))
     this.cell = Math.max(1.4, (this.half * 2) / 256)
     this.n = Math.ceil((this.half * 2) / this.cell)
     this.x0 = layout.center.x - this.half

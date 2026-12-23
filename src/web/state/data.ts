@@ -2,33 +2,41 @@
  * Reads published data from `./data/` and browser storage, and keeps the store and the page address in step with it.
  * The published world is only ever replaced by a newer published one; private copies live in the worker.
  */
+import { TICKS_PER_YEAR } from '../../sim/constants.ts'
 import type { HistoricalEvent, PersonRecord, World } from '../../sim/types.ts'
-import { openBundle, packBundle } from '../../sim/persist/bundle.ts'
+import { openBundle } from '../../sim/persist/bundle.ts'
 import { decodeWorld } from '../../sim/persist/codec.ts'
 import { gunzip } from '../../sim/persist/compress.ts'
-import type { RunRecord, SnapshotInfo, WorldIndex, WorldManifest } from '../../sim/persist/layout.ts'
+import type { InterventionLine, RunRecord, SnapshotInfo, WorldIndex, WorldManifest } from '../../sim/persist/layout.ts'
 import { openSandbox, stopSandbox } from '../worker/client.ts'
-import { childrenOf, currentHistory, findDead, historyForExport, loadNewest, loadPeriod, periodCoverage, showHistory } from './archive.ts'
-import { createLru, errorText, megabytes } from './blocks.ts'
-import { listRecords, readSave, removeSave, writeSave } from './idb.ts'
+import { childrenOf, findDead, loadNewest, loadPeriod, periodCoverage, readAbandoned, showHistory } from './archive.ts'
+import { createLru, errorText, megabytes, reasonText } from './blocks.ts'
+import { listRecords, readSave, removeSave } from './idb.ts'
 import type { LocalSave, SaveOrigin } from './idb.ts'
+import { recallFollow } from './follow.ts'
 import { formatHash, parseHash } from './link.ts'
 import type { Link } from './link.ts'
 import { createLocalArchive } from './localArchive.ts'
 import { BROKEN, fetchBytes, fetchJson, isGzip, matchesSha256, MissingFile, unpackFile } from './net.ts'
+import { autosaver, newId } from './saves.ts'
 import { actions, getState, setState, subscribe } from './store.ts'
 import type { Selection } from './store.ts'
+import { leave, unsaved } from './unsaved.ts'
 
 export type { LocalSave } from './idb.ts'
+export { abandoned } from './autosave.ts'
+export { exportBundle, saveLocal } from './saves.ts'
+export type { WorldFile } from './saves.ts'
 
 const POLL_MS = 5 * 60_000
 /** Newest event blocks fetched together with a world. */
 const FIRST_BLOCKS = 2
-const MAX_FILE = 256e6
+/** Largest world file this page opens. */
+export const MAX_FILE = 256e6
 const MAX_UNPACKED = 1e9
 
 // ───────────────────────── reading published files
-interface Live { manifest: WorldManifest; world: World; highlights: HistoricalEvent[]; runs: RunRecord[]; /** Said once it is shown; '' when all went well. */ note: string }
+interface Live { manifest: WorldManifest; world: World; highlights: HistoricalEvent[]; runs: RunRecord[]; /** Said once it is shown; '' when all went well. */ note: string; /** The newest state was damaged and this is an earlier one. */ fallback: boolean }
 /** The newest published state loaded so far, kept while something else is on screen. */
 let live: Live | null = null
 /** Rises with every request to show another world, so an overtaken one ends quietly. */
@@ -66,55 +74,77 @@ async function readWorld(worldId: string, file: { file: string; bytes: number; s
   return decodeWorld(bytes)
 }
 
-/** Reads one published world. A publication that lands in between is retried once, then the previous good state is used. */
+/** Snapshots tried when the newest state is damaged. Each one is a download of its own. */
+const FALLBACKS = 4
+/** Snapshots on the way to the present state, newest first. */
+const fallbacks = (m: WorldManifest): SnapshotInfo[] => m.snapshots.filter((s) => !s.past && s.tick <= m.tick).sort((a, b) => b.tick - a.tick || b.savedAt.localeCompare(a.savedAt))
+/** Reads one published world. A publication that lands in between is retried once, then the newest readable snapshot is used. */
 async function readLive(worldId: string, say: Say): Promise<Live> {
   let manifest = await readManifest(worldId)
-  let world: World
-  let note = ''
-  try { world = await readWorld(worldId, manifest.current, manifest.sequence, say) } catch (first) {
-    const again = await readManifest(worldId)
-    const file = again.sequence !== manifest.sequence ? again.current : again.previous
-    if (!file) throw first
-    manifest = again
-    world = await readWorld(worldId, file, again.sequence, say)
-    if (file === again.previous) note = `The newest published state could not be read, so this is the one before it. ${errorText(first)}`
+  const notes: string[] = []
+  const newest = async (): Promise<World> => {
+    try { return await readWorld(worldId, manifest.current, manifest.sequence, say) } catch (first) {
+      const again = await readManifest(worldId)
+      if (again.sequence === manifest.sequence) throw first
+      manifest = again
+      return readWorld(worldId, manifest.current, manifest.sequence, say)
+    }
   }
+  let fallback = false
+  const world = await newest().catch(async (reason: unknown) => {
+    for (const s of fallbacks(manifest).slice(0, FALLBACKS)) {
+      try {
+        const older = await readWorld(worldId, s, s.sha256.slice(0, 16), say)
+        fallback = true
+        notes.push(`The newest published state, from year ${yearOf(manifest.tick)}, could not be read, so this is a snapshot from year ${yearOf(s.tick)}. ${reasonText(reason)}`)
+        return older
+      } catch { /* the first reason is the one to report */ }
+    }
+    throw reason
+  })
   // The world is complete without these; a failure costs only depth of history, never the view.
-  const [highlights, runs] = await Promise.all([
-    fetchJson<HistoricalEvent[]>(`worlds/${worldId}/highlights.json.gz`, manifest.sequence).catch(() => []),
-    fetchJson<RunRecord[]>(`worlds/${worldId}/runs.json`, manifest.sequence).catch(() => []),
-  ])
-  return { manifest, world, highlights, runs, note }
+  const extra = <T>(file: string, what: string): Promise<T[]> => fetchJson<T[]>(`worlds/${worldId}/${file}`, manifest.sequence).catch((e: unknown) => { notes.push(`${what} could not be read. ${reasonText(e)}`); return [] })
+  const [highlights, runs] = await Promise.all([extra<HistoricalEvent>('highlights.json.gz', 'The list of the most important events'), extra<RunRecord>('runs.json', 'The run log')])
+  return { manifest, world, highlights, runs, note: notes.join(' '), fallback }
 }
+const yearOf = (tick: number): string => Math.floor(tick / TICKS_PER_YEAR).toLocaleString('en')
 
 function showLive(next: Live, restored = false): void {
   live = next
   showHistory(next.world, { published: next, local: null, endId: next.world.history.nextEventId }, restored)
   if (getState().world?.meta.id !== next.world.meta.id) setState({ selection: null, follow: null })
-  setState({ manifest: next.manifest, runs: next.runs, replayOf: null, statusText: next.note })
+  setState({ manifest: next.manifest, runs: next.runs, replayOf: null, statusText: next.note, follow: recallFollow(next.world) })
   actions.setWorld(next.world, 'live')
 }
 /** Older history follows after the world is already on screen. */
 const deepen = (): Promise<void> => loadNewest(FIRST_BLOCKS).catch((e: unknown) => setState({ statusText: `Part of the history could not be loaded. ${errorText(e)}` }))
 
-/** Loads index, manifest, current world, highlights and the newest event blocks into the store. Sets status 'empty' when nothing is published. */
-export async function loadLive(worldId?: string): Promise<void> {
+/**
+ * Loads index, manifest, current world, highlights and the newest event blocks into the store. Sets status 'empty' when
+ * nothing is published. Resolves false when the visitor keeps the private world that is open, as every call here that would replace one.
+ */
+export async function loadLive(worldId?: string): Promise<boolean> {
   watch()
+  const what = 'Opening the shared world'
+  const pass = await leave(what)
+  if (pass === null) return false
   const mine = ++turn
   const say: Say = (statusText) => { if (mine === turn) setState({ status: 'loading', statusText }) }
   say('Looking for published worlds')
   try {
     const index = await readIndex()
-    if (mine !== turn) return
+    if (mine !== turn) return true
     setState({ index })
     if (!index) {
       if (worldId) throw new Error(`No world named ${worldId} is published here`)
-      return setState({ status: getState().world ? 'ready' : 'empty', statusText: 'Nothing has been published at this address so far.' })
+      setState({ status: getState().world ? 'ready' : 'empty', statusText: 'Nothing has been published at this address so far.' })
+      return true
     }
     const listed = (id: string | undefined): string | undefined => index.worlds.find((w) => w.id === id)?.id
     if (worldId && !listed(worldId)) throw new Error(`No world named ${worldId} is published here`)
     const next = await readLive(worldId ?? listed(arrival?.world) ?? listed(index.active) ?? index.worlds[0]!.id, say)
-    if (mine !== turn) return
+    if (!(await mayReplace(what, pass, mine))) return false
+    if (mine !== turn) return true
     stopSandbox()
     showLive(next)
     const link = arrival
@@ -125,6 +155,13 @@ export async function loadLive(worldId?: string): Promise<void> {
   } catch (e) {
     if (mine === turn) setState({ status: 'error', statusText: errorText(e) })
   }
+  return true
+}
+/** Asks again when a private world was begun or changed while another world was loading. False = the visitor stays with it. */
+async function mayReplace(what: string, pass: number, mine: number): Promise<boolean> {
+  if ((await leave(what, pass)) !== null) return true
+  if (mine === turn) setState({ status: 'ready', statusText: '' })
+  return false
 }
 
 let checking: Promise<boolean> | null = null
@@ -158,34 +195,50 @@ async function check(): Promise<boolean> {
   const mine = turn
   const next = await readLive(id, () => {})
   if (live !== at) return false
+  // What is on screen is newer than anything that could be read.
+  if (next.fallback && next.world.tick <= at.world.tick) throw new Error(next.note)
   if (mine !== turn || getState().mode !== 'live') { live = next; setState({ manifest: next.manifest, runs: next.runs }); return true }
   showLive(next, next.runs.some((r) => r.trigger === 'restore' && r.finishedAt > at.manifest.lastSuccessAt))
   await deepen()
   return true
 }
 
+const readSnapshot = (worldId: string, info: SnapshotInfo, say: Say): Promise<World> => readWorld(worldId, info, info.sha256.slice(0, 16), say)
+/** Reads a snapshot before its turn, so that a replay need not wait for it. A failure is left for openSnapshot to report. */
+export async function prepareSnapshot(info: SnapshotInfo): Promise<void> {
+  const { manifest } = getState()
+  if (!manifest || snapshots.has(info.sha256)) return
+  try { snapshots.set(info.sha256, await readSnapshot(manifest.worldId, info, () => {})) } catch { /* openSnapshot tries again and says why */ }
+}
 /** Shows a historical snapshot in replay mode. The live world is untouched. */
-export async function openSnapshot(info: SnapshotInfo): Promise<void> {
+export async function openSnapshot(info: SnapshotInfo): Promise<boolean> {
   const { manifest } = getState()
   if (!manifest) throw new Error('No published world is open')
+  const what = `Opening the snapshot of year ${yearOf(info.tick)}`
+  const pass = await leave(what)
+  if (pass === null) return false
   const mine = ++turn
   try {
-    const world = snapshots.get(info.sha256) ?? await readWorld(manifest.worldId, info, info.sha256.slice(0, 16), (statusText) => { if (mine === turn) setState({ status: 'loading', statusText }) })
+    const world = snapshots.get(info.sha256) ?? await readSnapshot(manifest.worldId, info, (statusText) => { if (mine === turn) setState({ status: 'loading', statusText }) })
     snapshots.set(info.sha256, world)
-    if (mine !== turn) return
+    const past = info.past && await readAbandoned(manifest, info.past, world)
+    if (!(await mayReplace(what, pass, mine))) return false
+    if (mine !== turn) return true
     stopSandbox()
-    showHistory(world, { published: { manifest, highlights: live?.highlights ?? [] }, local: null, endId: world.history.nextEventId })
+    showHistory(world, { published: { manifest, highlights: live?.highlights ?? [] }, local: past?.local ?? null, endId: info.past?.fromEventId ?? world.history.nextEventId })
     if (getState().world?.meta.id !== world.meta.id) setState({ selection: null, follow: null })
-    setState({ replayOf: info, statusText: '' })
+    setState({ replayOf: info, statusText: past?.note ?? '' })
     actions.setWorld(world, 'replay')
   } catch (e) {
     if (mine === turn) setState({ status: getState().world ? 'ready' : 'error', statusText: errorText(e) })
     throw e
   }
   await deepen()
+  return true
 }
 /** Returns from replay or sandbox to the published world. */
-export async function returnToLive(): Promise<void> {
+export async function returnToLive(): Promise<boolean> {
+  if ((await leave('Returning to the shared world')) === null) return false
   stopSandbox()
   if (!live) {
     // Only a private world was open here.
@@ -197,6 +250,7 @@ export async function returnToLive(): Promise<void> {
   showLive(live)
   await deepen()
   if (behind) await refreshLive()
+  return true
 }
 
 // ───────────────────────── history
@@ -209,61 +263,64 @@ export const loadEvents = (fromTick: number, toTick: number): Promise<Historical
 export const eventCoverage = (fromTick: number, toTick: number): { loaded: number; needed: number } => periodCoverage(fromTick, toTick)
 /** A dead person's permanent record, or null. */
 export const findPerson = (id: number): Promise<PersonRecord | null> => findDead(id)
+/** The newest published state read so far, also while a snapshot or a private copy of it is on screen. */
+export const publishedWorld = (): World | null => live?.world ?? null
+/** The permanent log of what the owner did to the published world, oldest first, and when the state it is read with was saved. Unlike the world itself it keeps what a return to a snapshot undid. */
+export async function loadOwnerLog(): Promise<{ world: World; lines: InterventionLine[]; savedAt: string }> {
+  if (!live) throw new Error('No published world is open')
+  const { world, manifest } = live
+  const text = await fetchBytes(`worlds/${manifest.worldId}/interventions.jsonl`, { version: manifest.sequence }).then((b) => new TextDecoder().decode(b), (e: unknown) => {
+    if (e instanceof MissingFile) return '' // written with the first intervention
+    throw e
+  })
+  return { world, lines: text.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l) as InterventionLine), savedAt: manifest.lastSuccessAt }
+}
 /** Children of a person among living and dead (searches loaded and needed blocks). */
 export const findChildren = (id: number): Promise<number[]> => childrenOf(id)
 
 // ───────────────────────── browser saves and files
-const packCurrent = async (): Promise<{ world: World; bytes: Uint8Array }> => {
-  const { world } = getState()
-  if (!world) throw new Error('No world is open')
-  const history = await historyForExport(world)
-  return { world, bytes: await packBundle({ world, ...history, exportedAt: new Date().toISOString() }) }
-}
-const newId = (kind: string): string => `${kind}-${Date.now().toString(36)}${crypto.getRandomValues(new Uint16Array(1))[0]!.toString(36)}`
-
 export const listSaves = (): Promise<LocalSave[]> => listRecords()
-export async function saveLocal(name: string): Promise<void> {
-  const { published, endId } = currentHistory()
-  const { world, bytes } = await packCurrent()
-  await writeSave({
-    key: newId('save'), name: name.trim() || world.meta.name, worldName: world.meta.name, seed: world.meta.seed, tick: world.tick, population: world.people.count,
-    bytes: bytes.length, savedAt: new Date().toISOString(), origin: published && { worldId: published.manifest.worldId, endId },
-  }, bytes)
-}
 /** Opens a save as a private copy. Its checksum proves that it is what this browser stored, so it is not judged again. */
-export async function loadSave(key: string): Promise<void> {
+export async function loadSave(key: string): Promise<boolean> {
+  const what = 'Loading a save'
+  const pass = await leave(what)
+  if (pass === null) return false
   const { info, data } = await readSave(key)
   const { world, events, people } = await openBundle(data)
-  await openPrivate(world, events, people, info.origin)
+  return openPrivate(what, pass, world, events, people, info.origin, info.auto ? key : '')
 }
 export const deleteSave = (key: string): Promise<void> => removeSave(key)
 
-/** Complete world as a .aeon.gz bundle (world, loaded history, version data). */
-export async function exportBundle(): Promise<Blob> {
-  return new Blob([(await packCurrent()).bytes as Uint8Array<ArrayBuffer>], { type: 'application/gzip' })
-}
 /** Opens a bundle or .aeon.gz as a sandbox after full validation. */
-export async function importBundle(file: File): Promise<void> {
+export async function importBundle(file: File): Promise<boolean> {
   if (file.size === 0) throw new Error('This file is empty')
   if (file.size > MAX_FILE) throw new Error(`This file is too large: ${megabytes(file.size)}, the limit is ${megabytes(MAX_FILE)}`)
   const { world, events, people, problems } = await openBundle(await unpackFile(file, MAX_UNPACKED))
   const broken = problems.filter((p) => BROKEN.test(p))
   if (broken.length > 0) throw new Error(`This world contradicts itself and was not opened. ${broken.slice(0, 3).join(' ')}${broken.length > 3 ? ` There are ${broken.length - 3} more problems like these.` : ''}`)
   Object.assign(world.meta, { parentWorldId: world.meta.id, id: newId('import') })
-  await openPrivate(world, events, people, null)
+  if (!(await openPrivate('Opening a file', 0, world, events, people, null))) return false
   if (problems.length > 0) setState({ statusText: `The file is open. Its check found small inconsistencies: ${problems.slice(0, 3).join(' ')}` })
+  return true
 }
-async function openPrivate(world: World, events: HistoricalEvent[], people: PersonRecord[], origin: SaveOrigin | null): Promise<void> {
+async function openPrivate(what: string, pass: number, world: World, events: HistoricalEvent[], people: PersonRecord[], origin: SaveOrigin | null, autosave = ''): Promise<boolean> {
   const mine = ++turn
   const local = createLocalArchive()
   // A copy of the shared world can still read the shared past, provided that past has not been rewritten since.
-  const past = origin && live?.manifest.worldId === origin.worldId ? live : null
+  const past = origin && (live?.manifest.worldId === origin.worldId ? live : await readPast(origin.worldId))
   const known = new Map(past?.highlights.map((e) => [e.id, e]))
-  const joined = past !== null && events.every((e) => e.id >= origin!.endId || !known.has(e.id) || known.get(e.id)!.title === e.title)
+  const joined = !!past && events.every((e) => e.id >= origin!.endId || !known.has(e.id) || known.get(e.id)!.title === e.title)
   const endId = joined ? origin!.endId : 1
-  local.add(events.filter((e) => e.id >= endId), people.filter((p) => p.deathEvent >= endId))
-  await openSandbox(world, { published: joined ? past : null, local, endId })
+  local.add(events.filter((e) => e.id >= endId), people.filter((p) => p.deathEvent >= endId).sort((a, b) => a.deathEvent - b.deathEvent))
+  if (!(await mayReplace(what, pass, mine))) return false
+  await openSandbox(world, { published: joined ? past : null, local, endId }, autosave)
   if (mine === turn) await deepen()
+  if (mine === turn && origin && !joined) setState({ statusText: 'The published past of this copy could not be read or has changed since, so only the history stored with the save is shown.' })
+  return true
+}
+/** The past of a published world that is not the one loaded here, or null. */
+const readPast = async (id: string): Promise<{ manifest: WorldManifest; highlights: HistoricalEvent[] } | null> => {
+  try { return { manifest: await readManifest(id), highlights: await fetchJson(`worlds/${id}/highlights.json.gz`, fresh()) } } catch { return null }
 }
 
 // ───────────────────────── the page address
@@ -290,7 +347,7 @@ function exists(w: World, s: Selection): boolean {
 async function visit(link: Link): Promise<void> {
   if (link.view) actions.open(link.view)
   const snapshot = link.tick === undefined ? undefined : getState().manifest?.snapshots.find((s) => s.tick === link.tick)
-  if (snapshot) await openSnapshot(snapshot)
+  if (snapshot && !(await openSnapshot(snapshot))) return
   const { world } = getState()
   if (!world) return
   if (link.selection && exists(world, link.selection)) actions.select(link.selection)
@@ -319,6 +376,9 @@ function watch(): void {
   setInterval(() => { if (!document.hidden) news() }, POLL_MS)
   const back = (): void => { if (!document.hidden && Date.now() - checkedAt > 30_000) news() }
   addEventListener('focus', back)
+  // A closed page cannot be asked again: the browser asks for us, and what there is gets written when the page is hidden.
+  addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault() })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) void autosaver.flush() })
   document.addEventListener('visibilitychange', back)
 
   // Browsers limit how often the address may change, so a burst of changes is written once.
@@ -336,8 +396,8 @@ function watch(): void {
     const link = parseHash(location.hash)
     if (Object.keys(link).length === 0) return
     const go = async (): Promise<void> => {
-      if (link.world && link.world !== live?.manifest.worldId) await loadLive(link.world)
-      else if (link.world && getState().mode !== 'live') await returnToLive()
+      if (link.world && link.world !== live?.manifest.worldId) { if (!(await loadLive(link.world))) return }
+      else if (link.world && getState().mode !== 'live' && !(await returnToLive())) return
       await visit(link)
     }
     void go().catch((e: unknown) => setState({ statusText: errorText(e) }))

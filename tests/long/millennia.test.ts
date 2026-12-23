@@ -3,6 +3,7 @@ import { createWorld } from '../../src/sim/world.ts'
 import { advance } from '../../src/sim/engine.ts'
 import { decodeWorld, encodeWorld } from '../../src/sim/persist/codec.ts'
 import { validateWorld } from '../../src/sim/persist/validate.ts'
+import { MAX_ENDED, MAX_LEADERS, MAX_TECH_LOG } from '../../src/sim/systems/chronicle-retention.ts'
 
 const YEARS = Number(process.env['AEON_LONG_YEARS'] ?? 2000)
 const SEEDS = (process.env['AEON_LONG_SEEDS'] ?? 'long-a,long-b,long-c').split(',')
@@ -39,6 +40,17 @@ describe(`${YEARS} years`, () => {
       expect(w.people.count).toBeLessThan(w.config.maxPopulation * 1.25)
       expect(w.queue.size).toBeLessThan(20_000)
       expect(w.history.recent.length).toBeLessThan(600)
+      // What ended long ago may not pile up for as long as the world runs.
+      const long = (tick: number): boolean => tick >= 0 && w.tick - tick > 204 * 4
+      const ended = { settlements: w.settlements, civs: w.civs, religions: w.religions, cultures: w.cultures, languages: w.languages, ideologies: w.ideologies }
+      for (const [name, table] of Object.entries(ended)) {
+        const spare = name === 'civs' ? w.treaties.size + MAX_ENDED.wars : 0
+        expect(table.filter((x: { endedTick: number }) => long(x.endedTick)).length, `${name} remembered in year ${y + 100}`).toBeLessThanOrEqual(MAX_ENDED[name as keyof typeof ended] + spare)
+      }
+      expect(w.wars.filter((x) => long(x.endTick)).length).toBeLessThanOrEqual(MAX_ENDED.wars * 1.2)
+      expect(w.tech.log.length).toBeLessThanOrEqual(MAX_TECH_LOG * 1.2)
+      for (const s of w.settlements) if (long(s.endedTick)) expect(s.series.tick.length).toBeLessThan(25)
+      for (const c of w.civs) expect(c.leaders.length).toBeLessThanOrEqual(MAX_LEADERS + 4)
       if (y % 500 === 400) w = decodeWorld(encodeWorld(w))
       if (w.people.count === 0) break
     }

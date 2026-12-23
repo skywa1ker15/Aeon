@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { GOODS, N_GOODS } from '../../../sim/constants.ts'
+import { VALUE } from '../../../sim/systems/economy/goods.ts'
 import type { Settlement, World } from '../../../sim/types.ts'
 import { Bars, cx, Empty, humanize } from '../../ui/kit.tsx'
 import { Block, Facts, Table, Trend } from './frame.tsx'
@@ -9,7 +10,7 @@ import type { Lens } from './lens.tsx'
 const amount = (v: number): string => (v >= 10 ? whole(v) : v.toFixed(1))
 const goodName = (i: number): string => humanize(GOODS[i] ?? 'unknown')
 
-interface GoodRow { good: number; price: number; made: number; used: number; stock: number; /** Seasons the store lasts at this season's use; null when nothing is used. */ lasts: number | null }
+interface GoodRow { good: number; /** Compared with the normal worth of this good: 1 = normal. */ price: number; made: number; used: number; stock: number; /** Seasons the store lasts at this season's use; null when nothing is used. */ lasts: number | null }
 /** Every good that is stored, made or used in scope. The price is the average paid, weighted by residents. */
 function goods({ places }: Lens): GoodRow[] {
   const people = places.reduce((n, s) => n + s.population, 0)
@@ -31,8 +32,10 @@ function wealth({ w, rows }: Lens): { adults: number; gini: number; topTenth: nu
   return { adults: n, gini: sum > 0 ? (2 * weighted) / (n * sum) - (n + 1) / n : 0, topTenth: sum > 0 ? top / sum : 0 }
 }
 
-/** Yearly output from the settlement's own books; before the first reckoning, this season's goods at world prices. */
-const outputOf = (w: World, s: Settlement): number => s.accounts?.output ?? s.produced.reduce((n, x, g) => n + x * w.economy.prices[g]!, 0)
+/** Yearly output from the settlement's own books; before the first reckoning, this season's goods at world prices. Both in units of food. */
+const outputOf = (w: World, s: Settlement): number => s.accounts?.output ?? s.produced.reduce((n, x, g) => n + x * VALUE[g]! * w.economy.prices[g]!, 0)
+/** Price of one unit in units of food at its normal worth. */
+const cost = (v: number): string => (v >= 100 ? whole(v) : v >= 10 ? v.toFixed(1) : v.toFixed(2))
 
 function Goods() {
   const { places } = useLens()
@@ -44,30 +47,30 @@ function Goods() {
   if (!g) return <Block title="Goods and prices" span={12}><Empty>No goods are stored or made yet.</Empty></Block>
   const priced = places.filter((s) => s.population > 0).sort((a, b) => b.price[g.good]! - a.price[g.good]!)
   const makers = places.filter((s) => s.produced[g.good]! > 0).sort((a, b) => b.produced[g.good]! - a.produced[g.good]!).slice(0, 5)
-  const dear = priced[0], cheap = priced.at(-1)
+  const dear = priced[0], cheap = priced.at(-1), worth = (s: Settlement): number => s.price[g.good]! * VALUE[g.good]!
   return (
     <Block title="Goods and prices" span={12} say={short.length ? `${list(short.slice(0, 4).map((r, i) => (i ? goodName(r.good).toLowerCase() : goodName(r.good))))} ${short.length > 1 || GOODS[short[0]!.good]!.endsWith('s') ? 'are' : 'is'} scarcest: the stores hold less than one season of use.` : 'Every good in use is stored for at least one season.'}>
       <div className="ms-goods">
         <div className="ms-table">
           <table>
             <caption className="ms-hidden">Goods, scarcest first</caption>
-            <thead><tr><th scope="col">Good</th><th scope="col" className="ms-num">Price</th><th scope="col" className="ms-num ms-wide">Made</th><th scope="col" className="ms-num ms-wide">Used</th><th scope="col" className="ms-num">In store</th><th scope="col">Store lasts</th></tr></thead>
+            <thead><tr><th scope="col">Good</th><th scope="col" className="ms-num">Price</th><th scope="col" className="ms-num ms-wide">Of normal</th><th scope="col" className="ms-num ms-wide">Made</th><th scope="col" className="ms-num ms-wide">Used</th><th scope="col" className="ms-num">In store</th><th scope="col">Store lasts</th></tr></thead>
             <tbody>{(all ? rows : rows.slice(0, 12)).map((r) => (
               <tr key={r.good} className={cx(r === g && 'ms-on')}>
                 <td><button type="button" className="k-link" aria-pressed={r === g} onClick={() => setPicked(r.good)}>{goodName(r.good)}</button></td>
-                <td className="ms-num">{r.price.toFixed(2)}</td><td className="ms-num ms-wide">{amount(r.made)}</td><td className="ms-num ms-wide">{amount(r.used)}</td><td className="ms-num">{amount(r.stock)}</td>
+                <td className="ms-num">{cost(r.price * VALUE[r.good]!)}</td><td className="ms-num ms-wide">{share(r.price, 1)}</td><td className="ms-num ms-wide">{amount(r.made)}</td><td className="ms-num ms-wide">{amount(r.used)}</td><td className="ms-num">{amount(r.stock)}</td>
                 <td>{r.lasts === null ? <span className="ms-faint">Not used this season</span> : <span className="ms-lasts"><i><b style={{ width: `${Math.min(1, r.lasts / 8) * 100}%`, background: r.lasts < 1 ? 'var(--bad)' : undefined }} /></i>{r.lasts > 40 ? 'over 10 years' : `${r.lasts.toFixed(1)} seasons`}</span>}</td>
               </tr>
             ))}</tbody>
           </table>
           {rows.length > 12 && <button type="button" className="ms-more" onClick={() => setAll(!all)}>{all ? 'Show fewer goods' : `Show all ${rows.length} goods`}</button>}
-          <p className="ms-scope-note">Made and used are this season. The bar is full at two years of use.</p>
+          <p className="ms-scope-note">Made and used are this season. A price is what one unit costs, averaged over residents and counted in units of food at its normal worth. Above 100% of normal a good is scarcer than usual. The bar is full at two years of use.</p>
         </div>
         <div>
           <h4>{goodName(g.good)}</h4>
           {dear && cheap && <p className="ms-say">{dear.price[g.good]! - cheap.price[g.good]! > 0.005
-            ? <>Dearest in <PlaceLink id={dear.id} /> at {dear.price[g.good]!.toFixed(2)}, cheapest in <PlaceLink id={cheap.id} /> at {cheap.price[g.good]!.toFixed(2)}.</>
-            : <>It costs {dear.price[g.good]!.toFixed(2)} everywhere.</>}</p>}
+            ? <>One unit is dearest in <PlaceLink id={dear.id} />, at {cost(worth(dear))}, and cheapest in <PlaceLink id={cheap.id} />, at {cost(worth(cheap))}.</>
+            : <>One unit costs {cost(worth(dear))} everywhere.</>}</p>}
           {makers.length ? <><p className="ms-say">Made most in these places this season.</p><Bars items={makers.map((s) => ({ key: s.id, label: <PlaceLink id={s.id} />, value: s.produced[g.good]! }))} format={amount} /></> : <p className="ms-say">Nobody made any this season.</p>}
         </div>
       </div>

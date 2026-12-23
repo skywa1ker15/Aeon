@@ -10,65 +10,83 @@ import type { Outlook, Survey } from './survey.ts'
 import { ACT, clampByte, GOAL, JOB_SKILL, MEM, OCC, PERS, REL, TRAIT } from './tables.ts'
 
 /** Parent, child or sibling. */
-export const closeKin = (p: PeopleStore, a: number, b: number): boolean =>
-  p.mother[a] === p.id[b] || p.father[a] === p.id[b] || p.mother[b] === p.id[a] || p.father[b] === p.id[a]
-  || (p.mother[a] !== 0 && p.mother[a] === p.mother[b]) || (p.father[a] !== 0 && p.father[a] === p.father[b])
+export function closeKin(p: PeopleStore, a: number, b: number): boolean {
+  const { id, mother, father } = p
+  const ma = mother[a], fa = father[a], mb = mother[b], fb = father[b], ia = id[a], ib = id[b]
+  return ma === ib || fa === ib || mb === ia || fb === ia || (ma !== 0 && ma === mb) || (fa !== 0 && fa === fb)
+}
 
-/** About -1..1: how well two people get on, from temperament, age, shared culture, tongue, faith and blood. */
-export function rapport(w: World, a: number, b: number): number {
+const { cooperation: COOPERATION, empathy: EMPATHY, aggression: AGGRESSION, ambition: AMBITION, sociability: SOCIABILITY } = PERS
+
+/**
+ * About -1..1: how well two people get on, from temperament, age, shared culture, tongue, faith and blood. `creeds`
+ * remembers how faiths that met this season regard each other.
+ */
+export function rapport(w: World, a: number, b: number, creeds: Map<number, number>): number {
   const p = w.people
-  const x = a * N_PERSONALITY, y = b * N_PERSONALITY, c = p.personality
-  const both = (k: number): number => (c[x + k] + c[y + k] - 256) / 256
-  let s = 0.12 + 0.5 * both(PERS.cooperation) + 0.35 * both(PERS.empathy) - 0.55 * both(PERS.aggression) - 0.15 * Math.max(0, both(PERS.ambition))
-  s += 0.15 - Math.min(0.3, Math.abs(p.bornTick[a] - p.bornTick[b]) / 300)
-  s += p.culture[a] === p.culture[b] ? 0.1 : -0.15
-  if (p.language[a] !== p.language[b]) s -= 0.15
-  if (p.religion[a] !== p.religion[b]) s += 0.15 * religiousAffinity(w, p.religion[a], p.religion[b]) - 0.05
+  const { personality: c, bornTick, culture, language, religion, stress } = p
+  const x = a * N_PERSONALITY, y = b * N_PERSONALITY
+  const ambition = (c[x + AMBITION] + c[y + AMBITION] - 256) / 256
+  let s = 0.12 + 0.5 * ((c[x + COOPERATION] + c[y + COOPERATION] - 256) / 256) + 0.35 * ((c[x + EMPATHY] + c[y + EMPATHY] - 256) / 256)
+    - 0.55 * ((c[x + AGGRESSION] + c[y + AGGRESSION] - 256) / 256) - 0.15 * (ambition > 0 ? ambition : 0)
+  const gap = Math.abs(bornTick[a] - bornTick[b]) / 300
+  s += 0.15 - (gap < 0.3 ? gap : 0.3)
+  s += culture[a] === culture[b] ? 0.1 : -0.15
+  if (language[a] !== language[b]) s -= 0.15
+  if (religion[a] !== religion[b]) {
+    const pair = religion[a] * 1048576 + religion[b]
+    let liking = creeds.get(pair)
+    if (liking === undefined) creeds.set(pair, liking = religiousAffinity(w, religion[a], religion[b]))
+    s += 0.15 * liking - 0.05
+  }
   if (closeKin(p, a, b)) s += 0.45
-  return s - 0.3 * Math.max(0, p.stress[a] + p.stress[b] - 0.6)
+  const strain = stress[a] + stress[b] - 0.6
+  return strain > 0 ? s - 0.3 * strain : s
 }
 
 const recalls = (p: PeopleStore, r: number, kind: number): boolean => {
   for (let i = r * N_MEMORIES, end = i + N_MEMORIES; i < end; i++) if (p.memKind[i] === kind) return true
   return false
 }
-const setAffinity = (p: PeopleStore, at: number, x: number): void => { p.relAffinity[at] = Math.max(-100, Math.min(100, Math.round(x))) }
+const affinityOf = (x: number): number => Math.max(-100, Math.min(100, Math.round(x)))
 
 /** Lets existing ties warm, cool or lapse, half of them each year. Returns the warmth of all of them, 0..200 or so. */
 function tend(q: Outlook, v: Survey, r: number, rng: Rng): number {
-  const { w, tick } = q.ctx
-  const p = w.people, own = p.personality
-  const turn = ((p.id[r] >>> 2) + q.ctx.year) & 1
+  const { w, tick, year } = q.ctx
+  const p = w.people
+  const { relId, relKind, relAffinity, settlement, stress, spouse } = p
+  const self = p.id[r], home = settlement[r], turn = ((self >>> 2) + year) & 1
   let warmth = 0, strain = 0
   for (let at = r * N_RELATIONS, end = at + N_RELATIONS; at < end; at++) {
-    if (p.relId[at] === 0) continue
+    const other = relId[at]
+    if (other === 0) continue
+    const before = relAffinity[at]
     if ((at & 1) !== turn) {
-      if (p.relAffinity[at] > 0) warmth += p.relAffinity[at]
-      else strain -= p.relAffinity[at]
+      if (before > 0) warmth += before
+      else strain -= before
       continue
     }
-    const o = p.row(p.relId[at])
-    let kind = p.relKind[at], x = p.relAffinity[at]
+    const o = p.row(other)
+    let kind = relKind[at], x = before
     if (o < 0 || p.dead[o]) {
       // The dead are let go of after a few years.
       x *= 0.6
-      if (Math.abs(x) < 15) { p.relId[at] = 0; p.relKind[at] = 0; x = 0 }
-      setAffinity(p, at, x)
+      if (Math.abs(x) < 15) { relId[at] = 0; relKind[at] = 0; x = 0 }
+      relAffinity[at] = affinityOf(x)
       continue
     }
-    if (p.settlement[o] !== p.settlement[r]) x *= kind === REL.kin || kind === REL.enemy ? 0.92 : 0.78
+    if (settlement[o] !== home) x *= kind === REL.kin || kind === REL.enemy ? 0.92 : 0.78
     else {
-      const push = 20 * rapport(w, r, o) + 10 * (rng.next() - 0.5)
+      const push = 20 * rapport(w, r, o, q.creeds) + 10 * (rng.next() - 0.5)
       x += push > 0 ? push * (1 - Math.max(0, x) / 110) : push * (1 + Math.min(0, x) / 110)
       if (x > 0) warmth += x
       else strain -= x
     }
-    const before = p.relAffinity[at]
-    if (kind === REL.friend && before >= 40 && p.stress[r] > 0.45 && own[r * N_PERSONALITY + PERS.empathy] < 100 && own[r * N_PERSONALITY + PERS.ambition] > 150 && rng.chance(0.05)) {
+    if (kind === REL.friend && before >= 40 && stress[r] > 0.45 && p.personality[r * N_PERSONALITY + EMPATHY] < 100 && p.personality[r * N_PERSONALITY + AMBITION] > 150 && rng.chance(0.05)) {
       // A hard-pressed, ambitious and unfeeling friend takes advantage; the other never forgets.
-      p.relate(o, p.id[r], 'enemy', -70 - p.affinity(o, p.id[r]))
-      p.remember(o, 'betrayal', -60, tick, p.id[r])
-      p.stress[o] = Math.min(1, p.stress[o] + 0.1)
+      p.relate(o, self, 'enemy', -70 - p.affinity(o, self))
+      p.remember(o, 'betrayal', -60, tick, self)
+      stress[o] = Math.min(1, stress[o] + 0.1)
       kind = REL.rival
       x = -30
     }
@@ -77,14 +95,14 @@ function tend(q: Outlook, v: Survey, r: number, rng: Rng): number {
       else if (x < -20) kind = kind === REL.enemy ? kind : REL.rival
       else if (kind === REL.rival || kind === REL.enemy) { if (x > 10) kind = REL.friend }
       else if (kind === REL.none && x >= 20) kind = REL.friend
-      else if (kind === REL.lover && (x < 5 || ((p.spouse[o] !== 0 || p.spouse[r] !== 0) && p.spouse[o] !== p.id[r]))) kind = REL.friend
+      else if (kind === REL.lover && (x < 5 || ((spouse[o] !== 0 || spouse[r] !== 0) && spouse[o] !== self))) kind = REL.friend
     }
-    if (kind === REL.friend && before < 60 && x >= 60) p.remember(r, 'friendship', 40, tick, p.id[o])
+    if (kind === REL.friend && before < 60 && x >= 60) p.remember(r, 'friendship', 40, tick, other)
     if (kind === REL.enemy && before > -70 && x <= -70) openFeud(q, v, r, o)
-    p.relKind[at] = kind
-    setAffinity(p, at, x)
+    relKind[at] = kind
+    relAffinity[at] = affinityOf(x)
   }
-  p.stress[r] = clamp01(p.stress[r] + 0.0004 * strain - 0.0002 * warmth)
+  stress[r] = clamp01(stress[r] + 0.0004 * strain - 0.0002 * warmth)
   return warmth
 }
 
@@ -123,7 +141,7 @@ function court(q: Outlook, v: Survey, r: number, index: number, rng: Rng): void 
   for (let i = 0; i < 6; i++) {
     const o = acquaintance(v, index, rng)
     if (p.sex[o] === p.sex[r] || p.spouse[o] !== 0 || Math.abs(p.bornTick[o] - p.bornTick[r]) > 60 || tick - p.bornTick[o] < 64 || closeKin(p, r, o)) continue
-    const liking = rapport(q.ctx.w, r, o) + 0.3 * p.status[o] + 0.3 * rng.next()
+    const liking = rapport(q.ctx.w, r, o, q.creeds) + 0.3 * p.status[o] + 0.3 * rng.next()
     if (liking > top) { top = liking; best = o }
   }
   if (best < 0) return
@@ -157,23 +175,23 @@ export function mingle(q: Outlook, v: Survey, r: number, index: number, age: num
   const p = w.people
   const warmth = tend(q, v, r, rng)
   // Family first: one parent or the spouse, in turn.
-  const id = [p.mother[r], p.father[r], p.spouse[r]][(p.id[r] + q.ctx.year) % 3], kin = p.row(id)
+  const self = p.id[r], spouse = p.spouse[r], whose = (self + q.ctx.year) % 3
+  const id = whose === 0 ? p.mother[r] : whose === 1 ? p.father[r] : spouse, kin = p.row(id)
   if (kin >= 0 && !p.dead[kin] && p.settlement[kin] === v.s.id) {
-    const spouse = id === p.spouse[r]
-    p.relate(r, id, spouse ? 'lover' : 'kin', 12)
-    p.relate(kin, p.id[r], spouse ? 'lover' : 'kin', 10)
+    p.relate(r, id, id === spouse ? 'lover' : 'kin', 12)
+    p.relate(kin, self, id === spouse ? 'lover' : 'kin', 10)
   }
-  if (v.rows.length > 1 && rng.next() < 0.35 + (0.5 * p.personality[r * N_PERSONALITY + PERS.sociability]) / 255) {
+  if (v.rows.length > 1 && rng.next() < 0.35 + (0.5 * p.personality[r * N_PERSONALITY + SOCIABILITY]) / 255) {
     const o = acquaintance(v, index, rng)
-    if (o !== r && !closeKin(p, r, o) && p.spouse[r] !== p.id[o] && p.affinity(r, p.id[o]) === 0 && w.tick - p.bornTick[o] >= 20) {
-      const first = 40 * rapport(w, r, o) + 24 * (rng.next() - 0.5)
+    if (o !== r && w.tick - p.bornTick[o] >= 20 && spouse !== p.id[o] && !closeKin(p, r, o) && p.affinity(r, p.id[o]) === 0) {
+      const first = 40 * rapport(w, r, o, q.creeds) + 24 * (rng.next() - 0.5)
       if (first > 8 || first < -14 / w.config.rates.conflict) {
         p.relate(r, p.id[o], first > 0 ? 'friend' : 'rival', first)
-        p.relate(o, p.id[r], first > 0 ? 'friend' : 'rival', first * 0.8)
+        p.relate(o, self, first > 0 ? 'friend' : 'rival', first * 0.8)
       }
     }
   }
-  if (age >= 16 && age < 50 && p.spouse[r] === 0 && (p.action[r] === ACT.court || p.goal[r] === GOAL.find_partner)) court(q, v, r, index, rng)
+  if (age >= 16 && age < 50 && spouse === 0 && (p.action[r] === ACT.court || p.goal[r] === GOAL.find_partner)) court(q, v, r, index, rng)
   if (p.action[r] === ACT.teach) teach(q, v, r, index, rng)
   return warmth
 }

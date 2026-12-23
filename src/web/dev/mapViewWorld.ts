@@ -1,6 +1,6 @@
 /** A populated planet for judging the map before the engine can make one: real worldgen, hand-placed society. Workbench only. */
 import { bareWorld } from '../../../tests/helpers.ts'
-import { bitSet } from '../../sim/core/bitset.ts'
+import { bitHas, bitSet } from '../../sim/core/bitset.ts'
 import { cellsWithin, eachNeighbor, findPath } from '../../sim/core/grid.ts'
 import { hashString, Rng } from '../../sim/core/rng.ts'
 import { DEFAULT_RULES } from '../../sim/defaults.ts'
@@ -88,6 +88,8 @@ export function populatedWorld(seed: string, level: number): World {
   hz('drought', capitals[2]!, Math.round(9 * 2 ** (level - 6)), '')
   hz('flood', good.reduce((a, c) => (p.river[c]! > p.river[a]! ? c : a)), Math.round(5 * 2 ** (level - 6)), 'Great Flood of the Selan')
   for (const d of p.deposits) if (p.owner[d.cell] || rng.next() < 0.25) { d.discovered = true; d.remaining = d.initial * rng.range(0.2, 1) }
+  // Each people knows some of what has been found on its own map.
+  for (const m of w.maps) m.ores = p.deposits.filter((d) => d.discovered && bitHas(m.cells, d.cell) && rng.next() < 0.7).map((d) => d.id)
   for (const f of p.features) if (rng.next() < 0.7) f.name = `${word()}${{ ocean: ' Ocean', sea: ' Sea', lake: ' Lake', river: ' River', mountains: ' Mountains', desert: ' Desert', forest: ' Forest', peak: '', volcano: '', island: ' Island', continent: '' }[f.kind]}`
   for (let i = 0; i < 26; i++) {
     const marine = i % 3 === 0

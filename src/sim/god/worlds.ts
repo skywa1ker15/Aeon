@@ -1,8 +1,11 @@
 /** Forms for commands that act on whole worlds, files or time. The runner carries them out; the engine only checks them. */
-import { number, text, toggle, type Power } from './power.ts'
+import { number, select, text, toggle, type Power } from './power.ts'
 
 const WORLD = text('world', 'World id', 64)
 const SNAPSHOT = text('snapshot', 'Snapshot name', 128)
+
+/** Grid levels of the planet sizes on offer. A seed grows another planet at another size. */
+export const PLANET_SIZES: Readonly<Record<string, number>> = { full: 6, medium: 5, small: 4 }
 
 export const WORLD_POWERS: Power[] = [
   {
@@ -14,8 +17,8 @@ export const WORLD_POWERS: Power[] = [
   { spec: { kind: 'delete_snapshot', label: 'Delete a snapshot', group: 'time', description: 'Removes a saved moment for good.', params: [SNAPSHOT], runner: true, destructive: true } },
   {
     spec: {
-      kind: 'create_world', label: 'Create a world', group: 'worlds', description: 'Generates a new planet with its first people from a seed; the same seed always gives the same world.',
-      params: [text('name', 'Name', 60), text('seed', 'Seed (empty = random)', 80, true), toggle('activate', 'Make it the active world', false)], runner: true,
+      kind: 'create_world', label: 'Create a world', group: 'worlds', description: 'Generates a new planet with its first people from a seed; the same seed gives the same world only at the same size.',
+      params: [text('name', 'Name', 60), text('seed', 'Seed (empty = random)', 80, true), select('size', 'Planet size', Object.keys(PLANET_SIZES)), toggle('activate', 'Make it the active world', false)], runner: true,
     },
   },
   { spec: { kind: 'duplicate_world', label: 'Duplicate a world', group: 'worlds', description: 'Copies a world as it is now, so that both can go their own way.', params: [WORLD, text('name', 'Name of the copy', 60)], runner: true } },

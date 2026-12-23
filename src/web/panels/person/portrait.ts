@@ -304,6 +304,12 @@ export function portraitSvg(p: Look, crop: 'bust' | 'face' = 'bust'): string {
     + '</svg>'
 }
 
+/** A plain outline for someone whose looks were not kept. It is the same for everybody, so it claims nothing about the person. */
+export const silhouetteUrl = (crop: 'bust' | 'face' = 'bust'): string => `data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${crop === 'bust' ? '12 16 176 211' : '36 22 128 146'}" preserveAspectRatio="xMidYMid slice"><rect width="200" height="240" fill="rgb(38 41 42)"/>`
+  + '<path d="M100 40C126 40 139 62 139 90C139 112 131 131 120 144V160C122 172 166 176 180 204L184 250H16L20 204C34 176 78 172 80 160V144C69 131 61 112 61 90C61 62 74 40 100 40Z" fill="rgb(74 77 76)"/></svg>',
+)}`
+
 const cache = new Map<string, string>()
 /** Image source for a look. Kept for the last few hundred pictures. */
 export function portraitUrl(p: Look, crop: 'bust' | 'face' = 'bust'): string {

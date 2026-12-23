@@ -3,6 +3,7 @@ import { DT, FLAG, OCCUPATIONS, SETTLEMENT_KINDS, TECH_WORDS, TICKS_PER_YEAR } f
 import { bitCount, bitUnion } from '../core/bitset.ts'
 import { KEY_YEARS } from '../history/log.ts'
 import { trackEras } from './chronicle-eras.ts'
+import { forgetTheOld } from './chronicle-retention.ts'
 
 const MAX_SAMPLES = 1500
 const MAX_SERIES = 200
@@ -184,6 +185,7 @@ function run(ctx: SimContext): void {
   trackEras(ctx, watch, c.population, c.bySettlement)
   pruneKeys(w.history, w.tick)
   thinLandmarks(w.history)
+  forgetTheOld(ctx)
 }
 
 /** Keeps the measured record of the world: statistics, series, eras. Counts deaths every season, does the rest once a year. */

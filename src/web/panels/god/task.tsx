@@ -2,13 +2,14 @@ import { useState } from 'react'
 import { getState, useStore } from '../../state/store.ts'
 import { errorText } from './files.ts'
 
-export interface Task { busy: string; done: string; error: string; run: (busy: string, job: () => Promise<string>) => Promise<void>; say: (done: string) => void }
+export interface Task { busy: string; done: string; error: string; run: (busy: string, job: () => Promise<string>) => Promise<void>; say: (done: string) => void; /** Tells how far the running job has come. */ step: (busy: string) => void }
 /** Runs one job at a time. `job` returns the sentence that is true once it has succeeded. */
 export function useTask(): Task {
   const [state, set] = useState({ busy: '', done: '', error: '' })
   return {
     ...state,
     say: (done) => set({ busy: '', done, error: '' }),
+    step: (busy) => set({ busy, done: '', error: '' }),
     async run(busy, job) {
       set({ busy, done: '', error: '' })
       const before = getState().status

@@ -1,7 +1,6 @@
 /** Named people who leave to see what is out there. Some come back with knowledge, some do not come back. */
 import { ACTIONS, FLAG, GOODS, MODS, OCCUPATIONS, PERSONALITY, SKILLS, N_SKILLS } from '../../constants.ts'
 import type { DeathCause } from '../../constants.ts'
-import { bitHas } from '../../core/bitset.ts'
 import { clamp, exp, rateToChance } from '../../core/dmath.ts'
 import { altitude, cellAreaKm2, cellSizeKm, distanceKm, isCoastal, isLand } from '../../core/geo.ts'
 import type { Rng } from '../../core/rng.ts'
@@ -10,7 +9,7 @@ import { takeStock } from '../economy.ts'
 import { siteScore } from '../settlements.ts'
 import { hasTech } from '../technology.ts'
 import { capital, emitNew, km, landmark, list, meet, nameFeatures, num, phrase, prospect, recognises, relativeTo, RESOURCE_NAMES, strangers, whereFrom } from './finds.ts'
-import { mapOf, knows, reveal } from './maps.ts'
+import { mapOf, knows, knowsDeposit, reveal } from './maps.ts'
 import { airCraft, alongside, DANGER, direction, frontier, landCraft, longestCrossing, roundTheWorld, seaCraft, travel } from './travel.ts'
 import type { Craft, Trail } from './travel.ts'
 
@@ -164,7 +163,7 @@ function why(ctx: SimContext, s: Settlement, map: KnowledgeMap, leader: number, 
     return { purpose: 'land', causes: hardship ? [hardship] : [], cause: `${s.name} had only ${Math.round(s.foodSecurity * 100)} percent of the food it needed for the year, and ${name} went to look for better land` }
   }
   if (hasTech(s, 'copper_working') && w.people.person(leader, AMBITION) >= w.people.person(leader, CURIOSITY)) {
-    const missing = ORES.find((kind) => recognises(s, kind) && !w.planet.deposits.find((d) => d.kind === kind && d.discovered && bitHas(map.cells, d.cell)))
+    const missing = ORES.find((kind) => recognises(s, kind) && !w.planet.deposits.find((d) => d.kind === kind && knowsDeposit(w, map.id, d.id)))
     if (missing) return { purpose: 'riches', causes: [], cause: `the smiths of ${s.name} knew of no ${missing} within reach, and ${name} went to find some` }
   }
   if (skillOf(w, leader, TRADING) > 0.5) {
@@ -285,7 +284,7 @@ function bringHome(ctx: SimContext, party: Expedition, home: Settlement, rng: Rn
   let newCells = 0
   for (const c of party.path) newCells += reveal(w, mapId, c, party.mode === 'air' ? 3 : altitude(p, c) > 1500 ? 2 : 1)
   const named = nameFeatures(ctx, mapId, home, near).map(phrase)
-  const ores = prospect(p.deposits.filter((d) => !d.discovered && near.has(d.cell)), home, rng, party.purpose === 'riches' ? 0.9 : 0.5)
+  const ores = prospect(w, p.deposits.filter((d) => d.remaining > 0 && near.has(d.cell)), home, rng, party.purpose === 'riches' ? 0.9 : 0.5)
 
   // Compare a dozen new places with home as a site to live.
   let land = '', best = siteScore(w, home.cell, home.known) + 0.12

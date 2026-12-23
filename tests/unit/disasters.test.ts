@@ -3,9 +3,13 @@ import { BUILDINGS, DEATH_CAUSES, MEMORY_KINDS, N_MEMORIES, N_TRAITS, TECH_INDEX
 import type { DeathCause, HazardKind } from '../../src/sim/constants.ts'
 import { HAZARD_KINDS } from '../../src/sim/constants.ts'
 import { bitSet } from '../../src/sim/core/bitset.ts'
+import { cellsWithin } from '../../src/sim/core/grid.ts'
 import { Rng, hashInts, hashString } from '../../src/sim/core/rng.ts'
 import { emitEvent, addConsequence, killPerson } from '../../src/sim/history/log.ts'
 import { disastersSystem, triggerHazard } from '../../src/sim/systems/disasters.ts'
+import { riverFlow, riverShare } from '../../src/sim/systems/environment-weather.ts'
+import { hasWater } from '../../src/sim/systems/disasters/impact.ts'
+import { waterSecurity } from '../../src/sim/systems/settlements-buildings.ts'
 import type { HistoricalEvent, Settlement, SimContext, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
@@ -100,6 +104,108 @@ describe('drought', () => {
     w.config.rates.hazards = 0
     for (let i = 0; i < 4; i++) season(w, wet)
     expect(w.hazards.find((h) => h.kind === 'drought')).toBeUndefined()
+  })
+})
+
+/** Cuts a second land region, with its own deer, out of the one the test planet has. */
+function carve(w: World, inside: (cell: number) => boolean): void {
+  const p = w.planet, all = p.regions[0]!, cells = all.cells.filter(inside)
+  all.cells = all.cells.filter((c) => !inside(c))
+  all.neighbors.push(2)
+  p.regions.push({ index: 2, cells, neighbors: [0], biome: 'temperate_forest', marine: false, habitat: 1 })
+  for (const c of cells) p.region[c] = 2
+  for (const s of w.species) s.pop = Float32Array.from([40000, 0, 40000])
+}
+
+describe('rivers', () => {
+  const normal = (x: World): void => { x.planet.rain.fill(212); x.planet.moisture.fill(0.55) }
+  const riverTown = (): World => {
+    const w = quiet({ size: 500 }), near = new Set(cellsWithin(w.planet.grid, first(w).cell, 3))
+    carve(w, (c) => near.has(c))
+    w.planet.regions[2]!.neighbors = []
+    w.planet.river[first(w).cell] = 3
+    for (let i = 0; i < 24; i++) season(w, normal)
+    return w
+  }
+  it('run low after dry years, fail the people on their banks, and rise again with the rain', () => {
+    const w = riverTown(), s = first(w)
+    expect(riverFlow(w, s.cell)).toBeCloseTo(3, 0)
+    expect(hasWater(w, s)).toBe(true)
+    expect(waterSecurity(w, s)).toBe(2)
+    for (let i = 0; i < 6; i++) season(w, (x) => { x.planet.rain.fill(100); x.planet.moisture.fill(0.12) })
+    expect(riverFlow(w, s.cell)).toBeLessThan(1)
+    expect(hasWater(w, s)).toBe(false)
+    expect(waterSecurity(w, s)).toBeLessThan(1)
+    for (let i = 0; i < 6; i++) season(w, normal)
+    expect(riverFlow(w, s.cell)).toBeGreaterThan(2.5)
+    // The normal discharge is what the map was routed with, and stays.
+    expect(w.planet.river[s.cell]).toBe(3)
+  })
+  it('fall under a drought and under weather that the owner imposes', () => {
+    const w = riverTown(), s = first(w)
+    strikeAll(w, 'drought')
+    for (let i = 0; i < 6; i++) season(w, normal)
+    expect(riverShare(w, s.cell)).toBeLessThan(0.6)
+    // A regime sits inside the normals of its cells; the river still knows how much rain is natural.
+    const u = riverTown(), p = u.planet, n = p.grid.count
+    p.precip.fill(340)
+    u.climate.imposed = [{ cells: Uint32Array.from({ length: n }, (_, c) => c), rain: 0.4, warmer: 0, sinceTick: u.tick, untilTick: u.tick + 400, eventId: 1, place: 'everywhere', rainAdded: new Int32Array(n).fill(-510), tempAdded: new Int16Array(n) }]
+    for (let i = 0; i < 6; i++) season(u, (x) => { x.planet.rain.fill(85) })
+    expect(riverShare(u, first(u).cell)).toBeLessThan(0.3)
+  })
+})
+
+describe('one event for one spell of weather', () => {
+  /** Two regions side by side on the northern land, with the border between the two settlements, or with both of them in the western one. */
+  function split(empty: boolean): World {
+    const w = bareWorld({ size: 80 }), p = w.planet, g = p.grid, [a, b] = [first(w), w.settlements.must(2)]
+    const border = empty ? g.lon[b.cell]! + 0.25 : (g.lon[a.cell]! + g.lon[b.cell]!) / 2
+    carve(w, (c) => g.lon[c]! >= border)
+    w.config.rates.hazards = 0
+    for (let i = 0; i < 32; i++) season(w, (x) => { x.planet.rain.fill(212); x.planet.moisture.fill(0.55) })
+    w.config.rates.hazards = 1000
+    return w
+  }
+  const WEATHER: Record<string, (w: World) => void> = {
+    heat: (x) => { for (let c = 0; c < x.planet.temp.length; c++) x.planet.temp[c] = x.planet.tempMean[c]! + 3000 },
+    rain: (x) => { x.planet.rain.fill(420); x.planet.moisture.fill(0.8) },
+    dry: (x) => { x.planet.rain.fill(70); x.planet.moisture.fill(0.1) },
+  }
+  it('never strikes a settlement twice in a season when two regions share the weather', () => {
+    for (const [name, weather] of Object.entries(WEATHER)) {
+      const w = split(false), p = w.planet
+      for (const s of w.settlements) p.river[s.cell] = 20
+      const seen = new Set<string>()
+      for (let i = 0; i < 6; i++) season(w, (x) => {
+        weather(x)
+        for (const h of x.hazards) seen.add(h.kind)
+      })
+      const struck = w.history.pending.filter((e) => ['drought', 'flood', 'temperature_extreme', 'storm'].includes(e.type))
+      expect(struck.length, name).toBeGreaterThan(0)
+      const hits = struck.flatMap((e) => e.settlements.map((id) => `${e.tick} ${e.type} ${id}`))
+      expect(new Set(hits).size, name).toBe(hits.length)
+      expect(seen.has({ heat: 'heatwave', rain: 'flood', dry: 'drought' }[name]!), name).toBe(true)
+    }
+  })
+  it('breaks out in empty country too, changes the land there, and stays out of settled regions and of history', () => {
+    const w = split(true), p = w.planet, town = first(w).cell
+    // The land away from people: a river cell of the empty region.
+    const far = p.regions[2]!.cells[p.regions[2]!.cells.length >> 1]!
+    p.river[far] = 30
+    const kinds = new Set<string>(), soil = p.soil[far]!, animals = w.species.must(1).pop[2]!
+    for (const weather of [WEATHER['dry']!, WEATHER['heat']!, WEATHER['rain']!]) for (let i = 0; i < 12; i++) {
+      // People on the settled side would add events of their own.
+      season(w, weather)
+      for (const h of w.hazards) if (p.region[h.cell] === 2 && ['drought', 'heatwave', 'flood'].includes(h.kind)) {
+        kinds.add(h.kind)
+        expect(h.eventId).toBe(0)
+        expect(h.cells.every((c) => p.region[c] === 2)).toBe(true)
+        expect(h.cells).not.toContain(town)
+      }
+    }
+    expect([...kinds].sort()).toEqual(['drought', 'flood', 'heatwave'])
+    expect(p.soil[far]!).toBeGreaterThan(soil)
+    expect(w.species.must(1).pop[2]!).toBeLessThan(animals)
   })
 })
 

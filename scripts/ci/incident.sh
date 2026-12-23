@@ -4,7 +4,8 @@
 # failing, closed by the first run that works.
 #
 # Reads from the environment:
-#   WORLD_RESULT, SITE_RESULT   success, failure, cancelled or skipped: how the two jobs ended
+#   WORLD_RESULT, SITE_RESULT   success, failure, cancelled or skipped: how the two jobs ended. Only a person cancels:
+#                               steps that hang are ended by their own time limit, and that is a failure
 #   REASON                      last lines of the failing job
 #   RUN_URL, GH_TOKEN, GH_REPO  the run, and access for the gh command
 set -euo pipefail

@@ -9,6 +9,7 @@ export function checkPeople(w: World, report: Report): void {
   const who = (r: number): string => `${p.fullName(r) || 'Unnamed'} (person ${p.id[r]!})`
   const population = new Map<number, number>()
   const soldierOf = new Map<number, number>()
+  const infected = new Map<number, number>()
   for (const a of w.armies) for (const id of a.soldiers) soldierOf.set(id, a.id)
 
   for (let r = 0; r < p.count; r++) {
@@ -47,6 +48,7 @@ export function checkPeople(w: World, report: Report): void {
     if (!w.languages.has(p.language[r]!)) report('person references', `${who(r)} speaks language ${p.language[r]!}, which does not exist.`)
     if (p.religion[r] && !w.religions.has(p.religion[r]!)) report('person references', `${who(r)} follows religion ${p.religion[r]!}, which does not exist.`)
     if (p.ideology[r] && !w.ideologies.has(p.ideology[r]!)) report('person references', `${who(r)} holds ideology ${p.ideology[r]!}, which does not exist.`)
+    if (p.infection[r]) infected.set(p.infection[r]!, (infected.get(p.infection[r]!) ?? 0) + 1)
     if (p.infection[r] && !w.diseases.has(p.infection[r]!)) report('person references', `${who(r)} is ill with disease ${p.infection[r]!}, which does not exist.`)
     for (let k = r * N_IMMUNITIES; k < (r + 1) * N_IMMUNITIES; k++) if (p.immune[k] && !w.diseases.has(p.immune[k]!)) report('person references', `${who(r)} is immune to disease ${p.immune[k]!}, which does not exist.`)
     if (p.army[r] !== (soldierOf.get(id) ?? 0)) {
@@ -63,6 +65,13 @@ export function checkPeople(w: World, report: Report): void {
     if (!inUnit(health)) report('bodies', `${who(r)} is alive with health ${health}; it belongs between 0 and 1.`)
     if (!inUnit(p.stress[r]!) || !inUnit(p.status[r]!)) report('bodies', `${who(r)} has stress ${p.stress[r]!} and status ${p.status[r]!}; both belong between 0 and 1.`)
     if (!Number.isFinite(p.wealth[r]!) || !(p.fame[r]! >= 0 && p.fame[r]! < Infinity)) report('bodies', `${who(r)} has wealth ${p.wealth[r]!} and fame ${p.fame[r]!}.`)
+  }
+
+  // Cases are counted once a season. Patients who died later in the same season are still in that count; when their deaths have already been filed away, a tenth is allowed for them.
+  const filed = w.history.pendingDead.filter((d) => d.died === w.tick).length
+  for (const d of w.diseases) {
+    const n = infected.get(d.id) ?? 0
+    if (n > d.cases || d.cases - n > Math.max(filed, 10 + d.cases * 0.1)) report('diseases', `${d.name} (disease ${d.id}) is recorded with ${d.cases} cases, but ${n} living people carry it.`)
   }
 
   const expected = l.founders + l.births + l.created - l.deaths - l.removed

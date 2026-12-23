@@ -26,6 +26,8 @@ export const BOOKISH = maskOf((d) => d.keep === 'books')
 /** A text is enough to bring these back. */
 export const WRITABLE = maskOf((d) => d.keep !== 'practice')
 export const WRITING = TECH_INDEX.writing
+/** Skills that take an apprenticeship or years of study: nobody picks these up in passing. */
+export const DEEP = maskOf((d) => d.difficulty >= 36 && d.spread !== 'common')
 
 /** Share of a technology's difficulty that a person's aptitude must reach to learn it. */
 export const GRASP = 0.9
@@ -262,7 +264,7 @@ export function strongest(tech: number, level: Float64Array): number {
  * harder ideas are exponentially rarer (ease; less steeply once there is a body of theory to work from), theory needs people who read and are free from field work (THEORY, learned),
  * people who share what they know also repeat each other's attempts (overlap), and better methods help less than in proportion (method).
  */
-export const PACE = { base: 0.000048, ease: 0.072, beyond: 1.7, theory: 0.45, learned: 4, overlap: 300, method: 0.75 }
+export const PACE = { base: 0.000069, ease: 0.085, beyond: 2, theory: 0.22, learned: 4, overlap: 300, method: 0.8 }
 const GRAVITY_BOUND: ReadonlySet<number> = new Set((['flight', 'rocketry', 'satellites', 'space_flight'] as Tech[]).map((t) => TECH_INDEX[t]))
 /** Share of the work on an idea that is done with books rather than by hand: none up to what daily work can teach (38), all of it once a body of theory is needed (60). */
 const THEORY = Float64Array.from(TECH_DEFS, (d) => clamp01((d.difficulty - 38) / 22))

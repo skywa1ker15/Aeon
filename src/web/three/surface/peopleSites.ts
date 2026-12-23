@@ -1,6 +1,7 @@
 import { BUILDINGS } from '../../../sim/constants.ts'
 import type { Building } from '../../../sim/constants.ts'
 import type { PlacedBuilding, SettlementLayout, TerrainField } from '../types.ts'
+import type { Camp, Front } from './armyCamp.ts'
 import { hash01 } from './peopleLook.ts'
 import type { NavGrid } from './peopleNav.ts'
 
@@ -9,7 +10,9 @@ export interface Site { x: number; z: number; r: number; yaw: number }
 export interface Home extends Site { /** Indoors at night when true; otherwise the household sleeps by its own hearth. */ roof: boolean; size: number }
 
 const DWELLINGS = new Set(['hut', 'house', 'apartment', 'palace'].map((b) => BUILDINGS.indexOf(b as Building)))
-type Fixture = { type: string; x: number; z: number; rot: number; size: number }
+type Fixture = { type: string; x: number; z: number; rot: number; size: number; army?: number }
+/** What an army has here: its ground, where its people sleep and the fires they sit at. */
+export interface Quarters { at: Site; tents: Home[]; fires: Site[] }
 
 /** Real places of one settlement by use, read from its layout and terrain. Empty lists mean there is no such place. */
 export class Sites {
@@ -23,11 +26,16 @@ export class Sites {
   readonly shore: Site[] = []
   readonly gates: Site[] = []
   readonly fires: Site[] = []
+  /** Camps by army id. */
+  readonly camps = new Map<number, Quarters>()
+  readonly front: Front | null
   private readonly by = new Map<number, Site[]>()
   private readonly walls: PlacedBuilding[]
 
   constructor(field: TerrainField, layout: SettlementLayout, nav: NavGrid) {
-    const extra = layout as SettlementLayout & { fixtures?: Fixture[]; shore?: { x: number; z: number; nx: number; nz: number } | null }
+    const extra = layout as SettlementLayout & { fixtures?: Fixture[]; shore?: { x: number; z: number; nx: number; nz: number } | null; camps?: Camp[]; front?: Front | null }
+    this.front = extra.front ?? null
+    for (const c of extra.camps ?? []) this.camps.set(c.army, { at: { x: c.x, z: c.z, r: c.r, yaw: c.yaw }, tents: [], fires: [] })
     const { center } = layout
     this.center = center
     this.radius = Math.max(30, layout.radius)
@@ -45,8 +53,9 @@ export class Sites {
       if (b.kind === BUILDINGS.indexOf('hearth')) this.fires.push({ x: b.x, z: b.z, r: 2, yaw: 0 })
     }
     for (const f of extra.fixtures ?? []) {
-      if (f.type === 'tent') this.homes.push({ ...front({ x: f.x, z: f.z, rot: f.rot, d: 4.2 * (f.size || 1) }, 0.9), r: 2, roof: true, size: 14 })
-      if (f.type === 'campfire') this.fires.push({ x: f.x, z: f.z, r: 2, yaw: 0 })
+      const camp = this.camps.get(f.army ?? 0)
+      if (f.type === 'tent') (camp?.tents ?? this.homes).push({ ...front({ x: f.x, z: f.z, rot: f.rot, d: 4.2 * (f.size || 1) }, 0.9), r: 2, roof: true, size: 14 })
+      if (f.type === 'campfire') (camp?.fires ?? this.fires).push({ x: f.x, z: f.z, r: 2, yaw: 0 })
     }
     // Surroundings: the most wooded, the most open and the wettest ground within a short walk.
     const spots: { x: number; z: number; wood: number }[] = []

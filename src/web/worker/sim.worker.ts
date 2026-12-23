@@ -110,7 +110,9 @@ function handle(m: ToWorker): void {
       playing = true
       pacer.start(m.speed, now())
       return start()
-    case 'pause': return halt()
+    case 'pause':
+      halt()
+      return post({ type: 'done', id: m.id, result: null })
     case 'run':
       if (!world) throw new Error('There is no private world to run')
       if (run) finishRun()

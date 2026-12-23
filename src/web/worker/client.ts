@@ -7,6 +7,7 @@ import type { History } from '../state/archive.ts'
 import { errorText } from '../state/blocks.ts'
 import { createLocalArchive } from '../state/localArchive.ts'
 import { actions, getState, setState } from '../state/store.ts'
+import { leave, opened } from '../state/unsaved.ts'
 import type { FromWorker, ToWorker } from './protocol.ts'
 
 let worker: Worker | null = null
@@ -49,6 +50,7 @@ function receive(m: FromWorker): void {
       const world = decodeWorld(m.bytes)
       if (expecting) {
         expecting = false
+        opened(world)
         showHistory(world, { published: null, local: createLocalArchive(), endId: 1 })
         setState({ replayOf: null, selection: null, follow: null, statusText: '' })
       }
@@ -109,10 +111,11 @@ async function hand(world: World): Promise<void> {
   holding = true
 }
 
-/** Opens a world as a private copy with the given past. Used by startSandbox, saves and imports. */
-export async function openSandbox(world: World, history: History): Promise<void> {
+/** Opens a world as a private copy with the given past. Used by startSandbox, saves and imports. `autosave` is the key of the automatic save it comes from. */
+export async function openSandbox(world: World, history: History, autosave = ''): Promise<void> {
   closeWorker(new Stopped('The private simulation was replaced'))
   await hand(world)
+  opened(world, autosave)
   showHistory(world, history)
   setPlaying(false)
   if (getState().world?.meta.id !== world.meta.id) setState({ selection: null, follow: null })
@@ -125,13 +128,16 @@ export function startSandbox(): Promise<void> {
   if (starting) return starting
   if (!world) return Promise.reject(new Error('There is no world to copy yet'))
   if (mode === 'sandbox' && holding) return Promise.resolve()
-  starting = (mode === 'sandbox' ? hand(world) : openSandbox(world, { published: currentHistory().published, local: createLocalArchive(), endId: world.history.nextEventId }))
+  const { published, local, endId } = currentHistory()
+  // A snapshot of an abandoned timeline brings its own archive; elsewhere everything before this moment is published.
+  starting = (mode === 'sandbox' ? hand(world) : openSandbox(world, { published, local: local ?? createLocalArchive(), endId: local ? endId : world.history.nextEventId }))
     .finally(() => { starting = null })
   return starting
 }
 
-/** Creates a brand-new world from a seed in the worker, reporting real progress to the store. */
-export async function createSandboxWorld(opts: { name: string; seed: string; config?: Partial<World['config']>; rules?: Partial<World['rules']> }): Promise<void> {
+/** Creates a brand-new world from a seed in the worker, reporting real progress to the store. Resolves false when the visitor keeps the private world that is open. */
+export async function createSandboxWorld(opts: { name: string; seed: string; config?: Partial<World['config']>; rules?: Partial<World['rules']> }): Promise<boolean> {
+  if ((await leave('Creating another one')) === null) return false
   closeWorker(new Stopped('The private simulation was replaced'))
   setPlaying(false)
   // What was on screen stays there until the new world arrives, and returns if none does.
@@ -141,6 +147,7 @@ export async function createSandboxWorld(opts: { name: string; seed: string; con
   try {
     await call({ type: 'create', options: { ...opts, id: `private-${Date.now().toString(36)}` } })
     holding = true
+    return true
   } catch (e) {
     expecting = false
     if (!(e instanceof Stopped)) setState({ status: before, statusText: `The new world could not be created. ${errorText(e)}` })
@@ -162,7 +169,14 @@ export function play(yearsPerSecond: number): void {
 export function pause(): void {
   order++
   setPlaying(false)
-  post({ type: 'pause' })
+  post({ type: 'pause', id: ++lastId })
+}
+/** Pauses and resolves once the state on screen is the last one the private world reached. */
+export async function settle(): Promise<void> {
+  await starting?.catch(() => {})
+  order++
+  setPlaying(false)
+  if (worker) await call({ type: 'pause' }).catch((e: unknown) => { if (!(e instanceof Stopped)) throw e })
 }
 /** Advances exactly this many years as fast as possible, then pauses. Resolves early when paused or stopped. */
 export async function runYears(years: number): Promise<void> {

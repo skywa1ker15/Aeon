@@ -6,6 +6,7 @@ import type { AppState } from '../../state/store.ts'
 import { Button, Empty, EntityLink, Note, Rows, formatDate, formatYear, humanize } from '../../ui/kit.tsx'
 import { sharedTarget } from './desk.ts'
 import { copyText, formatWhen, worldLink } from './files.ts'
+import { sizeName } from './recipe.ts'
 import { TaskLine, useTask } from './task.tsx'
 
 export const peopleIn = (w: World): number => { let n = 0; for (const s of w.settlements) if (s.endedTick < 0) n += s.population; return n }
@@ -13,7 +14,7 @@ const showing = (s: AppState): string =>
   s.mode === 'live' ? 'The shared world, newest published state' : s.mode === 'replay' ? `A past state of the shared world${s.replayOf?.label ? `, "${s.replayOf.label}"` : ''}` : sharedTarget(s) ? 'A private copy, only in this browser' : 'A private world, only in this browser'
 
 /** What is open now: where it came from, how it began, and how to come back to it. */
-export function ThisWorld({ world, rev }: { world: World; rev: number }) {
+export function ThisWorld({ world, rev, onGrow }: { world: World; rev: number; /** Opens the creation form with this world's beginnings. */ onGrow: () => void }) {
   const what = useStore(showing)
   const mode = useStore((s) => s.mode)
   const manifest = useStore((s) => s.manifest)
@@ -53,7 +54,7 @@ export function ThisWorld({ world, rev }: { world: World; rev: number }) {
           ['Date', formatDate(world.tick)],
           ['Living people', people.toLocaleString('en')],
           ['Seed', <span className="gw-seed" key="seed">{world.meta.seed}</span>],
-          ['Planet', `${world.planet.grid.count.toLocaleString('en')} cells, radius ${Math.round(world.planet.radiusKm).toLocaleString('en')} km`],
+          ['Planet', `${sizeName(world.config.gridLevel)}, ${world.planet.grid.count.toLocaleString('en')} cells, radius ${Math.round(world.planet.radiusKm).toLocaleString('en')} km`],
           ['Engine', `${world.meta.engineVersion}, save format ${world.meta.schemaVersion}`],
           ['Copied from', world.meta.parentWorldId],
           ['Last update', target && manifest ? formatWhen(manifest.lastSuccessAt) : null],
@@ -62,11 +63,12 @@ export function ThisWorld({ world, rev }: { world: World; rev: number }) {
         ]} />
         <div className="gw-inline">
           <Button onClick={() => copy(world.meta.seed, 'seed')}>Copy seed</Button>
+          <Button onClick={onGrow}>Grow it again</Button>
           {target && <Button onClick={() => copy(worldLink(target, past), 'link')}>Copy link</Button>}
-          {mode !== 'live' && <Button onClick={() => void task.run('Opening the shared world', async () => { await returnToLive(); const s = getState(); if (s.mode !== 'live' || !s.world) throw new Error('No shared world is published here, so there is nothing to return to.'); return `Showing ${s.world.meta.name}, ${formatYear(s.world.tick).toLowerCase()}.` })}>Return to the shared world</Button>}
+          {mode !== 'live' && <Button onClick={() => void task.run('Opening the shared world', async () => { if (!(await returnToLive())) return ''; const s = getState(); if (s.mode !== 'live' || !s.world) throw new Error('No shared world is published here, so there is nothing to return to.'); return `Showing ${s.world.meta.name}, ${formatYear(s.world.tick).toLowerCase()}.` })}>Return to the shared world</Button>}
         </div>
         <TaskLine task={task} />
-        <Note>{target ? `The link opens ${past === undefined ? 'the shared world at its newest state' : 'this snapshot'}. ` : ''}The seed always grows the same planet and the same first people, as long as the starting options are the same.</Note>
+        <Note>{target ? `The link opens ${past === undefined ? 'the shared world at its newest state' : 'this snapshot'}. ` : ''}The seed grows the same planet and the same first people only with the same planet size and starting options. Grow it again fills them all in for a private world.</Note>
       </aside>
     </div>
   )
@@ -91,7 +93,7 @@ export function PublishedWorlds() {
               <td data-label="People" className="gw-num">{w.population.toLocaleString('en')}</td>
               <td data-label="Updated">{formatWhen(w.updatedAt)}</td>
               <td data-label="State">{w.archived ? 'Archived' : w.id === index.active ? 'Advancing' : 'Resting'}</td>
-              <td className="gw-act">{w.id === open ? <span className="k-note">Open now</span> : <Button disabled={!!task.busy} onClick={() => void task.run(`Opening ${w.name}`, async () => { await loadLive(w.id); if (getState().world?.meta.id !== w.id) throw new Error(`${w.name} did not open.`); return `${w.name} is open.` })} aria-label={`Open ${w.name}`}>Open</Button>}</td>
+              <td className="gw-act">{w.id === open ? <span className="k-note">Open now</span> : <Button disabled={!!task.busy} onClick={() => void task.run(`Opening ${w.name}`, async () => { if (!(await loadLive(w.id))) return ''; if (getState().world?.meta.id !== w.id) throw new Error(`${w.name} did not open.`); return `${w.name} is open.` })} aria-label={`Open ${w.name}`}>Open</Button>}</td>
             </tr>
           ))}</tbody>
         </table>

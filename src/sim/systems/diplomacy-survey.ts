@@ -6,6 +6,7 @@ import { cellSizeKm, distanceKm } from '../core/geo.ts'
 import { MAX_NEIGHBORS } from '../core/grid.ts'
 import type { Civ, Relation, Settlement, SimContext, World } from '../types.ts'
 import { members } from './civilization.ts'
+import { knowsDeposit } from './exploration.ts'
 import { otherIn, pairKey, relationOf, relationsOf } from './diplomacy-relations.ts'
 
 const ATTACK = MODS.indexOf('attack'), DEFENSE = MODS.indexOf('defense'), LAND_TRAVEL = MODS.indexOf('land_travel'), SEA_TRAVEL = MODS.indexOf('sea_travel')
@@ -62,7 +63,7 @@ export interface Mind {
 export interface PairFacts {
   /** Adjacent cell pairs along the common border, and one cell on it. */
   border: number; borderCell: number
-  /** Known ore within two cells of the other side's land. */
+  /** Ore both know of, within two cells of the other side's land. */
   ore: { kind: DepositKind; cell: number }[]
   /** Yearly trade between them, and routes one of them blocks: [blocked by a, blocked by b]. */
   volume: number; blocked: [number, number]
@@ -82,7 +83,7 @@ export interface Survey {
   /** Event behind the hunger of that town, when one is known. */
   plight: Map<number, number>
   minds: Map<number, Mind>
-  /** Kinds of known, unexhausted ore on a civ's land. */
+  /** Kinds of unexhausted ore on a civ's land that it knows of itself. */
   ores: Map<number, Set<DepositKind>>
   pairs: Map<number, PairFacts>
 }
@@ -179,7 +180,7 @@ function surveyLand(w: World, sv: Survey): void {
   const near: number[] = []
   for (const d of w.planet.deposits) {
     const o = owner[d.cell]!
-    if (!d.discovered || d.remaining <= 0 || !sv.ores.has(o)) continue
+    if (!d.discovered || d.remaining <= 0 || !sv.ores.has(o) || !knowsDeposit(w, w.civs.must(o).mapId, d.id)) continue
     sv.ores.get(o)!.add(d.kind)
     // Foreign land within two cells puts the seam in dispute.
     near.length = 0
@@ -189,7 +190,7 @@ function surveyLand(w: World, sv: Survey): void {
       for (let j = -1; j < MAX_NEIGHBORS; j++) {
         const m = j < 0 ? n : nb[n * MAX_NEIGHBORS + j]!
         const x = m < 0 ? 0 : owner[m]!
-        if (x === 0 || x === o || near.includes(x) || !sv.towns.has(x)) continue
+        if (x === 0 || x === o || near.includes(x) || !sv.towns.has(x) || !knowsDeposit(w, w.civs.must(x).mapId, d.id)) continue
         near.push(x)
         pairFacts(sv, w, o, x).ore.push({ kind: d.kind, cell: d.cell })
       }

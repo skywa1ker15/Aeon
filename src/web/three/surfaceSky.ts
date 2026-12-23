@@ -3,6 +3,7 @@ import { SunLight } from 'three/addons/lights/SunLight.js'
 import { BIOMES } from '../../sim/constants.ts'
 import { hashInts, Rng } from '../../sim/core/rng.ts'
 import type { World } from '../../sim/types.ts'
+import { lightning } from '../audio/bridge.ts'
 import { bakeNoise } from './globe/skyNoise.ts'
 import { SkyDome } from './surface/skyDome.ts'
 import { SkyFall, type FallState } from './surface/skyFall.ts'
@@ -32,7 +33,11 @@ export interface SkyState {
 // Every fog-aware material compiled from now on gets the layered air.
 installAir()
 
-const RAD = Math.PI / 180, SUN = 3.7, SKY = 1.35, MOON = 0.95, MOON_SKY = 0.85
+// Moon and starlight are far stronger than in nature, so that a night reads as night and yet shows its shapes at nearly the
+// exposure of the day. An eye opened wider instead would turn every lamp and window into a white hole.
+const RAD = Math.PI / 180, SUN = 3.7, SKY = 1.35, MOON = 1.1, MOON_SKY = 0.7
+/** Light of stars and glowing air on level ground at night, and what the last of dusk adds to it. */
+const STARLIGHT = new THREE.Color(0.125, 0.165, 0.27), DUSKLIGHT = new THREE.Color(0.24, 0.26, 0.37)
 const SHADOW: Record<Quality, number> = { low: 1024, medium: 1536, high: 2048 }
 const { smoothstep, clamp, lerp } = THREE.MathUtils
 const KEYS = ['rain', 'snow', 'fog', 'wind', 'cloud', 'storm', 'smoke', 'ash'] as const
@@ -58,7 +63,7 @@ export function createSurfaceSky(): SurfaceLayer {
   const fall: FallState = { rain: 0, snow: 0, ash: 0, dust: 0, sparks: 0, windX: 0, windZ: 0, light: new THREE.Color(), dustColor: new THREE.Color(1.1, 0.78, 0.48) }
   // Scratch, reused every frame.
   const c = new THREE.Color(), sunC = new THREE.Color(), moonC = new THREE.Color(), airSky = new THREE.Color(), grey = new THREE.Color(), away = new THREE.Color(), toward = new THREE.Color(), veil = new THREE.Color(), hazeTint = new THREE.Color()
-  const moon = new THREE.Vector3(), flashDir = new THREE.Vector3(0, 0.5, 0.86), bolt = { n: -1, at: 0, power: 0 }, turn = new THREE.Matrix4()
+  const moon = new THREE.Vector3(), flashDir = new THREE.Vector3(0, 0.5, 0.86), bolt = { n: -1, at: 0, power: 0, metres: 0, heard: -1 }, turn = new THREE.Matrix4()
 
   let scene: THREE.Scene | null = null, camera: THREE.PerspectiveCamera | null = null
   let noise: THREE.Data3DTexture | null = null, dome: SkyDome | null = null, falling: SkyFall | null = null, plume: SkyPlume | null = null
@@ -92,8 +97,11 @@ export function createSurfaceSky(): SurfaceLayer {
       bolt.power = rng.range(0.55, 1)
       flashDir.set(Math.cos(a) * 0.94, 0.34, Math.sin(a) * 0.94)
       dome!.uniforms.uBolt.value.x = Math.floor(rng.next() * 900)
+      bolt.metres = rng.range(800, 6000)
     }
     const t = time - bolt.at
+    // Whoever plays the sound hears of a stroke once, when its flash begins; the thunder travels after it.
+    if (t >= 0 && bolt.heard !== n) { bolt.heard = n; if (t < 1) lightning(bolt.metres) }
     return t < 0 || t > 1.2 ? 0 : (Math.exp(-t * 9) + (t > 0.19 ? 0.8 * Math.exp(-(t - 0.19) * 6) : 0)) * bolt.power
   }
   /** Heights around the settlement decide where mist settles. */
@@ -183,9 +191,9 @@ export function createSurfaceSky(): SurfaceLayer {
       // ── light of the whole sky on level ground
       wash(skyLight(airSky, low), 0.2).multiplyScalar(SUN * SKY * 1.25 * adapt)
       airSky.add(skyLight(grey, moonElev).multiplyScalar(moonE * MOON_SKY * 1.6))
-      airSky.r += 0.03 * night + 0.15 * dusk; airSky.g += 0.043 * night + 0.16 * dusk; airSky.b += 0.075 * night + 0.23 * dusk
+      airSky.add(c.copy(STARLIGHT).multiplyScalar(night)).add(c.copy(DUSKLIGHT).multiplyScalar(dusk))
       const total = luma(sunC) * Math.max(0, Math.sin(low)) + luma(moonC) * Math.max(0, moon.y) + luma(airSky)
-      grey.setRGB(0.95, 0.985, 1.04).multiplyScalar(total * lerp(0.43, 0.15, w.storm) * (1 - 0.5 * night))
+      grey.setRGB(0.95, 0.985, 1.04).multiplyScalar(total * lerp(0.43 + 0.17 * dusk, 0.15 + 0.15 * night, w.storm))
       airSky.lerp(grey, over)
       // Broken cloud scatters sunlight down into the shadows.
       airSky.add(c.copy(sunC).multiplyScalar(0.22 * w.cloud * (1 - over) * Math.max(0.12, Math.sin(low))))
@@ -206,7 +214,7 @@ export function createSurfaceSky(): SurfaceLayer {
       horizon(toward, late ? 166 : 14, low, SUN * SKY * skyAdapt, moonElev, night)
       wash(toward, 0.1)
       const thick = Math.max(over, smoothstep(w.fog, 0.35, 0.9) * 0.85, blizzard, ash, smoke * 0.85, dust * 0.9, w.rain * 0.7)
-      grey.copy(airSky).multiplyScalar((1 + 0.35 * w.fog + 0.25 * blizzard) / Math.PI)
+      grey.copy(airSky).multiplyScalar(((1 + 0.35 * w.fog + 0.25 * blizzard) * (1 - 0.45 * night)) / Math.PI)
       away.lerp(grey, thick)
       toward.lerp(c.copy(sunC).multiplyScalar(0.15 - 0.1 * thick).add(grey), thick)
       veil.setRGB(lerp(0.9, 1.12, dust), lerp(0.62, 0.8, dust), lerp(0.42, 0.52, dust)).lerp(c.setRGB(0.42, 0.38, 0.365), ash / (ash + smoke + dust + 1e-3)).multiplyScalar(luma(grey) + luma(sunC) * 0.08)
@@ -237,7 +245,7 @@ export function createSurfaceSky(): SurfaceLayer {
       fill.groundColor.copy(airSky).multiplyScalar(0.8)
       fill.groundColor.r += lit; fill.groundColor.g += lit * 0.93; fill.groundColor.b += lit * 0.82
       tint(fill.groundColor, lerp(0.17, 0.6, snowy), lerp(0.15, 0.62, snowy), lerp(0.11, 0.66, snowy))
-      const flicker = 0.82 + 0.1 * Math.sin(ctx.time * 7.3) + 0.08 * Math.sin(ctx.time * 11.9 + 1.7), dark = 1 - smoothstep(luma(airSky), 0.08, 0.32)
+      const flicker = 0.82 + 0.1 * Math.sin(ctx.time * 7.3) + 0.08 * Math.sin(ctx.time * 11.9 + 1.7), dark = 1 - smoothstep(luma(airSky), 0.26, 0.6)
       fireLight.intensity = plume.mesh.visible ? plume.glow * flicker * (0.15 + 0.95 * dark) : 0
       fireLight.position.copy(plume.glowDir)
 
@@ -276,15 +284,15 @@ export function createSurfaceSky(): SurfaceLayer {
       // Clouds see the sun a little longer than the ground does, which is what sets them on fire at dusk.
       u.uCloudDir.value.copy(byMoon ? moon : u.uSun.value)
       if (!byMoon && u.uCloudDir.value.y < 0.05) u.uCloudDir.value.setY(0.05).normalize()
-      if (byMoon) u.uCloudSun.value.copy(moonC).multiplyScalar(0.36 / Math.max(0.2, pass))
+      if (byMoon) u.uCloudSun.value.copy(moonC).multiplyScalar(0.25 / Math.max(0.2, pass))
       else {
         const b = sunThroughAir(u.uCloudSun.value, low + 0.012, 3).multiplyScalar(SUN * 0.4 * Math.min(skyAdapt, 3) * smoothstep(deg, -5.2, -3)), l = luma(b)
         // Low sun: gold, then rose. Pure physics would turn them signal red.
         tint(b, 1 - 0.25 * warm, 1 - 0.4 * warm, 1 - 0.66 * warm).lerp(c.setRGB(1.55 * l, 0.86 * l, 0.72 * l), 0.5 * (1 - smoothstep(deg, -1, 5)))
       }
       u.uCloudSun.value.multiplyScalar((1 - 0.75 * w.storm) * (1 - 0.75 * ash) * (1 - 0.3 * smoke))
-      u.uCloudTop.value.copy(airSky).multiplyScalar(0.34 * (1 - 0.35 * w.storm) * (1 - 0.22 * w.rain))
-      u.uCloudBase.value.copy(airSky).lerp(c.copy(airSky).setScalar(luma(airSky)), 0.35).multiplyScalar(lerp(0.2, 0.27, over) * (1 - 0.45 * w.storm) * (1 - 0.22 * w.rain))
+      u.uCloudTop.value.copy(airSky).multiplyScalar(0.34 * (1 - 0.45 * night) * (1 - 0.35 * w.storm) * (1 - 0.22 * w.rain))
+      u.uCloudBase.value.copy(airSky).lerp(c.copy(airSky).setScalar(luma(airSky)), 0.35).multiplyScalar(lerp(0.2, 0.27, over) * (1 - 0.4 * night * (1 - over)) * (1 - 0.45 * w.storm) * (1 - 0.22 * w.rain))
       c.copy(u.uCloudSun.value).multiplyScalar(0.75).add(u.uCloudTop.value)
       u.uCirrus.value.set(c.r, c.g, c.b, 0.34 * smoothstep(w.cloud, 0.02, 0.35) * (1 - over))
       u.uFlash.value.set(flashDir.x, flashDir.y, flashDir.z, flash * 1.3)
@@ -301,7 +309,7 @@ export function createSurfaceSky(): SurfaceLayer {
       plume.update(ctx.time, wx, wz, key.color, c.copy(airSky).multiplyScalar(1 / Math.PI), key.position, dark)
 
       // ── what others may read
-      sky.exposure = 1.12 + 0.25 * night + 0.15 * dusk * (1 - night)
+      sky.exposure = 1.12 + 0.28 * night + 0.2 * dusk * (1 - night)
       sky.night = night
       sky.flash = Math.min(1, flash)
       sky.lightDir.copy(key.position)

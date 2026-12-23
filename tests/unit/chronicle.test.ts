@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { DEATH_CAUSES, FLAG, GOVERNMENTS, TECH_INDEX, TECH_WORDS } from '../../src/sim/constants.ts'
 import { bitSet } from '../../src/sim/core/bitset.ts'
 import { createContext } from '../../src/sim/engine.ts'
-import { emitEvent } from '../../src/sim/history/log.ts'
+import { addConsequence, emitEvent } from '../../src/sim/history/log.ts'
 import { civSummary, personBiography } from '../../src/sim/history/narrative.ts'
 import { causalChain, chronicle, compare, eventsFor, familyOf } from '../../src/sim/history/query.ts'
 import { chronicleSystem, lifeExpectancy, MAX_LANDMARKS, thinLandmarks, thinStats } from '../../src/sim/systems/chronicle.ts'
+import { MAX_ENDED, MAX_LEADERS, MAX_TECH_LOG } from '../../src/sim/systems/chronicle-retention.ts'
+import { validateWorld } from '../../src/sim/persist/validate.ts'
 import type { Civ, EmitInput, SimContext, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
@@ -123,6 +125,80 @@ describe('eras', () => {
   })
 })
 
+describe('places in the record', () => {
+  it('finds a cell for an event that names only a settlement, a people or a person', () => {
+    const w = bareWorld(), c = civ(w, 'Tarv', 2)
+    const cellOf = (e: Partial<EmitInput>): number => { at(w, 100, { type: 'art', title: 'x', settlements: [], ...e }); return w.history.pending.at(-1)!.cell }
+    expect(cellOf({ settlements: [1] })).toBe(w.settlements.must(1).cell)
+    expect(cellOf({ civs: [c.id] })).toBe(w.settlements.must(2).cell)
+    expect(cellOf({ people: [w.people.id[0]!] })).toBe(w.settlements.must(w.people.settlement[0]!).cell)
+    expect(cellOf({ cell: 7, settlements: [1] })).toBe(7)
+    expect(cellOf({})).toBe(-1)
+  })
+  it('keeps room for what matters among the consequences', () => {
+    const w = bareWorld(), id = at(w, 100, { type: 'epidemic', title: 'Fever at Orun' })
+    for (let i = 0; i < 20; i++) addConsequence(w, id, `It reached village ${i}`, true)
+    addConsequence(w, id, 'In all 300 people fell ill')
+    const lines = w.history.pending.at(-1)!.consequences
+    expect(lines.length).toBe(7)
+    expect(lines.at(-1)).toBe('In all 300 people fell ill')
+  })
+})
+
+describe('retention', () => {
+  /** A long past: many settlements, peoples, wars, faiths and sicknesses that came and went. */
+  function ancient(): World {
+    const w = bareWorld()
+    w.tick = 3000 * 4
+    const model = w.settlements.must(1), faith = w.religions.all()[0]!
+    for (let i = 0; i < 700; i++) {
+      const endedTick = 400 + i * 10
+      const s = w.settlements.create((id) => ({ ...model, id, name: `Ruin ${i}`, population: 0, peakPopulation: 10 + (i * 37) % 500, mobile: i % 3 === 0, foundedTick: 200, endedTick, buildings: new Uint16Array(model.buildings), accounts: { yields: [1], output: 1, lastOutput: 1, famineId: 0 },
+        series: { tick: Array.from({ length: 90 }, (_, k) => 200 + k), population: Array.from({ length: 90 }, (_, k) => (k === 41 ? 900 : k)), prosperity: Array.from({ length: 90 }, () => 0.5) } }))
+      if (i % 4 === 0) { const c = civ(w, `Realm ${i}`, s.id, { foundedTick: 200, endedTick, population: 0 }); c.series.population = [i]; c.series.tick = [300] }
+      if (i % 4 === 0 && i > 8) w.wars.create((id) => ({ id, name: `War ${i}`, goal: 'territory', kind: 'interstate', attackers: [w.civs.nextId - 1], defenders: [w.civs.nextId - 2], startTick: 300, endTick: 400, score: 0, casualties: { attackers: i, defenders: 0, civilians: 0 }, battles: [], outcome: '', causeEventId: 0, eventId: 0, guerrilla: 0 }))
+      if (i % 4 === 0) w.religions.create((id) => ({ ...faith, id, name: `Faith ${i}`, parentId: 0, foundedTick: 200, endedTick, peakAdherents: i }))
+      w.tech.log.push({ tech: i % 50, tick: 400 + i, settlementId: s.id, civId: 0, personId: i % 10 === 0 ? 0 : 5, how: 'x', eventId: 1000 + i }, { tech: i % 50, tick: 400 + i, settlementId: s.id, civId: 0, personId: 5, how: 'y', eventId: 5000 + i })
+    }
+    w.tech.first[0] = { tick: 400, inventorId: 5, inventorName: 'Neka', settlementId: 3, civId: 0, how: 'x', eventId: 5000 }
+    return w
+  }
+  const ended = (w: World): number[] => [w.settlements, w.civs, w.religions].map((t) => t.filter((x: { endedTick: number }) => x.endedTick >= 0).length)
+  it('keeps every table of ended things within its limit and leaves no broken reference', () => {
+    const w = ancient(), living = w.settlements.must(2), poorest = w.settlements.must(3)
+    // The smallest band of all stays, because somebody alive was born there.
+    w.people.birthSettlement[0] = poorest.id; living.parentId = 4
+    years(w, 1)
+    const [s, c, r] = ended(w)
+    expect(s).toBeLessThanOrEqual(MAX_ENDED.settlements)
+    expect(c).toBeLessThanOrEqual(MAX_ENDED.civs + MAX_ENDED.wars)
+    expect(r).toBeLessThanOrEqual(MAX_ENDED.religions)
+    expect(w.wars.size).toBeLessThanOrEqual(MAX_ENDED.wars)
+    expect(w.tech.log.length).toBeLessThanOrEqual(MAX_TECH_LOG)
+    expect(w.tech.log.some((x) => x.eventId === 5000)).toBe(true)
+    expect(w.settlements.has(3) && w.settlements.has(4)).toBe(true)
+    expect(Math.max(...w.settlements.filter((x) => x.endedTick >= 0).map((x) => x.series.tick.length))).toBeLessThanOrEqual(21)
+    expect(w.settlements.must(3).series.population).toContain(900)
+    expect(w.settlements.must(3).accounts).toBeUndefined()
+    // The great ones outlast the small ones.
+    expect(w.settlements.filter((x) => x.peakPopulation === 509 && !x.mobile && x.endedTick >= 0).length).toBeGreaterThan(0)
+    const broken = validateWorld(w).filter((x) => /does not exist|not two existing|has never/.test(x))
+    expect(broken).toEqual([])
+    const again = ended(w)
+    years(w, 3)
+    expect(ended(w)).toEqual(again)
+  })
+  it('counts the reigns it no longer lists', () => {
+    const w = bareWorld(), c = civ(w, 'Tarv', 1)
+    c.leaders = Array.from({ length: 130 }, (_, i) => ({ personId: i + 1, name: `Ruler ${i}`, fromTick: i, toTick: i + 1, how: 'x', end: 'y' }))
+    years(w, 1)
+    expect(c.leaders.length + c.leadersForgotten!).toBe(130)
+    expect(c.leaders.length).toBeLessThanOrEqual(MAX_LEADERS)
+    expect([c.leaders[0]!.name, c.leaders.at(-1)!.name]).toEqual(['Ruler 0', 'Ruler 129'])
+    expect(civSummary(w, c)).toContain('130 people have led it, from Ruler 0')
+  })
+})
+
 describe('upkeep', () => {
   it('forgets old keys and thins landmarks but keeps every world-changing one', () => {
     const w = bareWorld({ size: 6 })
@@ -204,6 +280,23 @@ describe('queries', () => {
     const mixed = compare(w, w.history.pending, { kind: 'civ', id: 1 }, { kind: 'settlement', id: 2 }).map((r) => r.label)
     expect(mixed).toContain('Technologies practised')
     expect(mixed).not.toContain('Government')
+  })
+  it('counts for a young state only what happened in its own lifetime', () => {
+    const w = bareWorld()
+    const mother = civ(w, 'Tarv', 1, { foundedTick: 0 })
+    for (let y = 1; y <= 80; y += 8) at(w, y, { type: 'famine', title: `Famine of year ${y}`, civs: [mother.id] })
+    w.tick = 90 * 4
+    const child = civ(w, 'Vesh', 2, { parentId: mother.id })
+    at(w, 91, { type: 'war_declared', title: 'Vesh against Tarv', civs: [child.id, mother.id] })
+    at(w, 130, { type: 'famine', title: 'Famine in Tarv', civs: [mother.id] })
+    // The chronicle of the young state still tells where it came from.
+    expect(eventsFor(w, w.history.pending, { kind: 'civ', id: child.id }).length).toBe(11)
+    const rows = compare(w, w.history.pending, { kind: 'civ', id: mother.id }, { kind: 'civ', id: child.id })
+    const row = (label: string): unknown[] => { const r = rows.find((x) => x.label === label)!; return [r.a, r.b] }
+    expect(row('Years of history')).toEqual([130, 40])
+    expect(row('Famines')).toEqual([11, 0])
+    expect(row('Events on record')).toEqual([12, 1])
+    expect(row('Notable events per century')).toEqual([9.2, 2.5])
   })
 })
 

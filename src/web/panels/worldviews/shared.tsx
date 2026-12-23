@@ -95,25 +95,30 @@ export const SettlementLink = ({ w, id }: { w: World; id: number }) => {
 }
 
 const records = new Map<string, Promise<PersonRecord | null>>()
-/** Living people come from the world; the dead from their permanent record, fetched once. */
-export function PersonLink({ w, id }: { w: World; id: number }) {
-  const row = w.people.row(id)
-  const gone = row < 0 ? w.history.pendingDead.find((p) => p.id === id) : undefined
-  const known = row >= 0 ? w.people.fullName(row) : gone ? `${gone.given} ${gone.family}`.trim() : ''
-  const [found, setFound] = useState<{ id: number; name: string } | null>(null)
-  const worldId = w.meta.id
+/** The permanent record of someone who has died, fetched once. Null for the living, while it is being read and when there is none. */
+export function useRecord(w: World, id: number): PersonRecord | null {
+  const living = id <= 0 || w.people.row(id) >= 0
+  const gone = living ? undefined : w.history.pendingDead.find((p) => p.id === id)
+  const [found, setFound] = useState<PersonRecord | null>(null)
+  // In a private copy the same person can die at another time.
+  const key = `${w.meta.id}/${useStore((s) => s.mode)}/${id}`
+  const wanted = !living && !gone
   useEffect(() => {
-    if (known) return
+    if (!wanted) return
     let live = true
-    const key = `${worldId}/${id}`
     if (!records.has(key)) records.set(key, findPerson(id).catch(() => null))
     void records.get(key)!.then((r) => {
       if (!r) records.delete(key)
-      else if (live) setFound({ id, name: `${r.given} ${r.family}`.trim() })
+      else if (live) setFound(r)
     })
     return () => { live = false }
-  }, [id, known, worldId])
-  return <EntityLink to={{ kind: 'person', id }}>{known || (found?.id === id ? found.name : `Person ${id}`)}</EntityLink>
+  }, [id, wanted, key])
+  return gone ?? (wanted && found?.id === id ? found : null)
+}
+/** Living people come from the world; the dead from their permanent record. */
+export function PersonLink({ w, id, name }: { w: World; id: number; /** What a list already knows. */ name?: string }) {
+  const row = w.people.row(id), record = useRecord(w, name ? 0 : id)
+  return <EntityLink to={{ kind: 'person', id }}>{row >= 0 ? w.people.fullName(row) : name || (record ? `${record.given} ${record.family}`.trim() : `Person ${id}`)}</EntityLink>
 }
 
 // ───────── layout

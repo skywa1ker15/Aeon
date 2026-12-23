@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx'
 import { ObservatoryView } from './shell/ObservatoryView.tsx'
+import { LeaveQuestion } from './shell/PrivateWorld.tsx'
 import { readPref } from './shell/prefs.ts'
 import { loadLive } from './state/data.ts'
 import { setState } from './state/store.ts'
@@ -24,5 +25,5 @@ export function App() {
     loadLive().catch((e: unknown) => setState({ status: 'error', statusText: e instanceof Error ? e.message : String(e) }))
     return () => { gone = true; stopSound(); still.removeEventListener('change', sync) }
   }, [])
-  return <ErrorBoundary region="AEON"><ObservatoryView /></ErrorBoundary>
+  return <ErrorBoundary region="AEON"><ObservatoryView /><LeaveQuestion /></ErrorBoundary>
 }

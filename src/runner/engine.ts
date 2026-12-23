@@ -1,5 +1,6 @@
 /** The parts of the simulation the runner needs, behind one interface so tests can supply a small stand-in. */
 import type { AdvanceOptions } from '../sim/engine.ts'
+import type { InterventionLine } from '../sim/persist/layout.ts'
 import type { CreateWorldOptions } from '../sim/world.ts'
 import type { CommandEnvelope, CommandSpec, GodCommand, HistoricalEvent, Intervention, PersonRecord, World } from '../sim/types.ts'
 
@@ -17,9 +18,9 @@ export interface Engine {
   apply(w: World, command: GodCommand, by: string): Intervention
   /** An independent copy under a new id that remembers its parent. */
   duplicate(w: World, newId: string, newName: string): World
-  packBundle(o: { world: World; exportedAt: string } & History): Promise<Uint8Array>
+  packBundle(o: { world: World; exportedAt: string; log: readonly InterventionLine[] } & History): Promise<Uint8Array>
   /** Accepts a bundle or a plain world file. Throws when either is damaged. */
-  openBundle(bytes: Uint8Array): Promise<{ world: World; problems: string[] } & History>
+  openBundle(bytes: Uint8Array): Promise<{ world: World; problems: string[]; log: readonly InterventionLine[] } & History>
 }
 
 /** Loaded on demand: commands such as `status` and `publish` then start without the simulation. */

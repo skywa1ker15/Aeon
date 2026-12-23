@@ -13,7 +13,15 @@ const SMOKE: Record<SmokeSource['kind'], readonly [number, number, number, numbe
   hearth: [10, 0.32, 2.3, 0.95, 10, 0.27, 0.42], chimney: [7, 0.36, 2.6, 1.05, 10, 0.25, 0.36], stack: [24, 1.9, 9, 2, 18, 0.24, 0.2], tower: [20, 7, 14, 2.2, 18, 0.26, 0.8], blaze: [18, 1.8, 8, 2.9, 11, 0.46, 0.05],
 }
 const PUFFS: Record<Quality, number> = { low: 260, medium: 700, high: 1300 }
-export const LIGHTS: Record<Quality, number> = { low: 1, medium: 2, high: 3 }
+export const LIGHTS: Record<Quality, number> = { low: 1, medium: 3, high: 4 }
+
+/** How far a fire is from what the eye looks at: the ground in view counts like the place of the eye, and what lies behind the eye comes last. */
+export function fireDistance(h: { x: number; y: number; z: number }, eye: THREE.Vector3, gaze: THREE.Vector3): number {
+  const dx = h.x - eye.x, dy = h.y - eye.y, dz = h.z - eye.z, ahead = dx * gaze.x + dy * gaze.y + dz * gaze.z
+  const reach = Math.min(160, Math.max(6, (eye.y - h.y) / Math.max(0.02, -gaze.y)))
+  const seen = (dx - gaze.x * reach) ** 2 + (dy - gaze.y * reach) ** 2 + (dz - gaze.z * reach) ** 2
+  return Math.min(dx * dx + dy * dy + dz * dz, seen * 1.5) * (ahead < -4 ? 6 : 1)
+}
 
 const quad = (): THREE.InstancedBufferGeometry => {
   const g = new THREE.InstancedBufferGeometry()
@@ -115,6 +123,7 @@ void main() {
   const lights = Array.from({ length: LIGHTS[quality] }, () => { const l = new THREE.PointLight(0xff8a3c, 0, 46, 1.8); l.position.set(0, -500, 0); group.add(l); return l })
   let hot: FireSource[] = []
   const near = lights.map(() => -1)
+  const gaze = new THREE.Vector3()
   let clock = 0
 
   const set = (mesh: THREE.Mesh, data: Record<string, number[]>, count: number): void => {
@@ -163,15 +172,16 @@ void main() {
     },
     update(camera, night, cook, time) {
       uCook.value = cook
-      // Twice a second, hand the lights to the fires nearest the eye.
+      // Twice a second, hand the lights to the fires that matter to the eye.
       if (--clock <= 0) {
         clock = 30
         const p = camera.position
+        camera.getWorldDirection(gaze)
         near.fill(-1)
         for (let k = 0; k < near.length; k++) {
           let best = 26000
           for (let i = 0; i < hot.length; i++) {
-            const h = hot[i]!, d = ((h.x - p.x) ** 2 + (h.y - p.y) ** 2 + (h.z - p.z) ** 2) / (h.blaze ? 4 : 1)
+            const h = hot[i]!, d = fireDistance(h, p, gaze) / (h.blaze ? 4 : 1)
             if (d < best && !near.includes(i)) { best = d; near[k] = i }
           }
         }

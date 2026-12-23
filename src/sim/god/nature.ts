@@ -4,6 +4,8 @@ import type { DepositKind, Good, HazardKind } from '../constants.ts'
 import { createSpecies } from '../systems/ecology.ts'
 import { addStock, takeStock } from '../systems/economy.ts'
 import { triggerHazard } from '../systems/disasters.ts'
+import { imposeCo2 } from '../systems/environment-climate.ts'
+import { announceDeposit } from '../systems/exploration.ts'
 import { createDisease, eradicateDisease, introduceDisease } from '../systems/health.ts'
 import { called, Called } from '../systems/health/strain.ts'
 import type { Deposit, Disease, Guild, Planet, World } from '../types.ts'
@@ -104,7 +106,7 @@ export const NATURE_POWERS: Power[] = [
     spec: { kind: 'set_co2', label: 'Set carbon dioxide', group: 'climate', description: 'Sets the amount of carbon dioxide in the air; the planet then warms or cools over the following decades.', params: [number('ppm', 'Carbon dioxide', 100, 5000, 400, 10, 'ppm')] },
     run(a) {
       const c = a.w.climate, before = Math.round(c.co2)
-      c.co2 = a.num('ppm')
+      imposeCo2(a.w, a.num('ppm'))
       return { title: `Carbon dioxide went from ${before} to ${c.co2} ppm`, result: `Carbon dioxide in the air changed from ${before} to ${c.co2} ppm.`, importance: 4, data: { from: before, to: c.co2 } }
     },
   },
@@ -118,8 +120,9 @@ export const NATURE_POWERS: Power[] = [
     run(a) {
       const { w } = a, p = w.planet, cell = a.num('cell'), kind = a.text('resource') as DepositKind, amount = a.num('amount'), where = placeOf(w, cell)
       const old = depositAt(p, cell, kind)
-      if (old) { old.remaining += amount; old.initial += amount; old.discovered ||= a.flag('discovered') }
-      else p.deposits.create((id) => ({ id, cell, kind, initial: amount, remaining: amount, discovered: a.flag('discovered') }))
+      if (old) { old.remaining += amount; old.initial += amount }
+      const d = old ?? p.deposits.create((id) => ({ id, cell, kind, initial: amount, remaining: amount, discovered: false }))
+      if (a.flag('discovered')) announceDeposit(w, d)
       return { title: `${sentence(words(kind))} formed in the ground ${where}`, importance: 2, cell, data: { resource: kind, amount }, result: `Added ${group(amount)} units of ${words(kind)} ${where}${old ? `, which now holds ${group(old.remaining)}` : ''}.` }
     },
   },

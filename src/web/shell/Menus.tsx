@@ -1,6 +1,7 @@
 import { Suspense, lazy } from 'react'
 import { actions, setState, useStore } from '../state/store.ts'
 import type { AppState, Overlays } from '../state/store.ts'
+import { ClimateKey } from './ClimateKey.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { writePref } from './prefs.ts'
 
@@ -31,6 +32,7 @@ export function LayerControls() {
         {overlays.exploration && !scoped && <p className="k-note">Select a civilization to see the land it knows.</p>}
       </fieldset>
       <Choices legend="Colour the land by" name="climate" options={GROUND} value={overlays.climate} onChange={(climate) => actions.overlay({ climate })} />
+      {overlays.climate !== 'none' && <ClimateKey mode={overlays.climate} />}
     </>
   )
 }

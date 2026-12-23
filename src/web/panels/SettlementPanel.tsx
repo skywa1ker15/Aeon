@@ -3,6 +3,7 @@ import { BUILDINGS, GOODS } from '../../sim/constants.ts'
 import type { Settlement, World } from '../../sim/types.ts'
 import { distanceKm } from '../../sim/core/geo.ts'
 import { bitHas } from '../../sim/core/bitset.ts'
+import { describeName } from '../../sim/systems/language/names.ts'
 import { useStore } from '../state/store.ts'
 import { Bars, Button, Empty, EntityLink, Meter, Note, Rows, Section, Tabs, formatDate, formatNumber, humanize } from '../ui/kit.tsx'
 import { goodsOf, isLiving, knownList, notable, occupationName, placeOf, routesOf, summarizePeople, techName } from './civData.ts'
@@ -10,6 +11,7 @@ import type { PeopleSummary } from './civData.ts'
 import {
   AgePyramid, Chart, EventHistory, Gauge, Gauges, GoodsTable, Header, Item, Knowledge, MixLine, More, Notables, PersonRef, Ref, ResidentList, Routes, amount, joined, plural, sentence, share, techNames, visit, wordFor, yearOf,
 } from './civParts.tsx'
+import { openHistory } from './historyReading.ts'
 
 type Tab = 'life' | 'people' | 'goods' | 'knowledge' | 'history'
 const TABS: { id: Tab; label: string }[] = [
@@ -61,6 +63,7 @@ const foodWord = (f: number): string => (f < 0.5 ? 'Starving' : f < 0.9 ? 'Short
 function Life({ w, s, people }: Props) {
   const living = isLiving(s)
   const place = useMemo(() => placeOf(w, s.cell), [w, s.cell])
+  const meaning = useMemo(() => describeName(w, s.languageId, s.name), [w, s])
   const hazards = w.hazards.filter((h) => h.cell === s.cell || h.cells.includes(s.cell))
   const buildings = [...s.buildings].map((n, i) => ({ n, i })).filter((b) => b.n > 0).sort((a, b) => b.n - a.n)
   const p = w.planet
@@ -69,6 +72,7 @@ function Life({ w, s, people }: Props) {
     <>
       <Section title="Place">
         <Rows rows={[
+          ['Name', meaning && `It means “${meaning}”`],
           ['Ground', place.ground],
           ['Position', place.coordinates],
           ['This season', `${Math.round(p.temp[s.cell]! / 100)} °C, ${p.rain[s.cell]} mm of rain${p.snow[s.cell]! > 40 ? ', snow on the ground' : ''}`],
@@ -205,6 +209,7 @@ function Past({ w, s }: Props) {
           ['Places it settled', children.length ? <>{joined(children.slice(0, 8).map((c) => <Ref w={w} kind="settlement" id={c.id} />))}{children.length > 8 && ` and ${children.length - 8} more`}</> : null],
         ]} />
       </Section>
+      <div className="cv-actions"><Button onClick={() => openHistory({ kind: 'settlement', id: s.id })}>Read its chronicle</Button></div>
       <EventHistory w={w} matches={matches} from={s.foundedTick} to={isLiving(s) ? w.tick : s.endedTick} />
       <Chart title="Population" label="People" x={s.series.tick} y={s.series.population} />
       <Chart title="Prosperity" label="Prosperity" x={s.series.tick} y={s.series.prosperity} format={(v) => String(Math.round(v * 100))} />

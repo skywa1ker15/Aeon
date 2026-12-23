@@ -12,14 +12,14 @@ import type { Rng } from '../core/rng.ts'
 import type { Civ, Settlement, SimContext, System } from '../types.ts'
 import { nounOf, PRESSURES, TECH_DEFS } from './techdefs.ts'
 import type { Pressure } from './techdefs.ts'
-import { apprentice, keepRecords, readable, schooling, teach } from './techlearn.ts'
+import { apprentice, idleSkills, keepRecords, readable, schooling, teach, UPKEEP } from './techlearn.ts'
 import { refreshMods } from './techmods.ts'
 import { adopt, announce, capital, introduce, listed, newToPeople, pickInventor, placeName, recordFind, recordLoss } from './techrecord.ts'
 import {
   ADULT, attempts, axisOf, DIFFICULTY, discoveryRate, gifts, GRASP, offersOf, prepared, pressures, strongest, supplied, survey, winterOf,
 } from './techrules.ts'
 import type { Search, Setting, Survey } from './techrules.ts'
-import { exchange, linksOf, lookAround, spy } from './techspread.ts'
+import { exchange, linksOf, lookAround, societyOf, spy } from './techspread.ts'
 import type { Link, Surroundings } from './techspread.ts'
 
 export { TECH_DEFS } from './techdefs.ts'
@@ -71,9 +71,11 @@ function whyLost(ctx: SimContext, s: Settlement, tech: number): { cause: string;
   const trouble = ctx.signals.hardship.get(s.id) ?? 0, noun = nounOf(TECH_DEFS[tech]), place = placeName(s)
   if (s.endedTick >= 0) return { cause: `${capital(place)}, the last place that practised it, came to an end: ${s.endCause || 'nobody was left'}`, causes: [trouble], text: `${capital(noun)} was last practised in ${place}.` }
   const shrunk = s.peakPopulation > s.population * 1.3 ? ` ${capital(place)} had shrunk from ${s.peakPopulation} people to ${s.population}.` : ''
+  const around = Math.max(s.population, ctx.w.civs.get(s.civId)?.population ?? 0)
+  const unused = around < UPKEEP * (TECH_DEFS[tech].scale ?? 0) ? ` A society of ${around} people had little use for it.` : ''
   return {
-    cause: `The last adults in ${place} who could practise ${noun} had died or left without teaching anyone`, causes: [trouble],
-    text: `With ${s.population} people left to carry every skill, nobody in ${place} can practise ${noun} any more.${shrunk}`,
+    cause: `The last adults in ${place} who could practise ${noun} had died, left or given it up without teaching anyone`, causes: [trouble],
+    text: `With ${s.population} people left to carry every skill, nobody in ${place} can practise ${noun} any more.${shrunk}${unused}`,
   }
 }
 
@@ -116,10 +118,8 @@ function motive(ctx: SimContext, x: Surroundings, s: Settlement, v: Survey, at: 
 }
 
 /** At most one find a year in one place. */
-function discover(ctx: SimContext, x: Surroundings, s: Settlement, v: Survey, links: Link[], can: Uint32Array, at: Setting, rng: Rng): void {
+function discover(ctx: SimContext, x: Surroundings, s: Settlement, v: Survey, links: Link[], society: number, can: Uint32Array, at: Setting, rng: Rng): void {
   const { w } = ctx
-  let society = at.civ ? Math.max(at.civ.population, s.population) : s.population
-  for (const l of links) if (!at.civ || l.to.civId !== at.civ.id) society += 0.5 * l.to.population
   const q: Search = { settled: !s.mobile, effort: v.effort, readers: v.readers, research: s.mods[RESEARCH] * (s.hungerSeasons > 4 ? 0.6 : 1), society, contacts: links.length, gravity: w.rules.gravity, rate: w.config.rates.discovery }
   const level = pressures(w, s, v, at)
   const options: number[] = [], rates: number[] = []
@@ -151,15 +151,17 @@ function live(ctx: SimContext, x: Surroundings, s: Settlement): void {
   const v = survey(ctx, s)
   reconcile(ctx, x, s, v, ctx.tick - s.foundedTick < 8 || v.rows.length === 0)
   if (v.adults === 0) { refreshMods(ctx, s, civ); return }
-  teach(ctx, s, v, schooling(s, civ, v), rng)
-  apprentice(ctx, v, rng)
+  const { links, nearestKm } = linksOf(ctx, x, s), society = societyOf(s, civ, links)
+  const idle = idleSkills(s.known, society, rng)
+  teach(ctx, s, v, schooling(s, civ, v), idle, rng)
+  apprentice(ctx, v, idle, rng)
 
   const burnt = keepRecords(s, v, rng)
   if (burnt.length > 4) ctx.emit({
     type: 'knowledge_lost', importance: 2, title: `Writings were lost in ${s.name}`, description: `${burnt.length} works in ${s.name} were lost, among them texts on ${listed(burnt.slice(0, 4).map((t) => nounOf(TECH_DEFS[t])))}.`,
     cause: `${capital(placeName(s))} no longer had a library to keep them in`, causes: [ctx.signals.hardship.get(s.id) ?? 0], cell: s.cell, settlements: [s.id], civs: [s.civId], data: { works: burnt.length }, key: `technology:texts:${s.id}`, keyYears: 20,
   })
-  for (const [t, r] of readable(w, s, v, rng)) {
+  for (const [t, r] of readable(w, s, v, society, rng)) {
     if (w.tech.holders[t] === 0 && w.tech.first[t]) recordFind(ctx, s, t, { row: r, by: 'from old writings', cause: `Texts on ${nounOf(TECH_DEFS[t])} had been kept in ${placeName(s)}`, causes: [], text: `${introduce(w, r)} of ${placeName(s)}, worked through an old text until the method succeeded again.` }, rng)
     else adopt(ctx, s, t, rng)
   }
@@ -167,12 +169,11 @@ function live(ctx: SimContext, x: Surroundings, s: Settlement): void {
   // What this place could take up now: groundwork laid, materials at hand, someone able to follow it.
   const offers = offersOf(w, s), can = new Uint32Array(TECH_WORDS)
   for (let t = 0; t < N_TECHS; t++) if (!bitHas(s.known, t) && v.best >= GRASP * DIFFICULTY[t] && prepared(t, s.known) && supplied(t, offers)) bitSet(can, t)
-  const { links, nearestKm } = linksOf(ctx, x, s)
   const around = exchange(ctx, x, s, links, can, rng)
   if (civ && civ.capitalId === s.id) spy(ctx, x, s, civ, can, rng)
   // Nobody works out alone what a neighbour could simply show them.
   for (let i = 0; i < TECH_WORDS; i++) can[i] &= ~(around[i] | s.known[i])
-  discover(ctx, x, s, v, links, can, { atWar: x.wars.has(s.civId), routes: x.routes.get(s.id)?.length ?? 0, nearestKm, coastal: isCoastal(w.planet, s.cell), civ }, rng)
+  discover(ctx, x, s, v, links, society, can, { atWar: x.wars.has(s.civId), routes: x.routes.get(s.id)?.length ?? 0, nearestKm, coastal: isCoastal(w.planet, s.cell), civ }, rng)
   refreshMods(ctx, s, civ, v.literate / v.adults)
 }
 

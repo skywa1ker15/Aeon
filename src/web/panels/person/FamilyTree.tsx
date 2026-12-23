@@ -52,7 +52,8 @@ export function FamilyTree({ w, kin, home }: { w: World; kin: Reader; home: Subj
     best?.focus()
   }
 
-  const node = (id: number, role: (s: Subject) => string, kind: 'face' | 'line', size = 0) => {
+  /** `note` stands before the dates, for a bond that the place in the tree does not show. */
+  const node = (id: number, role: (s: Subject) => string, kind: 'face' | 'line', size = 0, note = '') => {
     const s = kin.subject(id)
     if (!s) return <span className="pt-blank">{s === undefined ? 'Reading the record' : 'No record found'}</span>
     const self = id === c.id
@@ -60,7 +61,7 @@ export function FamilyTree({ w, kin, home }: { w: World; kin: Reader; home: Subj
       <button type="button" data-kin={id} data-self={self || undefined} data-gone={s.died >= 0 || undefined} className={`pt-node pt-${kind}`} tabIndex={self ? 0 : -1} aria-current={self || undefined}
         aria-label={`${s.name}, ${role(s)}, ${dates(s, w.tick)}`} title={s.name} onClick={() => { if (!self) go(id) }}>
         {size > 0 && <span className="pt-frame" style={{ width: size, height: size }}><Portrait w={w} s={s} crop="face" /></span>}
-        <span className="pt-name">{s.given || s.name}</span><small>{dates(s, w.tick)}</small>
+        <span className="pt-name">{s.given || s.name}</span><small>{note && `${role(s)}, `}{dates(s, w.tick)}</small>
       </button>
     )
   }
@@ -100,7 +101,7 @@ export function FamilyTree({ w, kin, home }: { w: World; kin: Reader; home: Subj
             {fam.siblings.length > SIBLINGS && <button type="button" className="k-link pt-more" onClick={() => toggle('siblings')}>{open.has('siblings') ? 'Show fewer' : `${fam.siblings.length - SIBLINGS} more`}</button>}
           </div>}
           <div className="pt-spot pt-self" style={place(50, y('self'), '32%')}>{node(c.id, () => 'centre of the tree', 'face', FACE.self)}</div>
-          {fam.partners.map((q, i) => <div key={q.id} className="pt-spot" style={place(82, y('self') + (FACE.self - FACE.parents) / 2 + i * 88, '32%')}>{node(q.id, (x) => (q.present ? word(x, 'wife', 'husband') : word(x, 'mother of a child', 'father of a child')), 'face', FACE.parents)}</div>)}
+          {fam.partners.map((q, i) => <div key={q.id} className="pt-spot" style={place(82, y('self') + (FACE.self - FACE.parents) / 2 + i * 88, '32%')}>{node(q.id, (x) => (q.bond === 'parent' ? word(x, 'mother of a child', 'father of a child') : `${q.bond === 'spouse' ? '' : `${q.bond} `}${word(x, 'wife', 'husband')}`), 'face', FACE.parents, q.bond === 'late' || q.bond === 'former' ? q.bond : '')}</div>)}
         </div>
         {kids.length > 0 && <ul className="pt-kids">
           {kids.map((k) => {

@@ -3,8 +3,9 @@
  * float texture sampled at equal distances, so one instanced ribbon and one instanced dot follow it entirely on the GPU.
  */
 import * as THREE from 'three'
+import { distanceKm } from '../../../sim/core/geo.ts'
 import { hashInts, Rng } from '../../../sim/core/rng.ts'
-import type { World } from '../../../sim/types.ts'
+import type { HistoricalEvent, World } from '../../../sim/types.ts'
 import { LIFT, radiusOf, type GroundShape } from './overlayShape.ts'
 import { GLSL_OUTPUT, hashArray, ORDER, overlayMaterial, overlayMesh, TONE, writeColor, type SharedUniforms } from './overlayShared.ts'
 
@@ -154,7 +155,7 @@ export class PathOverlay {
       const e = world.history.recent[i]!, age = (tick - e.tick) / 4
       if (age > JOURNEY_YEARS) break
       if (e.type !== 'migration' && e.type !== 'settlement_founded') continue
-      const ends = journeyEnds(world, e.cell, e.settlements)
+      const ends = journeyEnds(world, e)
       if (ends) journeys.push({ a: ends[0], b: ends[1], alpha: 1 - age / JOURNEY_YEARS, plan: false, id: e.id })
     }
     if (show.journeys) for (const s of world.settlements) {
@@ -222,14 +223,18 @@ function joined(from: number, path: number[], to: number): number[] {
   return out
 }
 
-/** Where a journey began and ended: from another settlement it names to the event's cell. Null when the record holds only one place. */
-function journeyEnds(world: World, cell: number, settlements: number[]): [number, number] | null {
-  if (cell < 0 || cell >= world.planet.grid.count || settlements.length < 2) return null
-  for (const id of settlements) {
-    const from = world.settlements.get(id)?.cell ?? -1
-    if (from >= 0 && from !== cell) return [from, cell]
-  }
-  return null
+/**
+ * Where a journey began and ended. Events record the cell people left as `fromCellId`. Older ones only name the place they
+ * came from, which may have moved since: it counts as long as it still lies at the recorded distance. Null when the start is unknown.
+ */
+export function journeyEnds(world: World, e: HistoricalEvent): [number, number] | null {
+  const p = world.planet, n = p.grid.count, cell = e.cell, from = e.data['fromCellId']
+  if (cell < 0 || cell >= n) return null
+  if (typeof from === 'number') return from >= 0 && from < n && from !== cell ? [from, cell] : null
+  // A founding names the new place first and the old one second, a flight the other way round.
+  const old = world.settlements.get(e.settlements[e.type === 'settlement_founded' ? 1 : 0] ?? 0)?.cell ?? -1, km = e.data['distanceKm']
+  if (e.settlements.length < 2 || old < 0 || old === cell || typeof km !== 'number') return null
+  return Math.abs(distanceKm(p, old, cell) - km) <= 1 ? [old, cell] : null
 }
 
 /** Smooths a cell path into a flowing line along the ground, sampled at equal distances (xyz + unused w). */

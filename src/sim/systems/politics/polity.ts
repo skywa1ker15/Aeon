@@ -96,7 +96,7 @@ export function surveyPolity(ctx: SimContext, civ: Civ): Polity | null {
       wealth += p.wealth[r]!
       stress += p.stress[r]!
       if (p.infection[r]) sick++
-      if (p.religion[r] === civ.religionId) faithful++
+      if (civ.religionId && p.religion[r] === civ.religionId) faithful++
       if (p.culture[r] !== civ.cultureId) foreign++
       const i = p.ideology[r]!
       if (i) creeds.set(i, (creeds.get(i) ?? 0) + 1)

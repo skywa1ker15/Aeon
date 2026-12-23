@@ -8,7 +8,7 @@ import { closeAccounts, feed, keepHouse, setPrices } from './economy/household.t
 import { chores, farm, gatherPlants, herd, huntAndFish, revertFields, scrounge } from './economy/land.ts'
 import { dig } from './economy/mining.ts'
 import { reckon } from './economy/nation.ts'
-import { gain, openBooks, use, writeOffRuins } from './economy/stock.ts'
+import { gain, load, loseOnRoad, openBooks, unload, use, writeOffRuins } from './economy/stock.ts'
 import { arrive, forgetRoutes, runTrade } from './economy/trade.ts'
 import { openSeason, openTurn, type Season } from './economy/turn.ts'
 import { divideIncome } from './economy/wealth.ts'
@@ -23,6 +23,13 @@ export { expectedFish, expectedGame } from './economy/land.ts'
 export function takeStock(ctx: SimContext, s: Settlement, good: Good, amount: number): number { return use(ctx.w, s, G[good], amount) }
 /** Adds produced or captured goods. */
 export function addStock(ctx: SimContext, s: Settlement, good: Good, amount: number): void { gain(ctx.w, s, G[good], amount) }
+/** Carries goods from one place to another within the season; the share `lost` is used up on the way. Returns what arrived. */
+export function sendStock(ctx: SimContext, from: Settlement, to: Settlement, good: Good, amount: number, lost = 0): number {
+  const sent = load(from, G[good], amount), arrived = sent * (1 - lost)
+  loseOnRoad(ctx.w, G[good], sent - arrived)
+  unload(ctx.w, to, G[good], arrived)
+  return arrived
+}
 /** What one unit of a good is worth here in units of food. `price` alone is relative: 1 = the normal worth of that good. */
 export const worthOf = (s: Settlement, good: Good): number => VALUE[G[good]] * s.price[G[good]]
 

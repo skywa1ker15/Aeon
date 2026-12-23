@@ -10,7 +10,8 @@ import { gzip } from '../../src/sim/persist/compress.ts'
 import { decodeContainer, encodeContainer } from '../../src/sim/persist/container.ts'
 import { fitPeople, migrate } from '../../src/sim/persist/migrate.ts'
 import { validateWorld } from '../../src/sim/persist/validate.ts'
-import type { Civ, War, World } from '../../src/sim/types.ts'
+import { gain, openBooks } from '../../src/sim/systems/economy/stock.ts'
+import type { Civ, Disease, KnowledgeMap, War, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
 
 const same = (a: Uint8Array, b: Uint8Array): boolean => Buffer.compare(a, b) === 0
@@ -121,8 +122,13 @@ describe('world codec', () => {
     s.price = s.price.slice(0, N_GOODS - 2)
     s.stock = s.stock.slice(0, N_GOODS - 2)
     delete (w.config.rates as Partial<World['config']['rates']>).ecology
+    // Knowledge of ore was once shared by everyone with the place on their map.
+    const ore = w.planet.deposits.all()[0]!, [near, far] = w.maps.all() as [KnowledgeMap, KnowledgeMap]
+    delete near.ores; delete far.ores
+    near.cells[ore.cell >>> 5]! |= 1 << (ore.cell & 31)
     const r = decodeWorld(encodeWorld(w))
     expect(r.config.rates.ecology).toBe(1)
+    expect([r.maps.must(near.id).ores, r.maps.must(far.id).ores]).toEqual([[ore.id], []])
     expect([...r.settlements.get(1)!.price]).toEqual(new Array(N_GOODS).fill(1))
     expect(r.settlements.get(1)!.stock[0]).toBe(s.stock[0])
     const dump = w.people.dump()
@@ -189,6 +195,30 @@ describe('validateWorld', () => {
     says(/open to Tevan, which ended|joins settlements 1 and 7/, (x) => { x.tradeRoutes.create((id) => ({ id, from: 1, to: 7, path: [], volume: 0, goods: [], openedTick: 390, closedTick: -1, bySea: false, blockedBy: 0 })) })
     says(/lists civ 9, which does not exist/, (x) => { x.wars.create((id): War => ({ id, name: 'Reed War', goal: 'raid', kind: 'raid', attackers: [1], defenders: [9], startTick: 390, endTick: -1, score: 0, casualties: { attackers: 0, defenders: 0, civilians: 0 }, battles: [], outcome: '', causeEventId: 0, eventId: 0, guerrilla: 0 })) })
     says(/1 of its 2 soldiers who are not alive/, (x) => { x.people.army[20] = 1; x.armies.create((id) => ({ id, civId: 1, warId: 0, name: 'First Spears', commanderId: 21, soldiers: [21, 5000], cell: 3, targetCell: 3, path: [], homeId: 1, supplies: 1, morale: 1, training: 0, state: 'mustering' })) })
+    expect(validateWorld(w)).toEqual([])
+  })
+  it('compares records with what they are about: goods, land, patients and events', () => {
+    addCiv(w)
+    openBooks(w)
+    gain(w, w.settlements.get(1)!, 0, 50)
+    const sick = w.diseases.create((id): Disease => ({ id, name: 'Reed fever', parentId: 0, emergedTick: 390, extinctTick: -1, reservoirSpecies: 0, transmission: 'water', contagion: 1, lethality: 0.1, duration: 2, immunity: 8, symptoms: 'fever', cases: 3, totalCases: 3, totalDeaths: 0, eventId: 0 }))
+    for (const r of [1, 2, 3]) w.people.infection[r] = sick.id
+    emit(w, 'The dry year')
+    expect(validateWorld(w)).toEqual([])
+    const says = (pattern: RegExp, damage: (x: World) => void): void => {
+      const x = decodeWorld(encodeWorld(w))
+      damage(x)
+      expect(validateWorld(x)).toEqual([expect.stringMatching(pattern)])
+    }
+    says(/hold 297 units of food, but everything made, used and lost so far adds up to 290/, (x) => { x.settlements.get(2)!.stock[0]! += 7 })
+    says(/\(settlement 1\) belongs to civ 1 but lies on land of nobody/, (x) => { x.planet.owner.fill(0) })
+    says(/Reed fever \(disease 1\) is recorded with 3 cases, but 4 living people carry it/, (x) => { x.people.infection[7] = 1 })
+    says(/recorded with 30 cases, but 3 living/, (x) => { x.diseases.must(1).cases = 30 })
+    says(/Event 1, "The dry year", names person 5000, settlement 9, civ 4, which does not exist/, (x) => { Object.assign(x.history.pending[0]!, { people: [1, 5000], settlements: [1, 9], civs: [4] }) })
+    // Land that is about to be dealt out anew, and a patient who died after the count, are no faults.
+    w.planet.owner.fill(0)
+    w.planet.ownerStale = true
+    w.people.infection[3] = 0
     expect(validateWorld(w)).toEqual([])
   })
   it('summarises a widespread fault instead of drowning the rest', () => {

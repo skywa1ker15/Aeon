@@ -5,6 +5,8 @@ import { bitSet } from '../../src/sim/core/bitset.ts'
 import { isLand } from '../../src/sim/core/geo.ts'
 import { createContext, recount } from '../../src/sim/engine.ts'
 import { capacity } from '../../src/sim/systems/settlements-buildings.ts'
+import { holdOf } from '../../src/sim/systems/settlements-size.ts'
+import { createScratch } from '../../src/sim/systems/settlements-sites.ts'
 import { endSettlement, foundSettlement, moveSettlement, settlementsSystem, siteScore } from '../../src/sim/systems/settlements.ts'
 import type { Settlement, SimContext, World } from '../../src/sim/types.ts'
 import { bareWorld } from '../helpers.ts'
@@ -93,7 +95,7 @@ describe('founding and ending', () => {
       const mate = p.row(p.spouse[r]!)
       if (p.settlement[r] === t!.id && mate >= 0) expect(p.settlement[mate]).toBe(t!.id)
     }
-    const e = w.history.recent.find((x) => x.type === 'settlement_founded')!
+    const e = w.history.recent.find((x) => x.type === 'settlement_founded' && x.settlements[0] === t!.id)!
     expect(e.settlements).toEqual([t!.id, s.id])
     expect(e.cause).toMatch(/\d/)
     checkCells(w)
@@ -151,8 +153,8 @@ describe('flight', () => {
     })
     expect(w.people.count).toBe(people)
     expect(a.population).toBeLessThan(120)
-    expect(c.population).toBeGreaterThan(120)
     const flight = w.history.recent.find((e) => e.type === 'migration' && e.title.includes('fled'))!
+    expect(flight.settlements).toEqual([a.id, c.id])
     expect(flight.causes).toContain(famine)
     expect(w.history.recent.find((e) => e.id === famine)!.consequences.length).toBeGreaterThan(0)
     expect(a.unrest).toBeGreaterThan(c.unrest)
@@ -175,6 +177,38 @@ describe('settling and growing', () => {
     seasons(big, 4)
     expect(big.settlements.must(1).kind).toBe('village')
     expect(big.history.recent.some((e) => e.type === 'settlement_grew')).toBe(true)
+  })
+})
+
+describe('size', () => {
+  it('lets markets, trade and rule feed more people than fields alone', () => {
+    const w = known(bareWorld({ size: 200, techs: ['fire', 'stone_tools', 'shelter', 'agriculture'] }))
+    const [s, t] = [w.settlements.must(1), w.settlements.must(2)]
+    const room = (x: Settlement): number => { const ctx = createContext(w), h = holdOf(ctx, createScratch(ctx), x); return h.fields + h.service }
+    const village = room(s)
+    expect(village).toBeGreaterThan(40)
+    expect(village).toBeLessThan(200)
+    w.tradeRoutes.create((id) => ({ id, from: s.id, to: t.id, path: [], volume: 400, goods: [], openedTick: 0, closedTick: -1, bySea: false, blockedBy: 0 }))
+    const trading = room(s)
+    expect(trading).toBeGreaterThan(village)
+    s.buildings[b('market')] = 1
+    expect(room(s)).toBe(trading)
+    // A small village next door brings its business to the market.
+    t.population = 60
+    moveSettlement(createContext(w), t, w.planet.grid.neighbors.slice(s.cell * 6, s.cell * 6 + 6).find((c) => w.planet.settlementAt[c] === 0 && isLand(w.planet, c))!)
+    w.planet.radiusKm = 300
+    expect(room(s)).toBeGreaterThan(trading)
+  })
+  it('sends the surplus of a crowded village to free land instead of piling up', () => {
+    const w = known(bareWorld({ size: 160, techs: ['fire', 'stone_tools', 'shelter', 'agriculture', 'pottery'] }))
+    w.planet.soil.fill(0.8)
+    seasons(w, 160)
+    const list = alive(w)
+    expect(list.length).toBeGreaterThanOrEqual(5)
+    expect(Math.max(...list.map((s) => s.population))).toBeLessThan(130)
+    expect(list.reduce((n, s) => n + s.population, 0)).toBe(320)
+    expect(w.history.recent.filter((e) => e.type === 'settlement_founded').every((e) => e.cause.length > 10)).toBe(true)
+    checkCells(w)
   })
 })
 

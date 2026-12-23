@@ -14,35 +14,46 @@ on:
 
 permissions: {}
 
-# Deployments run one after another, and each reads the world data after its turn has come,
-# so an older state can never overwrite a newer one.
+# Deployments run one after another, and each fetches the source and the world data after its turn has
+# come, so neither an older site nor an older state can overwrite a newer one.
 concurrency:
   group: aeon-pages
   queue: max
 
+# Both jobs state their condition. The usual one, "nothing before this has failed", would also look at the jobs of the
+# workflow that calls this one, and after a failed simulation the site is still published for its run log.
 jobs:
   build:
     name: Build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: read
+    # A step that takes too long fails and is reported. A job that takes too long only counts as cancelled.
     steps:
+      # The newest source, not the one this run was started from: a simulation takes minutes, and the site may have
+      # been changed and published meanwhile.
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+        timeout-minutes: 8
       - run: npm run typecheck
+        timeout-minutes: 5
       - run: npx vite build
+        timeout-minutes: 5
         env:
           # Lets the God view link to the owner workflow of this repository.
           VITE_REPOSITORY: ${{ github.repository }}
       - name: Add the world data
         run: bash scripts/ci/site-data.sh dist
+        timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-pages-artifact@v5
@@ -52,6 +63,7 @@ jobs:
   deploy:
     name: Publish
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

@@ -3,12 +3,13 @@ import { clamp01, rateToChance } from '../core/dmath.ts'
 import { distanceKm } from '../core/geo.ts'
 import type { Civ, Religion, Settlement, SimContext, System, World } from '../types.ts'
 import { adjustOpinion, relationOf } from './diplomacy.ts'
-import { takeStock } from './economy.ts'
+import { sendStock, takeStock } from './economy.ts'
 import { placeName } from './language.ts'
 import { hasTech } from './technology.ts'
 import { BASE, convert, faithShares, religiousAffinity, religiousUnity } from './religion/faith.ts'
 import { cap, faith, institutionName, mythOf } from './religion/lore.ts'
 import { blend, people, priestCount, prophecy, schism, sendMissionary, troubleOf, yearOf, years } from './religion/movements.ts'
+import { collectDues, countPilgrims, pilgrimage, pilgrimReach, sendRelief } from './religion/practice.ts'
 import { axis, domainsOf, MYTHIC, survey } from './religion/surroundings.ts'
 
 export { createReligion, religiousAffinity, religiousUnity } from './religion/faith.ts'
@@ -31,6 +32,7 @@ export const religionSystem: System = {
     for (const s of places) if ((s.id & 3) === phase) servePlace(ctx, s, abroad.get(s.id) ?? [])
     if (phase === 1) for (const r of living(ctx.w)) schism(ctx, r, places.filter((s) => s.religionId === r.id))
     if (phase === 2) stateFaiths(ctx)
+    for (const r of living(ctx.w)) if (r.institution) sendRelief(ctx, r, places.filter((s) => s.religionId === r.id))
     census(ctx.w)
     if (phase === 3) endForgotten(ctx)
   },
@@ -140,7 +142,9 @@ function servePlace(ctx: SimContext, s: Settlement, influences: Influence[]): vo
   // Rulers and occupiers recommend their own faith.
   const civ = w.civs.get(s.civId), holder = w.civs.get(s.occupierId)
   const rulersFaith = w.religions.get(civ?.religionId ?? 0)
-  if (civ && rulersFaith) influences.push({ id: rulersFaith.id, pull: official(civ) ? 0.1 + 0.2 * rulersFaith.zeal : 0.03, how: `${civ.name} ${official(civ) ? 'had made it the faith of the state' : 'was led by its followers'}` })
+  // A temple council paid by the state sends its own preachers.
+  const council = civ?.institutions.find((i) => i.kind === 'church')
+  if (civ && rulersFaith) influences.push({ id: rulersFaith.id, pull: (official(civ) ? 0.1 + 0.2 * rulersFaith.zeal : 0.03) + 0.06 * (council?.strength ?? 0), how: `${civ.name} ${official(civ) ? 'had made it the faith of the state' : council ? `paid the ${council.name} to teach it` : 'was led by its followers'}` })
   if (holder?.religionId) influences.push({ id: holder.religionId, pull: 0.12, how: `${holder.name} held ${s.name} by force and favoured those who prayed as it did` })
 
   exchange(ctx, s, rows, ids, heads, clergy, influences, hardship)
@@ -235,12 +239,14 @@ function rank(ctx: SimContext, s: Settlement, rows: number[], ids: number[], hea
   })
 }
 
+/** Priests that a number of followers can call on. A governing body that appoints them finds and keeps half as many again. */
+const clergyFor = (r: Religion, followers: number): number => Math.max(1, Math.floor((followers * (r.institution ? 1.5 : 1)) / (130 - 80 * r.hierarchy)))
 /** Priests are residents. One may be ordained per faith and year when followers go unserved. */
 function ordain(ctx: SimContext, rows: number[], ids: number[], heads: number[], clergy: number[]): void {
   const p = ctx.w.people
   for (let i = 0; i < ids.length; i++) {
     const r = ctx.w.religions.get(ids[i])
-    if (!r || heads[i] < 12 || clergy[i] >= Math.max(1, Math.floor(heads[i] / (130 - 80 * r.hierarchy)))) continue
+    if (!r || heads[i] < 12 || clergy[i] >= clergyFor(r, heads[i])) continue
     let best = -1, top = 0
     for (const row of rows) {
       if (p.religion[row] !== r.id || p.flags[row] & (FLAG.clergy | FLAG.soldier | FLAG.captive) || p.ageYears(row, ctx.tick) < 20) continue
@@ -265,6 +271,9 @@ function worship(ctx: SimContext, s: Settlement, rows: number[], ids: number[], 
   const rng = ctx.rng(`religion:feast:${s.id}`)
   const feast = clergy[lead] > 0 && heads[lead] >= 20 && s.foodSecurity > 1.15 && rng.chance(0.25 + 0.5 * r.zeal)
   if (feast) takeStock(ctx, s, 'food', heads[lead] * 0.12)
+  if (r.institution && (s.buildings[TEMPLE] || s.buildings[SHRINE])) collectDues(ctx, r, rows)
+  const journey = pilgrimage(ctx, s, r)
+  let pilgrims = 0
   const calm = 0.1 * strength + (feast ? 0.04 : 0), warmth = Math.round(45 * strength + (feast ? 12 : 0))
   const harsh = share > 0.5 && !(civ && guaranteed(civ)) ? Math.max(0, r.zeal * (1 - r.tolerance) - 0.3) : 0
   for (const row of rows) {
@@ -273,10 +282,20 @@ function worship(ctx: SimContext, s: Settlement, rows: number[], ids: number[], 
       p.needs[at] = Math.min(255, p.needs[at] + warmth)
       p.stress[row] = Math.max(0, p.stress[row] - calm)
       if (feast && rng.chance(0.08)) p.remember(row, 'festival', 24, ctx.tick)
+      if (journey && rng.chance(journey.share) && p.health[row] > 0.5 && p.ageYears(row, ctx.tick) >= 10) {
+        pilgrims++
+        p.needs[at] = Math.min(255, p.needs[at] + 20)
+        p.stress[row] = Math.max(0, p.stress[row] - 0.05)
+      }
     } else if (harsh > 0) {
       p.needs[at] = Math.max(0, p.needs[at] - Math.round(60 * harsh))
       p.stress[row] = Math.min(1, p.stress[row] + 0.12 * harsh)
     }
+  }
+  if (journey && pilgrims) {
+    journey.site.arriving = (journey.site.arriving ?? 0) + pilgrims
+    // Each brings a gift of food to the people beside the holy place.
+    if (journey.host) sendStock(ctx, s, journey.host, 'food', 0.1 * pilgrims)
   }
   // One feast at a time makes news: culture records its own festivals too.
   if (feast && heads[lead] >= 80 && !w.history.recent.some((e) => e.type === 'festival' && ctx.tick - e.tick <= 8 && e.settlements.includes(s.id))) {
@@ -307,6 +326,7 @@ function tendFaiths(ctx: SimContext): void {
     lead(ctx, r, priests)
     mature(ctx, r, own)
     organise(ctx, r)
+    countPilgrims(ctx, r)
     if (priests.length) sendMissionary(ctx, r, priests, places)
   }
   rememberYear(ctx)
@@ -366,13 +386,21 @@ function mature(ctx: SimContext, r: Religion, own: Settlement[]): void {
 function organise(ctx: SimContext, r: Religion): void {
   const { w } = ctx
   const seat = w.settlements.get(r.seatId ?? 0)
-  if (r.institution && (r.adherents < 25 || r.hierarchy < 0.18)) r.institution = ''
+  if (r.institution && (r.adherents < 25 || r.hierarchy < 0.18)) {
+    const few = r.adherents < 25
+    ctx.emit({
+      type: 'religious_movement', importance: 1, cell: seat?.cell ?? -1, settlements: seat ? [seat.id] : [], civs: seat ? [seat.civId] : [], key: `faith:dissolved:${r.id}`, keyYears: 40,
+      title: `The ${r.institution} was given up`, description: `${cap(faith(r))} no longer has a governing body. Nobody collects its dues, appoints more priests or sends food between its places.`,
+      cause: few ? `Only ${people(r.adherents)} ${r.adherents === 1 ? 'was' : 'were'} left to keep it` : `Followers of ${faith(r)} had stopped accepting orders from ranked priests`, causes: [r.eventId ?? 0], data: { religionId: r.id, followers: r.adherents },
+    })
+    r.institution = ''
+  }
   if (r.institution || !seat || !r.leaderId || r.hierarchy < 0.4 || r.adherents < 100) return
   r.institution = institutionName(ctx.rng(`religion:institution:${r.id}`), r, seat.name, seat.buildings[TEMPLE] > 0)
   const head = w.people.row(r.leaderId)
   ctx.emit({
     type: 'religious_movement', importance: 2, cell: seat.cell, people: [r.leaderId], settlements: [seat.id], civs: [seat.civId], key: `faith:institution:${r.id}`, keyYears: 150,
-    title: `${cap(faith(r))} set up the ${r.institution}`, description: `${head >= 0 ? `Under ${w.people.fullName(head)}, the` : 'The'} ${r.institution} began to appoint priests and settle disputes for ${r.adherents} followers.`,
+    title: `${cap(faith(r))} set up the ${r.institution}`, description: `${head >= 0 ? `Under ${w.people.fullName(head)}, the` : 'The'} ${r.institution} began to appoint priests for ${r.adherents} followers, to collect dues for the priests and the poor, and to send food to hungry places of the faith.`,
     cause: `${cap(faith(r))} had grown to ${r.adherents} followers and needed one place to answer to`, causes: [r.eventId ?? 0], data: { religionId: r.id, followers: r.adherents },
   })
 }
@@ -400,10 +428,11 @@ function rememberYear(ctx: SimContext): void {
     const cell = e.cell >= 0 ? e.cell : s.cell
     if (r.sacredCells.length >= 7 || w.planet.water[cell] !== WATER_NONE || r.sacredCells.some((x) => x.cell === cell) || !rng.chance(0.35)) continue
     const name = `${cap(placeName(w, s.languageId, rng, 'settlement'))} ${rng.pick(['Stones', 'Field', 'Mound', 'Marker'])}`
+    const km = distanceKm(w.planet, s.cell, cell)
     r.sacredCells.push({ cell, name, why: `Where “${e.title}” happened in year ${yearOf(e.tick)}.` })
     ctx.emit({
       type: 'sacred_site', importance: 1, cell, settlements: [s.id], civs: [s.civId], key: `faith:site:${r.id}`, keyYears: 30,
-      title: `${name} became holy to ${faith(r)}`, description: `Followers of ${faith(r)} from ${s.name} marked the ground ${cell === s.cell ? 'beside their homes' : `${Math.round(distanceKm(w.planet, s.cell, cell))} km away`} and began to visit it every year.`,
+      title: `${name} became holy to ${faith(r)}`, description: `Followers of ${faith(r)} from ${s.name} marked the ground ${km < 5 ? 'beside their homes' : `${Math.round(km)} km away`}${km < pilgrimReach(s) ? ' and began to visit it every year' : ', too far for most of them to visit'}.`,
       cause: `“${e.title}” had happened there`, causes: [e.id], data: { religionId: r.id },
     })
   }
@@ -417,10 +446,12 @@ function stateFaiths(ctx: SimContext): void {
   for (const c of ctx.civs()) {
     const shares = faithShares(ctx, c)
     const top = shares.find((x) => x.id > 0)
-    if (!top) continue
     const state = official(c)
     const now = w.religions.get(c.religionId)
-    const held = shares.find((x) => x.id === c.religionId)?.share ?? 0
+    const held = shares.find((x) => x.id > 0 && x.id === c.religionId)?.share ?? 0
+    // Without a law, a faith speaks for a state only while a good part of its people hold it.
+    if (!state && (!top || top.share < COMMON_FAITH) && held < COMMON_FAITH - 0.05) { partWays(ctx, c, now, held, shares); continue }
+    if (!top) continue
     const lost = !now || now.endedTick >= 0 || held === 0
     // A law binds the state to its faith until most of the people have left it.
     if (top.id !== c.religionId && (lost || top.share > held * (state ? 2 : 1.25))) {
@@ -453,6 +484,22 @@ function stateFaiths(ctx: SimContext): void {
     const v = religiousAffinity(w, x.id, y.id)
     if (v < -0.15) adjustOpinion(ctx, a.id, b.id, 5 * v, -6 * v, `${(official(a) ? a : b).name} is bound by law to ${faith(official(a) ? x : y)}, which condemns ${faith(official(a) ? y : x)}`)
   }
+}
+
+/** Share of the people a faith needs before it counts as that of their state. */
+const COMMON_FAITH = 0.35
+/** No faith is common enough to be the state's any more. */
+function partWays(ctx: SimContext, c: Civ, former: Religion | undefined, held: number, shares: { id: number; share: number }[]): void {
+  c.religionId = 0
+  // A new state, or one whose rulers only ever spoke for a few, never had a common faith to lose.
+  if (!former || held < 0.2 || ctx.tick - c.foundedTick < 80) return
+  const none = shares.find((x) => x.id === 0)?.share ?? 0, faiths = shares.filter((x) => x.id > 0 && x.share >= 0.05).length
+  ctx.emit({
+    type: 'conversion', importance: 2, civs: [c.id], settlements: [c.capitalId], cell: ctx.w.settlements.get(c.capitalId)?.cell ?? -1, key: `faith:none:${c.id}`, keyYears: 80,
+    title: `${c.name} no longer has a common faith`, description: `${cap(faith(former))} is followed by ${Math.round(held * 100)}% of the people of ${c.name}, too few to speak for the state in its dealings with others.`,
+    cause: none > 0.35 ? `${Math.round(none * 100)}% of its people had come to live without any faith` : `Its people were divided between ${faiths} faiths${none >= 0.05 ? `, and ${Math.round(none * 100)}% followed none` : ''}`,
+    causes: [former.eventId ?? 0], data: { religionId: former.id },
+  })
 }
 
 /** A zealous state church makes life hard for the largest minority, whose members feel it. */

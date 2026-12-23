@@ -4,7 +4,7 @@ import { cellSizeKm, distanceKm } from '../../core/geo.ts'
 import { clamp01 } from '../../core/dmath.ts'
 import { cultureDistance } from '../culture.ts'
 import { knows } from '../exploration.ts'
-import { languageDistance } from '../language.ts'
+import { speechBarrier } from '../language.ts'
 import { eventById, mod, percent, recentCause } from './shared.ts'
 import type { Reason } from './shared.ts'
 
@@ -71,13 +71,13 @@ export function tiesBetween(ctx: SimContext, a: Settlement, b: Settlement, trade
   const trades = trade.has(pairKey(a.id, b.id))
   if (km > range * (trades ? TRADE_STRETCH : 1)) return null
   if (!trades && km > cellSizeKm(w.planet) * 2.6 && !knows(w, a.mapId, b.cell) && !knows(w, b.mapId, a.cell)) return null
-  const speech = 1 - clamp01(languageDistance(w, a.languageId, b.languageId))
+  const speech = 1 - clamp01(speechBarrier(w, a, b))
   const custom = 1 - clamp01(cultureDistance(w, a.cultureId, b.cultureId))
   const daughter = a.parentId === b.id || b.parentId === a.id || (a.parentId > 0 && a.parentId === b.parentId)
   const kin = Math.max(kinShare(ctx, a, b), daughter ? 0.2 : 0)
   const language = w.languages.get(a.languageId)?.name, culture = w.cultures.get(a.cultureId)?.name
   const reasons: Reason[] = [
-    { weight: 0.28 * speech, text: speech > 0.95 && language ? `a shared ${language} language` : 'related languages' },
+    { weight: 0.28 * speech, text: a.languageId === b.languageId && language ? `a shared ${language} language` : speech > 0.5 ? 'speech they could follow' : 'a few words in common' },
     { weight: 0.28 * custom, text: custom > 0.95 && culture ? `shared ${culture} customs` : custom > 0.6 ? 'similar customs' : 'a few common customs' },
     { weight: 0.2 * Math.min(1, kin * 3), text: daughter ? 'families descended from the same settlement' : `family links in ${percent(kin)} of households` },
     { weight: 0.15 * (1 - Math.min(1, km / range)), text: `the short way of ${Math.round(km)} km` },

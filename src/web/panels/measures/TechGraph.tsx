@@ -2,19 +2,21 @@ import { useLayoutEffect, useMemo } from 'react'
 import { TECH_DEFS } from '../../../sim/systems/techdefs.ts'
 import { TECH_INDEX } from '../../../sim/constants.ts'
 import { useWidth } from './useWidth.ts'
+import { placeNeeds } from '../techWords.ts'
 import { list } from './lens.tsx'
 import { techNoun } from './summary.ts'
 
 const ROW = 46, GAP = 10
 interface Node { tech: number; col: number; x: number; y: number }
 
-/** Plain sentence with everything a technology needs: what it always takes, then each choice between alternatives. */
+/** Plain sentence with everything a technology needs: what it always takes, then each choice between alternatives, then the materials the place must have. */
 export function needs(tech: number): string {
   const groups = (TECH_DEFS[tech]?.requires.filter((g) => g.length > 0) ?? []).map((g) => g.map((t) => techNoun(TECH_INDEX[t])))
-  if (!groups.length) return 'It needs no earlier technology.'
+  const place = placeNeeds(tech)
+  if (!groups.length) return ['It needs no earlier technology.', place].filter(Boolean).join(' ')
   const always = list(groups.filter((g) => g.length === 1).map((g) => g[0]!))
   const either = groups.filter((g) => g.length > 1).map((g) => `${g.length > 2 ? 'one of' : 'either'} ${g.slice(0, -1).join(', ')} or ${g.at(-1)}`)
-  return `It needs ${[always, ...either].filter(Boolean).join(', and ')}.`
+  return [`It needs ${[always, ...either].filter(Boolean).join(', and ')}.`, place].filter(Boolean).join(' ')
 }
 const parents = (tech: number): number[] => [...new Set(TECH_DEFS[tech]!.requires.flat().map((t) => TECH_INDEX[t]))]
 

@@ -1,5 +1,5 @@
 /** Spatial summaries the map needs: which settlement a place belongs to, crowding, and connected areas. */
-import { bitHas } from '../../../sim/core/bitset.ts'
+import { bitHas, bitUnion } from '../../../sim/core/bitset.ts'
 import { cellAreaKm2, isLand } from '../../../sim/core/geo.ts'
 import { eachNeighbor, MAX_NEIGHBORS, type Grid } from '../../../sim/core/grid.ts'
 import type { Settlement, World } from '../../../sim/types.ts'
@@ -90,24 +90,36 @@ export function areasOf(g: Grid, category: Uint32Array, seen: Seen): Map<number,
   return out
 }
 
-/** Someone whose map can be looked at. */
-export interface Viewer { key: string; mapId: number; name: string; civ: boolean; color: number; population: number }
-/** Living civilizations and, separately, the most populous independent places that keep their own map. */
-export function viewers(w: World): { civs: Viewer[]; places: Viewer[]; placesTotal: number } {
+/** Every map that living civilizations and settlements keep. Members of a civilization share one. */
+export function livingMaps(w: World): Uint32Array[] {
+  const ids = new Set<number>()
+  for (const x of w.civs) if (x.endedTick < 0) ids.add(x.mapId)
+  for (const x of w.settlements) if (x.endedTick < 0) ids.add(x.mapId)
+  return [...ids].flatMap((id) => { const m = w.maps.get(id); return m ? [m.cells] : [] })
+}
+
+/** Someone whose map can be looked at. `cells` has a bit for every cell they know, `ores` the ids of the deposits they know. */
+export interface Viewer { key: string; cells: Uint32Array; ores: ReadonlySet<number>; name: string; civ: boolean; color: number; population: number }
+export const EVERYONE = 'all'
+/** All living peoples as one, then living civilizations and, separately, the most populous independent places that keep their own map. */
+export function viewers(w: World): { everyone: Viewer | null; civs: Viewer[]; places: Viewer[]; placesTotal: number } {
+  const maps = livingMaps(w), together = new Uint32Array(maps[0]?.length ?? 0)
+  for (const m of maps) bitUnion(together, m)
+  const oresOf = (id: number): ReadonlySet<number> => new Set(w.maps.get(id)?.ores)
+  const found = new Set(w.maps.all().flatMap((m) => m.ores ?? []))
+  const everyone = maps.length ? { key: EVERYONE, cells: together, ores: found, name: 'All living peoples', civ: false, color: 0xb4b2aa, population: w.people.count } : null
   const civs = w.civs.filter((c) => c.endedTick < 0 && w.maps.has(c.mapId))
-    .map((c) => ({ key: `c${c.id}`, mapId: c.mapId, name: c.name, civ: true, color: c.color, population: c.population }))
+    .map((c) => ({ key: `c${c.id}`, cells: w.maps.get(c.mapId)!.cells, ores: oresOf(c.mapId), name: c.name, civ: true, color: c.color, population: c.population }))
     .sort((a, b) => b.population - a.population)
   const places = livingSettlements(w).filter((s) => s.civId === 0 && w.maps.has(s.mapId))
-    .map((s) => ({ key: `s${s.id}`, mapId: s.mapId, name: s.name, civ: false, color: 0xb4b2aa, population: s.population }))
+    .map((s) => ({ key: `s${s.id}`, cells: w.maps.get(s.mapId)!.cells, ores: oresOf(s.mapId), name: s.name, civ: false, color: 0xb4b2aa, population: s.population }))
     .sort((a, b) => b.population - a.population)
-  return { civs, places: places.slice(0, 80), placesTotal: places.length }
+  return { everyone, civs, places: places.slice(0, 80), placesTotal: places.length }
 }
 
 /** Cells are nearly equal in size, so shares of cells are shares of area. */
 export interface Knowledge { planet: number; land: number }
-export function knowledgeOf(w: World, mapId: number): Knowledge {
-  const bits = w.maps.get(mapId)?.cells
-  if (!bits) return { planet: 0, land: 0 }
+export function knowledgeOf(w: World, bits: Uint32Array): Knowledge {
   let all = 0, land = 0, lands = 0
   for (let c = 0; c < w.planet.grid.count; c++) {
     const dry = isLand(w.planet, c)
@@ -117,12 +129,11 @@ export function knowledgeOf(w: World, mapId: number): Knowledge {
   return { planet: all / w.planet.grid.count, land: lands ? land / lands : 0 }
 }
 export interface Comparison { both: number; onlyA: number; onlyB: number; neither: number }
-export function compareMaps(w: World, a: number, b: number): Comparison {
-  const x = w.maps.get(a)?.cells, y = w.maps.get(b)?.cells
+export function compareMaps(w: World, x: Uint32Array, y: Uint32Array): Comparison {
   const n = w.planet.grid.count
   let both = 0, onlyA = 0, onlyB = 0
   for (let c = 0; c < n; c++) {
-    const ka = !!x && bitHas(x, c), kb = !!y && bitHas(y, c)
+    const ka = bitHas(x, c), kb = bitHas(y, c)
     if (ka && kb) both++; else if (ka) onlyA++; else if (kb) onlyB++
   }
   return { both: both / n, onlyA: onlyA / n, onlyB: onlyB / n, neither: (n - both - onlyA - onlyB) / n }

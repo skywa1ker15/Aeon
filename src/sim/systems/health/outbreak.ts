@@ -3,7 +3,7 @@ import { exp, clamp } from '../../core/dmath.ts'
 import type { Rng } from '../../core/rng.ts'
 import type { Army, Disease, Settlement, SimContext, World } from '../../types.ts'
 import { hasTech } from '../technology.ts'
-import { careAt, conditionsAt, hasLaw, immunise, isImmune, MAX_SUSCEPTIBLE, openness, susceptibility, vulnerability } from './care.ts'
+import { careAt, conditionsAt, hasLaw, immunise, isImmune, MAX_SUSCEPTIBLE, kinStrains, openness, susceptibility, vulnerability } from './care.ts'
 import type { Conditions } from './care.ts'
 import { adapt, called, Called, createDisease, hasRefuge, isSlow, routeOf } from './strain.ts'
 import type { Outbreak, Route } from './strain.ts'
@@ -18,6 +18,15 @@ const keyOf = (settlementId: number, diseaseId: number): number => settlementId 
 const people = (n: number): string => `${n} ${n === 1 ? 'person' : 'people'}`
 const outbreaksOf = (d: Disease): Outbreak[] => (d.outbreaks ??= [])
 
+/** Settlements a disease remembers as its latest. */
+const PLACES = 12
+const seenIn = (d: Disease, settlementId: number): void => { d.places = [...(d.places ?? []).filter((x) => x !== settlementId), settlementId].slice(-PLACES) }
+/** Where the end of a disease belongs: the place of its last case first, then the others it lately reached, their peoples and those who fought it. */
+function trail(w: World, d: Disease): { cell: number; settlements: number[]; civs: number[] } {
+  const places = [...(d.places ?? [])].reverse().map((id) => w.settlements.get(id)).filter((s) => s !== undefined)
+  return { cell: places[0]?.cell ?? -1, settlements: places.map((s) => s.id), civs: [...places.map((s) => s.civId), ...(d.fought ?? [])].filter((id) => w.civs.has(id)) }
+}
+
 /** Finds or opens the record of a disease in a settlement. */
 export function openOutbreak(ctx: SimContext, d: Disease, s: Settlement, fromId: number, how: string, causes: number[]): Outbreak {
   const list = outbreaksOf(d)
@@ -27,6 +36,7 @@ export function openOutbreak(ctx: SimContext, d: Disease, s: Settlement, fromId:
   list.push(o)
   d.wave ??= { startTick: ctx.tick, cases: 0, deaths: 0, reached: 0, eventId: 0, pandemicId: 0 }
   d.wave.reached++
+  seenIn(d, s.id)
   return o
 }
 
@@ -67,10 +77,11 @@ function fieldArmy(w: World, row: number): Army | undefined {
  */
 function transmit(w: World, rng: Rng, d: Disease, group: number[], sick: number, reach: number, atHome: boolean, o?: Outbreak): void {
   const p = w.people
+  const near = kinStrains(w, d)
   let force = (reach * sick) / Math.max(1, group.length)
   if (!isSlow(d)) {
     let open = 0
-    for (const row of group) open += openness(w, row, d)
+    for (const row of group) open += openness(w, row, d, near)
     force *= (open / group.length) * (open / group.length)
   }
   for (const row of group) {
@@ -79,7 +90,7 @@ function transmit(w: World, rng: Rng, d: Disease, group: number[], sick: number,
     const u = rng.next()
     if (u >= force * MAX_SUSCEPTIBLE) continue
     if (atHome && p.army[row] && fieldArmy(w, row)) continue
-    if (u < 1 - exp(-force * susceptibility(w, row, d))) infect(w, row, d, o)
+    if (u < 1 - exp(-force * susceptibility(w, row, d, near))) infect(w, row, d, o)
   }
 }
 
@@ -309,7 +320,7 @@ function announce(ctx: SimContext, d: Disease, s: Settlement, o: Outbreak): void
   // Later, smaller outbreaks of the same wave are noted on the first event instead of repeating it.
   if (wave.eventId && (pop < 90 || (o.deaths < 4 && share < 0.25))) {
     o.eventId = wave.eventId
-    ctx.consequence(wave.eventId, `It reached ${s.name}, where ${o.current} of ${pop} people were ill at once.`)
+    ctx.consequence(wave.eventId, `It reached ${s.name}, where ${o.current} of ${pop} people were ill at once.`, true)
     return
   }
   const from = ctx.w.settlements.get(o.fromId), source = outbreaksOf(d).find((x) => x.settlementId === o.fromId)
@@ -320,7 +331,7 @@ function announce(ctx: SimContext, d: Disease, s: Settlement, o: Outbreak): void
     causes: [...o.causes, source?.eventId ?? 0, ctx.signals.hardship.get(s.id) ?? 0, d.eventId],
     cell: s.cell, settlements: from ? [s.id, from.id] : [s.id], civs: [s.civId], data: { disease: d.id, sick: o.current, deaths: o.deaths, population: pop },
   })
-  if (!wave.eventId) wave.eventId = o.eventId
+  if (!wave.eventId) { wave.eventId = o.eventId; wave.firstId = s.id }
 }
 
 /** What an epidemic does to a place each season: fear, flight, closed gates and a passing peak. */
@@ -339,15 +350,16 @@ function respond(ctx: SimContext, d: Disease, s: Settlement, o: Outbreak, deaths
     const able = law || hasTech(s, 'germ_theory') || hasTech(s, 'sanitation') || (hasTech(s, 'bureaucracy') && hasTech(s, 'writing'))
     if (able && ctx.rng(`health:gates:${s.id}:${d.id}`).chance(law ? 0.8 : 0.4)) {
       o.quarantined = true
-      ctx.consequence(o.eventId, `${s.name} closed itself to travellers and kept the sick apart.`)
+      ctx.consequence(o.eventId, `${s.name} closed itself to travellers and kept the sick apart.`, joined(d, o))
     }
   }
   if (!o.peaked && o.peak >= 6 && o.current < 0.7 * o.peak) {
     o.peaked = true
-    const text = `At its height ${o.peak} people in ${s.name} were ill at once.`
-    ctx.consequence(o.eventId, text)
+    ctx.consequence(o.eventId, `At its height ${o.peak} people in ${s.name} were ill at once.`, true)
   }
 }
+/** True when an outbreak is told on the event of another place, where its lines must not crowd out the rest. */
+const joined = (d: Disease, o: Outbreak): boolean => o.eventId === d.wave?.eventId && d.wave.firstId !== o.settlementId
 function immuneCount(ctx: SimContext, d: Disease, s: Settlement): number {
   let n = 0
   for (const r of ctx.residents(s.id)) if (isImmune(ctx.w, r, d.id)) n++
@@ -356,9 +368,10 @@ function immuneCount(ctx: SimContext, d: Disease, s: Settlement): number {
 
 /** The last case is over: real totals go on the record. */
 function close(ctx: SimContext, d: Disease, s: Settlement, o: Outbreak): void {
+  seenIn(d, s.id)
   if (!o.eventId) return
   const seasons = ctx.tick - o.startTick
-  ctx.consequence(o.eventId, `In ${s.name} ${people(o.cases)} fell ill and ${o.deaths} died over ${seasons} seasons.`)
+  ctx.consequence(o.eventId, `In ${s.name} ${people(o.cases)} fell ill and ${o.deaths} died over ${seasons} seasons.`, joined(d, o))
   // Only a plague that cost many lives gets a closing line of its own.
   if (o.deaths < Math.max(10, 0.03 * s.population)) return
   const immune = immuneCount(ctx, d, s)
@@ -388,12 +401,13 @@ function pandemic(ctx: SimContext, d: Disease): void {
 function endWave(ctx: SimContext, d: Disease): void {
   const wave = d.wave
   if (!wave) return
+  if (wave.eventId && wave.reached > 1) ctx.consequence(wave.eventId, `In all ${people(wave.cases)} fell ill in ${wave.reached} outbreaks and ${wave.deaths} died.`)
   if (wave.pandemicId) {
     const toll = wave.deaths / Math.max(1, ctx.w.people.count)
     ctx.emit({
       type: 'pandemic', importance: toll > 0.15 ? 5 : toll > 0.04 ? 4 : 3, title: `The pandemic of ${called(d)} ends`,
-      description: `The last known case is over. In ${Math.max(1, Math.round((ctx.tick - wave.startTick) / 4))} years ${people(wave.cases)} fell ill in ${wave.reached} settlements and ${wave.deaths} died.`,
-      cause: 'Survivors are immune and too few people are left who can still catch it', causes: [wave.pandemicId], data: { disease: d.id, cases: wave.cases, deaths: wave.deaths, settlements: wave.reached },
+      description: `The last known case is over. In ${Math.max(1, Math.round((ctx.tick - wave.startTick) / 4))} years ${people(wave.cases)} fell ill in ${wave.reached} ${wave.reached === 1 ? 'outbreak' : 'outbreaks'} and ${wave.deaths} died.`,
+      cause: 'Survivors are immune and too few people are left who can still catch it', causes: [wave.pandemicId], ...trail(ctx.w, d), data: { disease: d.id, cases: wave.cases, deaths: wave.deaths, outbreaks: wave.reached },
     })
   }
   delete d.wave
@@ -411,11 +425,11 @@ export function retireDiseases(ctx: SimContext): void {
     if (d.totalCases < 30) continue
     if (protectedByMedicine) ctx.emit({
       type: 'disease_ended', importance: d.totalDeaths >= 100 ? 4 : d.totalDeaths >= 20 ? 3 : 2, title: `${Called(d)} is eradicated`, description: `No case has been seen for ${Math.floor(quiet / 4)} years. It infected ${people(d.totalCases)} and killed ${d.totalDeaths} since year ${Math.floor(d.emergedTick / 4)}.`,
-      cause: `${d.vaccinated} people were inoculated or vaccinated against it`, causes: [d.eventId], data: { disease: d.id, cases: d.totalCases, deaths: d.totalDeaths },
+      cause: `${d.vaccinated} people were inoculated or vaccinated against it`, causes: [d.eventId], ...trail(w, d), data: { disease: d.id, cases: d.totalCases, deaths: d.totalDeaths },
     })
     else ctx.emit({
       type: 'disease_ended', importance: d.totalDeaths >= 100 ? 2 : 1, title: `${Called(d)} disappears`, description: `Nobody has carried it for ${Math.floor(quiet / 4)} years. It infected ${people(d.totalCases)} and killed ${d.totalDeaths} since year ${Math.floor(d.emergedTick / 4)}.`,
-      cause: 'It lives only in people, and everyone it last infected died or became immune before passing it on', causes: [d.eventId], data: { disease: d.id, cases: d.totalCases, deaths: d.totalDeaths },
+      cause: 'It lives only in people, and everyone it last infected died or became immune before passing it on', causes: [d.eventId], ...trail(w, d), data: { disease: d.id, cases: d.totalCases, deaths: d.totalDeaths },
     })
   }
 }
@@ -434,6 +448,6 @@ export function eradicateDisease(ctx: SimContext, d: Disease, cause: string): vo
   ctx.emit({
     type: 'disease_ended', importance: d.totalDeaths >= 50 ? 4 : 3, title: `${Called(d)} is gone`,
     description: `${Called(d)} no longer exists. It infected ${people(d.totalCases)} and killed ${d.totalDeaths}. ${people(cured)} who carried it recovered.`,
-    cause, causes, consequences: [`${people(cured)} recovered.`], data: { disease: d.id, cases: d.totalCases, deaths: d.totalDeaths, cured },
+    cause, causes, ...trail(w, d), consequences: [`${people(cured)} recovered.`], data: { disease: d.id, cases: d.totalCases, deaths: d.totalDeaths, cured },
   })
 }

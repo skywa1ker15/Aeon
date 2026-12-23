@@ -57,15 +57,17 @@ const BAND_FRAGMENT = /* glsl */ `
 varying vec3 vDir; uniform sampler3D uNoise;
 void main() {
   vec3 d = normalize(vDir);
-  vec4 a = texture(uNoise, d * 0.9 + 0.13), b = texture(uNoise, d * 3.1 + (a.gbr - 0.5) * 0.5);
-  float core = exp(-dot(d - vec3(1.0, 0.0, 0.0), d - vec3(1.0, 0.0, 0.0)) * 2.2);
-  float lat = d.z + (a.g - 0.5) * 0.16, width = 0.13 + 0.10 * core;
-  float band = exp(-lat * lat / (width * width)) * (0.40 + 1.5 * core);
-  float grain = 0.45 + 1.1 * smoothstep(0.25, 0.85, b.r * 0.6 + a.r * 0.4);
+  // Three unbent layers down to a third of a degree: broad or warped noise would read as smoke in front of the stars.
+  vec4 a = texture(uNoise, d * 1.9 + 0.13), b = texture(uNoise, d.zxy * 5.3 + 0.41), c = texture(uNoise, d.yzx * 13.0 + 0.77);
+  float core = exp(-dot(d - vec3(1.0, 0.0, 0.0), d - vec3(1.0, 0.0, 0.0)) * 2.6);
+  float lat = d.z + (a.g - 0.5) * 0.05, width = 0.060 + 0.060 * core;
+  float band = exp(-lat * lat / (width * width)) * (0.30 + 1.2 * core);
+  float clump = a.r * 0.36 + b.r * 0.34 + c.r * 0.30;
+  float grain = 0.25 + 1.5 * smoothstep(0.36, 0.72, clump);
   // Dust lanes split the band along its middle.
-  float dust = exp(-pow((lat + (b.g - 0.5) * 0.10) / 0.045, 2.0)) * smoothstep(0.38, 0.66, a.b * 0.5 + b.b * 0.5);
-  vec3 tint = mix(vec3(0.62, 0.74, 1.0), vec3(1.0, 0.80, 0.58), clamp(core * 0.9 + dust * 0.3, 0.0, 1.0));
-  gl_FragColor = vec4(tint * band * grain * (1.0 - 0.82 * dust) * 0.034, 1.0);
+  float dust = exp(-pow((lat + (b.g - 0.5) * 0.06) / 0.026, 2.0)) * smoothstep(0.42, 0.60, a.b * 0.36 + b.b * 0.34 + c.b * 0.30);
+  vec3 tint = mix(vec3(0.66, 0.77, 1.0), vec3(1.0, 0.84, 0.66), clamp(core * 0.8 + dust * 0.3, 0.0, 1.0));
+  gl_FragColor = vec4(tint * band * grain * (1.0 - 0.85 * dust) * 0.028, 1.0);
   ${GLSL_OUT}
 }`
 

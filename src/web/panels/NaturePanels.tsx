@@ -4,9 +4,10 @@ import { BIOMES, N_IMMUNITIES, ROCKS, SEASONS, WATER_LAKE, WATER_NONE } from '..
 import { bitHas } from '../../sim/core/bitset.ts'
 import { hasFreshWater, isCoastal } from '../../sim/core/geo.ts'
 import { eachNeighbor } from '../../sim/core/grid.ts'
-import { seasonalRain, seasonalTemperature } from '../../sim/systems/environment-weather.ts'
-import type { Disease, Species, World } from '../../sim/types.ts'
-import { Empty, EntityLink, Meter, Note, Rows, Section, formatPercent, humanize } from '../ui/kit.tsx'
+import { riverShare, seasonalRain, seasonalTemperature } from '../../sim/systems/environment-weather.ts'
+import type { Disease, KnowledgeMap, Species, World } from '../../sim/types.ts'
+import { Button, Empty, EntityLink, Meter, Note, Rows, Section, formatPercent, humanize } from '../ui/kit.tsx'
+import { openHistory } from './historyReading.ts'
 import { CivLink, Head, Lineage, Lookup, More, RangeBar, Series, SettlementLink, SpreadBars, coords, depthOrHeight, flyTo, inDate, inYear, lasting, lower, nearestSettlement, placeName, plural, sentence, useBranches, useEvents, useSpread } from './worldviews/shared.tsx'
 import { Creature } from './worldviews/creature.tsx'
 import { FoodWeb, GUILD, habitatWord, headcount, lossWords, regionPlace, totalOf, useTrend, weight } from './worldviews/wild.tsx'
@@ -48,7 +49,7 @@ function SpeciesBody({ w, rev, x: s }: Body<Species>) {
       ]} />
       <Section title="Food web"><FoodWeb w={w} rev={rev} s={s} /></Section>
       <Section title="Where it lives">
-        <p className="wv-prose">{s.biomes.length > 0 && <>At home in {<Series items={s.biomes.map(lower)} />}. </>}It can stand these yearly average temperatures:</p>
+        <p className="wv-prose">{s.biomes.length > 0 && <>At home in {<Series items={s.biomes.map(lower)} />}. </>}It can live where a usual winter is no colder than {degrees(s.tempMin)} and a usual summer no warmer than {degrees(s.tempMax)}, as averages over the season:</p>
         <RangeBar lo={s.tempMin} hi={s.tempMax} min={-45} max={50} unit="°C" label={`From ${degrees(s.tempMin)} to ${degrees(s.tempMax)}`} />
         {regions.length === 0 ? <Empty>{gone ? 'No region holds it any more.' : 'It is not found in any region now.'}</Empty> : (
           <More items={regions} first={6} noun="regions" className="wv-regions" render={(g) => (
@@ -131,20 +132,28 @@ export function CellPanel({ id }: { id: number }) {
   return <Lookup find={(w) => (id >= 0 && id < w.planet.grid.count ? { cell: id } : undefined)} missing="This place is not on the planet that is open.">{(x, w, rev) => <CellBody key={id} x={x.cell} w={w} rev={rev} />}</Lookup>
 }
 const riverWord = (q: number): string => (q >= 100 ? 'A great river' : q >= 25 ? 'A river' : q >= 5 ? 'A small river' : q > 0.5 ? 'A stream' : '')
+/** How a river ran over the last year, when that was clearly not normal. */
+const flowWord = (share: number): string => (share < 0.03 ? '; its bed is dry now' : share < 0.85 || share > 1.15 ? `; over the last year it carried ${formatPercent(share)} of its normal water` : '')
+/** Living civilizations and independent settlements whose own map passes a test. */
+const peoplesWho = (w: World, test: (m: KnowledgeMap) => boolean): { civ: boolean; id: number }[] => {
+  const has = (mapId: number): boolean => { const m = w.maps.get(mapId); return !!m && test(m) }
+  return [...w.civs.filter((c) => c.endedTick < 0 && has(c.mapId)).map((c) => ({ civ: true, id: c.id })), ...w.settlements.filter((s) => s.endedTick < 0 && s.civId === 0 && has(s.mapId)).map((s) => ({ civ: false, id: s.id }))]
+}
+/** The first six by name, the rest as a number. */
+const Peoples = ({ w, list }: { w: World; list: { civ: boolean; id: number }[] }) => (
+  <Series items={[...list.slice(0, 6).map((x) => (x.civ ? <CivLink key={`c${x.id}`} w={w} id={x.id} /> : <SettlementLink key={`s${x.id}`} w={w} id={x.id} />)), ...(list.length > 6 ? [`${list.length - 6} more`] : [])]} />
+)
 function CellBody({ w, rev, x: cell }: Body<number>) {
   const p = w.planet, season = w.tick % 4, dry = p.water[cell] === WATER_NONE
   const here = w.settlements.get(p.settlementAt[cell]!)
   const near = useMemo(() => (here ? null : nearestSettlement(w, cell)), [w, rev, cell, here])
   const region = p.regions[p.region[cell]!]
   const wildlife = useMemo(() => (region ? w.species.filter((s) => s.extinctTick < 0 && (s.pop[region.index] ?? 0) >= 1).map((s) => ({ s, n: Math.round(s.pop[region.index]!) })).sort((a, b) => b.n - a.n) : []), [w, rev, region])
-  const knownTo = useMemo(() => {
-    const has = (mapId: number): boolean => { const m = w.maps.get(mapId); return !!m && bitHas(m.cells, cell) }
-    return { civs: w.civs.filter((c) => c.endedTick < 0 && has(c.mapId)), places: w.settlements.filter((s) => s.endedTick < 0 && s.civId === 0 && has(s.mapId)) }
-  }, [w, rev, cell])
+  const knownTo = useMemo(() => peoplesWho(w, (m) => bitHas(m.cells, cell)), [w, rev, cell])
   const climate = useMemo(() => SEASONS.map((name, i) => ({ name, temp: seasonalTemperature(w, cell, i), rain: seasonalRain(w, cell, i) })), [w, rev, cell])
   const events = useEvents(w, rev)
   const past = useMemo(() => events.filter((e) => e.cell === cell && e.importance > 0).reverse(), [events, cell])
-  const deposits = p.deposits.filter((d) => d.cell === cell && d.discovered)
+  const deposits = useMemo(() => p.deposits.filter((d) => d.cell === cell && d.discovered).map((d) => ({ d, by: peoplesWho(w, (m) => m.ores?.includes(d.id) ?? false) })), [w, rev, cell])
   const hazards = w.hazards.filter((h) => h.cell === cell || h.cells.includes(cell))
   const features = p.features.filter((f) => f.cell === cell && f.name)
   const volcano = p.volcanoes.find((v) => v.cell === cell)
@@ -161,13 +170,13 @@ function CellBody({ w, rev, x: cell }: Body<number>) {
         {humanize(biome)} at {coords(w, cell)}, {depthOrHeight(w, cell)}. {here && <><EntityLink to={{ kind: 'settlement', id: here.id }}>{here.name}</EntityLink>, a {here.kind} of {plural(here.population, 'person', 'people')}, {here.mobile ? 'is camped' : 'stands'} here.</>}
       </Head>
       {hazards.length > 0 && <Section title="Happening now"><More items={hazards} first={4} noun="hazards" className="wv-paras" render={(h) => (
-        <><strong>{h.name || humanize(h.kind)}</strong> since {inDate(h.startTick)}, {h.severity > 0.7 ? 'severe' : h.severity > 0.35 ? 'moderate' : 'mild'}, over {plural(h.cells.length, 'map cell')}. <EntityLink to={{ kind: 'event', id: h.eventId }}>See the event</EntityLink></>
+        <><strong>{h.name || humanize(h.kind)}</strong> since {inDate(h.startTick)}, {h.severity > 0.7 ? 'severe' : h.severity > 0.35 ? 'moderate' : 'mild'}, over {plural(h.cells.length, 'map cell')}.{h.eventId > 0 && <> <EntityLink to={{ kind: 'event', id: h.eventId }}>See the event</EntityLink></>}</>
       )} /></Section>}
       <Section title="Land">
         <Rows rows={[
           ['Shape', shape ? `${humanize(shape)}${isCoastal(p, cell) ? ', on the coast' : ''}` : p.water[cell] === WATER_LAKE ? 'Lake' : 'Open water'],
           ['Rock', humanize(ROCKS[p.rock[cell]!] ?? 'unknown')],
-          ['Fresh water', !dry ? null : riverWord(p.river[cell]!) ? <>{riverWord(p.river[cell]!)}{downstream >= 0 && <>, flowing to <EntityLink to={{ kind: 'cell', id: downstream }}>the next cell downstream</EntityLink></>}</> : hasFreshWater(p, cell) ? 'A lake close by' : 'No river or lake'],
+          ['Fresh water', !dry ? null : riverWord(p.river[cell]!) ? <>{riverWord(p.river[cell]!)}{downstream >= 0 && <>, flowing to <EntityLink to={{ kind: 'cell', id: downstream }}>the next cell downstream</EntityLink></>}{flowWord(riverShare(w, cell))}</> : hasFreshWater(p, cell) ? 'A lake close by' : 'No river or lake'],
           ['Ground', p.stress[cell]! > 170 ? 'Under heavy strain; earthquakes are likely' : p.stress[cell]! > 90 ? 'Shakes from time to time' : 'Stable'],
           ['Volcano', volcano ? `${volcano.name || 'Unnamed'}, ${volcano.lastEruptionTick >= 0 ? `last erupted in ${inYear(volcano.lastEruptionTick)}` : 'no eruption on record'}` : null],
         ]} />
@@ -198,8 +207,9 @@ function CellBody({ w, rev, x: cell }: Body<number>) {
       </Section>}
       <Section title="Deposits">
         {deposits.length === 0 ? <Empty>Nobody has found anything worth digging for here.</Empty>
-          : deposits.map((d) => <Meter key={d.id} label={humanize(d.kind)} value={d.remaining / Math.max(1, d.initial)} text={d.remaining <= 0 ? 'gone' : formatPercent(d.remaining / Math.max(1, d.initial))} />)}
+          : deposits.map(({ d }) => <Meter key={d.id} label={humanize(d.kind)} value={d.remaining / Math.max(1, d.initial)} text={d.remaining <= 0 ? 'gone' : formatPercent(d.remaining / Math.max(1, d.initial))} />)}
         {deposits.length > 0 && <Note>Share of each deposit still in the ground.</Note>}
+        {deposits.map(({ d, by }) => <p key={d.id} className="wv-prose">{humanize(d.kind)}: {by.length === 0 ? 'no living people remember that it is here.' : <>known to <Peoples w={w} list={by} />.</>}</p>)}
       </Section>
       <Section title="People">
         <Rows rows={[
@@ -207,7 +217,7 @@ function CellBody({ w, rev, x: cell }: Body<number>) {
           ['Nearest settlement', near ? <><SettlementLink w={w} id={near.s.id} />, {Math.round(near.km).toLocaleString('en')} km away</> : here ? null : 'Nobody lives on the planet'],
         ]} />
         <p className="wv-prose">
-          {knownTo.civs.length + knownTo.places.length === 0 ? 'No living people have this place on their maps.' : <>Known to <Series items={[...knownTo.civs.slice(0, 6).map((c) => <CivLink key={`c${c.id}`} w={w} id={c.id} />), ...knownTo.places.slice(0, 6 - Math.min(6, knownTo.civs.length)).map((s) => <SettlementLink key={`s${s.id}`} w={w} id={s.id} />), ...(knownTo.civs.length + knownTo.places.length > 6 ? [`${knownTo.civs.length + knownTo.places.length - 6} more`] : [])]} />.</>}
+          {knownTo.length === 0 ? 'No living people have this place on their maps.' : <>Known to <Peoples w={w} list={knownTo} />.</>}
         </p>
       </Section>
       <Section title="Wildlife of the region">
@@ -221,7 +231,14 @@ function CellBody({ w, rev, x: cell }: Body<number>) {
         )}
       </Section>
       {past.length > 0 && <Section title="What happened here"><More items={past} first={5} noun="events" className="wv-dated" render={(e) => <><span>{inYear(e.tick)}</span><EntityLink to={{ kind: 'event', id: e.id }}>{e.title}</EntityLink></>} /></Section>}
-      {features.length > 1 && <Section title="Named features"><More items={features} noun="features" className="wv-pairs" render={(f) => <><strong>{f.name}</strong><span>{f.kind}</span></>} /></Section>}
+      {region && <Section title="The region">
+        <p className="wv-prose">This place is part of {region.marine ? 'a stretch of' : 'the'} {lower(region.biome)} of {plural(region.cells.length, 'map cell')}.</p>
+        <Button style={{ marginTop: 'var(--s3)' }} onClick={() => openHistory({ kind: 'region', id: region.index })}>Read the history of this region</Button>
+      </Section>}
+      {features.length > 0 && <Section title="Named features"><More items={features} noun="features" className="wv-pairs" render={(f) => {
+        const namer = w.cultures.get(f.namedByCulture)
+        return <><strong>{f.name}</strong><span>{f.kind}{namer && <>, named by the <EntityLink to={{ kind: 'culture', id: namer.id }}>{namer.name}</EntityLink></>}</span></>
+      }} /></Section>}
     </>
   )
 }

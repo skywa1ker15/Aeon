@@ -5,6 +5,7 @@ import type { Rng } from '../../core/rng.ts'
 import type { Civ, Settlement, War } from '../../types.ts'
 import { adjustOpinion } from '../diplomacy.ts'
 import { takeStock } from '../economy.ts'
+import { nounOf } from '../techdefs.ts'
 import { grantTech, hasTech, TECH_DEFS } from '../technology.ts'
 import type { TechDef } from '../technology.ts'
 import { aliveCiv, armiesOf, canFight, foe, GOOD, lastBattleEvent, living, MOD, placesOf, seatOf, sideIds, sideOf, trait01 } from './common.ts'
@@ -67,8 +68,8 @@ function infiltrate(t: Theatre, rng: Rng, me: Civ, other: Civ, warId: number): v
     if (good === 'food') ctx.schedule(ctx.tick + 1, 'warfare:danger', { settlementId: target.id, danger: 0.1, oppression: 0, eventId: id }, 10)
     return
   }
-  const tech = rng.pick(plans), what = tech.name.toLowerCase()
-  const id = ctx.emit({ type: 'espionage', importance: 2, title: `${me.name} learned the secret of ${what} from ${other.name}`, description: `${name} of ${home.name} lived in ${target.name} long enough to see how ${what} is done there, and came home with it.`, cause: why, ...base })
+  const tech = rng.pick(plans), what = nounOf(tech)
+  const id = ctx.emit({ type: 'espionage', importance: 2, title: `${me.name} learned the secret of ${what} from ${other.name}`, description: `${name} of ${home.name} lived in ${target.name} long enough to see ${what} at first hand, and came home with the knowledge.`, cause: why, ...base })
   grantTech(ctx, home, tech.id, `Espionage: ${name} had watched how it is done in ${target.name}`, 0, [id])
 }
 

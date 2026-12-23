@@ -3,7 +3,7 @@ import { BIOMES, DEPOSIT_KINDS } from '../../../sim/constants.ts'
 import type { DepositKind } from '../../../sim/constants.ts'
 import { bitCount } from '../../../sim/core/bitset.ts'
 import { altitude, cellAreaKm2, isLand } from '../../../sim/core/geo.ts'
-import type { World } from '../../../sim/types.ts'
+import type { Deposit, World } from '../../../sim/types.ts'
 import type { Selection } from '../../state/store.ts'
 import { formatNumber, formatPercent, humanize } from '../../ui/kit.tsx'
 import { areasOf, DENSITY_KM, livingSettlements, nearestSettlement, peopleDensity, REACH_KM } from './areas.ts'
@@ -53,6 +53,8 @@ export interface LayerView {
   items: LegendItem[]
   column: string
   labels: AreaLabel[]
+  /** Deposits to mark: the ones the viewer knows of. */
+  sites: Deposit[]
   read(cell: number): string
 }
 
@@ -63,11 +65,12 @@ export const formatKm2 = (v: number): string => `${formatNumber(v)} km²`
 export const formatHeight = (m: number): string => (m >= 0 ? `${Math.round(m).toLocaleString('en')} m above sea level` : `${Math.round(-m).toLocaleString('en')} m deep`)
 export const formatTemp = (t: number): string => `${signed(Math.round(t))} °C`
 
-export function buildLayer(w: World, id: LayerId, variant: string, seen: Seen): LayerView {
+/** `ores` holds the ids of the deposits the viewer knows of; without it, everything anyone ever found is shown. */
+export function buildLayer(w: World, id: LayerId, variant: string, seen: Seen, ores?: ReadonlySet<number>): LayerView {
   const p = w.planet, n = p.grid.count
   const colors = new Uint8Array(n * 4)
   const paint = (cell: number, c: Rgb, alpha: number): void => { const o = cell * 4; colors[o] = c[0]; colors[o + 1] = c[1]; colors[o + 2] = c[2]; colors[o + 3] = alpha }
-  const v: LayerView = { id, colors, category: null, crisp: false, line: false, natural: false, about: '', empty: null, ramps: [], items: [], column: '', labels: [], read: () => '' }
+  const v: LayerView = { id, colors, category: null, crisp: false, line: false, natural: false, about: '', empty: null, ramps: [], items: [], column: '', labels: [], sites: [], read: () => '' }
   /** Smooth colour from a number per cell. */
   const shade = (value: (cell: number) => number, stops: Stop[], where: (cell: number) => boolean, alpha = 225): void => {
     const color = ramp(stops)
@@ -161,10 +164,11 @@ export function buildLayer(w: World, id: LayerId, variant: string, seen: Seen): 
       break
     }
     case 'resources': {
-      const known = p.deposits.filter((d) => d.discovered && seen(d.cell))
-      v.about = 'Deposits that people have found. Undiscovered ones are not shown. Choose a kind to see it alone.'
+      const known = p.deposits.filter((d) => (ores ? ores.has(d.id) : d.discovered) && seen(d.cell))
+      v.sites = known
+      v.about = `${ores ? 'Deposits that these people know of. Others may have found more on the same land.' : 'Deposits that anyone has found. Undiscovered ones are not shown.'} Choose a kind to see it alone.`
       v.column = 'Sites and what is left'
-      if (known.length === 0) v.empty = 'Nobody has found a deposit yet.'
+      if (known.length === 0) v.empty = ores ? 'These people know of no deposit.' : 'Nobody has found a deposit yet.'
       for (const f of DEPOSIT_FAMILIES) for (const kind of f.kinds) {
         const of = known.filter((d) => d.kind === kind)
         if (of.length === 0) continue

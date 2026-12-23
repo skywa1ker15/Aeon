@@ -8,7 +8,7 @@ import type { Rng } from '../../core/rng.ts'
 import { cultureDistance } from '../culture.ts'
 import { treatyBetween } from '../diplomacy.ts'
 import { addStock, takeStock } from '../economy.ts'
-import { languageDistance } from '../language.ts'
+import { speechBarrier } from '../language.ts'
 import { changeGovernment } from '../politics.ts'
 import { dissolve, foundCiv, moveSettlement } from './registry.ts'
 import { axis, because, dominantPerson, eventIds, headcount, heaviest, isTownlike, livingCiv, plural } from './shared.ts'
@@ -26,8 +26,8 @@ function groupsNow(ctx: SimContext): Groups {
   return m
 }
 
-/** Yearly chance that a close-knit group of 120 mobile people founds a polity. Tuned so that the first ones appear after some centuries. */
-const FOUNDING_RATE = 0.0025
+/** Yearly chance that a close-knit group of 120 people in permanent places founds a polity. Those who can walk away from any ruler rarely do. */
+const FOUNDING_RATE = 0.0075, ROAMING = 0.12
 /** Ties that make common rule thinkable: same speech and customs, or one of them with kin, trade and a shared danger. */
 const COMMON_GROUND = 0.55
 
@@ -66,13 +66,13 @@ export function formPolities(ctx: SimContext): void {
     if (links.some(({ s }) => s.population > seed.population || (s.population === seed.population && s.id < seed.id))) continue
     const group = [seed, ...links.map((l) => l.s)]
     const people = headcount(group)
-    if (people < 50) continue
+    if (people < 80) continue
     const leader = dominantPerson(ctx, group)
     const threat = threatTo(ctx, seed) ?? threatTo(ctx, links[0]!.s)
     const settled = headcount(group.filter((s) => !s.mobile)) / people
     const order = 0.5 + 0.5 * axis(w, seed.cultureId, 'hierarchy') + 0.5 * axis(w, seed.cultureId, 'collectivism')
     const example = ruled.some((s) => distanceKm(w.planet, s.cell, seed.cell) < contactKm(w, s, seed) * 2) ? 1.6 : 1
-    const rate = FOUNDING_RATE * (people / 120) * (1 + 2 * settled) * (threat ? 2.5 : 1) * (0.6 + 1.2 * leader.standing) * order * example
+    const rate = FOUNDING_RATE * (people / 120) * (ROAMING + (1 - ROAMING) * settled) * (threat ? 2.5 : 1) * (0.6 + 1.2 * leader.standing) * order * example
     if (!rng.chance(rateToChance(rate, ROTATION))) continue
     const reasons: Reason[] = [
       ...links[0]!.t.reasons, ...(threat ? [threat] : []),
@@ -173,26 +173,38 @@ function governable(ctx: SimContext, keep: Civ, gone: Civ, places: Groups): numb
   return clamp01(1.3 - remoteness(ctx, keep, a, b)) * clamp01(2 - n / capacityOf(keep))
 }
 
-/** Allies of long standing federate and ruling houses joined by marriage or inheritance unite. */
+/** Yearly chance that a small people of the same speech and customs gives itself up to a greater neighbour close by. */
+const ACCESSION = 0.0045
+
+/** Allies of long standing federate, ruling houses joined by marriage or inheritance unite, and small peoples join greater kin. */
 export function mergePolities(ctx: SimContext, places: Groups = groupsNow(ctx)): void {
   const { w } = ctx
   const rng = ctx.rng('civ:mergers')
   for (const r of [...w.relations.all()]) {
     const a = livingCiv(w, r.a), b = livingCiv(w, r.b)
-    if (!a || !b || r.atWar || r.opinion < 30 || a.overlordId || b.overlordId) continue
+    if (!a || !b || r.atWar || r.opinion < 10 || a.overlordId || b.overlordId) continue
     const [keep, gone] = a.population >= b.population ? [a, b] : [b, a]
-    const custom = 1 - clamp01(cultureDistance(w, a.cultureId, b.cultureId)), speech = 1 - clamp01(languageDistance(w, a.languageId, b.languageId))
+    const seatA = w.settlements.get(a.capitalId), seatB = w.settlements.get(b.capitalId)
+    if (!seatA || !seatB) continue
+    const custom = 1 - clamp01(cultureDistance(w, a.cultureId, b.cultureId)), speech = 1 - clamp01(speechBarrier(w, seatA, seatB))
     const room = governable(ctx, keep, gone, places)
     if (room === 0) continue
-    const dynasty = dynasticLink(ctx, keep, gone)
+    const dynasty = r.opinion >= 30 ? dynasticLink(ctx, keep, gone) : ''
     if (dynasty) {
       if (rng.chance(rateToChance(0.03 * room * (0.3 + 0.7 * custom), 1))) mergeCivs(ctx, keep, gone, dynasty)
       continue
     }
     const pact: Treaty | undefined = treatyBetween(w, a.id, b.id, 'alliance')
     const years = pact ? Math.floor((ctx.tick - pact.signedTick) / 4) : 0
-    if (!pact || years < 20 || custom + speech < 1.3 || r.opinion < 50) continue
     const equals = gone.population > keep.population * 0.4
+    if (!equals && custom + speech > 1.5) {
+      const seat = w.settlements.get(gone.capitalId), threat = seat && threatTo(ctx, seat)
+      if (rng.chance(rateToChance(ACCESSION * room * (threat ? 2 : 1) * (0.5 + keep.government.legitimacy), 1))) {
+        mergeCivs(ctx, keep, gone, `${gone.name} counted only ${plural(gone.population, 'person', 'people')} beside the ${plural(keep.population, 'person', 'people')} of ${keep.name}, who spoke and lived as they did${threat ? `, and sought shelter from ${threat.text}` : ''}`, threat ? eventIds([threat]) : [])
+        continue
+      }
+    }
+    if (!pact || years < 20 || custom + speech < 1.3 || r.opinion < 50) continue
     if (!rng.chance(rateToChance(0.01 * room * Math.min(1.5, years / 40) * (r.opinion / 60) * (custom + speech - 1), 1))) continue
     mergeCivs(ctx, keep, gone, `${plural(years, 'year')} of alliance under the ${pact.name} and ${custom > 0.95 ? 'the same customs' : 'similar customs'} on both sides`, [pact.eventId], equals)
   }

@@ -84,7 +84,7 @@ export function bareWorld(o: { seed?: string; size?: number; level?: number; tec
     const culture = w.cultures.create((id) => ({ id, name, parentId: 0, foundedTick: 0, endedTick: -1, axes: new Float32Array(10).fill(0.5), color: 0x8899aa, art: '', music: '', architecture: '', cuisine: '', clothing: '', customs: [], celebrations: [], philosophy: '', morals: '', style: { roof: 'thatch', wall: 0xa08060, trim: 0x604020, cloth: 0x7a5a3a, clothAccent: 0xc09050, ornament: 0.3 }, adherents: size }))
     const language = w.languages.create((id) => ({ id, name, familyId: id, parentId: 0, foundedTick: 0, endedTick: -1, consonants: ['t', 'r', 'n', 'k'], vowels: ['a', 'e', 'o'], syllables: ['CV', 'CVC'], lexicon: {}, grammar: { order: 'SOV', cases: 2, tones: 0, plural: 'ka', adjective: 'before', politeness: false }, script: null, dialects: [], changes: [], speakers: size }))
     const religion = w.religions.create((id) => ({ id, name, parentId: 0, foundedTick: 0, endedTick: -1, kind: 'animism', founderId: 0, deities: [], creation: '', myths: [], rituals: [], tenets: [], zeal: 0.4, tolerance: 0.6, hierarchy: 0.2, leaderId: 0, institution: '', sacredCells: [], adherents: size }))
-    const map = w.maps.create((id) => ({ id, cells: new Uint32Array(Math.ceil(g.count / 32)), count: 0 }))
+    const map = w.maps.create((id) => ({ id, cells: new Uint32Array(Math.ceil(g.count / 32)), count: 0, ores: [] }))
     const s = camp(w, { name: name + 'n', cell, cultureId: culture.id, languageId: language.id, religionId: religion.id, mapId: map.id })
     s.stock[0] = size * 2
     for (const t of o.techs ?? ['fire', 'stone_tools', 'hafting', 'shelter']) bitSet(s.known, TECH_INDEX[t])

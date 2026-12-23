@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { World } from '../../sim/types.ts'
 import type { HistoricalEvent } from '../../sim/types.ts'
 import type { RunRecord, SnapshotInfo, WorldIndex, WorldManifest } from '../../sim/persist/layout.ts'
+import { rememberFollow } from './follow.ts'
 
 /**
  * live    – the latest published state of the shared world. Never changes locally.
@@ -28,7 +29,7 @@ export interface AppState {
   replayOf: SnapshotInfo | null
   view: View
   selection: Selection | null
-  /** Entity the camera and time follow. */
+  /** Person, settlement or civilization that the camera stays with and the event list can be limited to. Remembered per shared world. */
   follow: Selection | null
   /** Camera target and scale, set by the 3D view. */
   camera: { level: 'globe' | 'surface'; cell: number }
@@ -67,7 +68,11 @@ export function useStore<T>(select: (s: AppState) => T): T {
 let nonce = 0
 export const actions = {
   select(selection: Selection | null): void { setState({ selection }) },
-  follow(follow: Selection | null): void { setState({ follow }) },
+  follow(follow: Selection | null): void {
+    setState({ follow })
+    // A private copy goes its own way, so what is followed there is not remembered for the shared world.
+    if (state.mode === 'live' && state.world) rememberFollow(state.world.meta.id, follow)
+  },
   open(view: View): void { setState({ view }) },
   flyTo(cell: number, level: 'globe' | 'surface' = 'surface'): void { setState({ flyTo: { cell, level, nonce: ++nonce } }) },
   overlay(patch: Partial<Overlays>): void { setState((s) => ({ overlays: { ...s.overlays, ...patch } })) },

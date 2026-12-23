@@ -10,8 +10,8 @@ import { borrowWord, completeCore, CORE, languageDistance, replaceWord } from '.
 import { placeName } from './names.ts'
 import { capitalise, wordDistance } from './phonology.ts'
 
-/** Dialects further apart than this are separate languages. */
-const SPLIT = 0.6
+/** Divergence at which a dialect is a language of its own. */
+const SPLIT = 1
 /** Related languages closer than this are one language again. */
 const MERGE = 0.13
 /** Fewest speakers that can carry a language of their own at a split. */
@@ -60,18 +60,30 @@ function keepStandard(w: World, l: Language, places: Settlement[]): void {
   const known = new Map(l.dialects.map((d) => [d.settlementId, d]))
   l.dialects = places.filter((s) => s.id !== l.standardId).map((s) => known.get(s.id)
     // Daughter settlements bring the speech of the place they left.
-    ?? { name: `${s.name} speech`, settlementId: s.id, divergence: known.get(s.parentId)?.divergence ?? 0.03 })
+    ?? { name: `${s.name} speech`, settlementId: s.id, divergence: known.get(s.parentId)?.divergence ?? 0.05 })
 }
 
-/** When a dialect can no longer be followed by the rest, it and its near neighbours become a daughter language. */
+/** The seed and every strongly divergent place that lies nearer to this growing group than to those who still keep close to the standard. */
+function breakaway(w: World, l: Language, places: Settlement[], seed: Settlement): Settlement[] {
+  const far = new Set(l.dialects.filter((d) => d.divergence >= SPLIT * 0.6).map((d) => d.settlementId))
+  const loyal = places.filter((s) => !far.has(s.id)), group = [seed]
+  let open = places.filter((s) => s !== seed && far.has(s.id)).map((s) => ({ s, home: Math.min(...loyal.map((o) => crowKm(w, s.cell, o.cell))), km: Infinity }))
+  for (let at = 0; at < group.length; at++) {
+    for (const x of open) x.km = Math.min(x.km, crowKm(w, x.s.cell, group[at]!.cell))
+    for (const x of open) if (x.km < x.home) group.push(x.s)
+    open = open.filter((x) => x.km >= x.home)
+  }
+  return group
+}
+
+/** When a dialect can no longer be followed by the rest, it and the places around it that changed with it become a daughter language. */
 function split(ctx: SimContext, l: Language, places: Settlement[]): void {
   const { w } = ctx
   if (l.dialects.length === 0) return
   const top = l.dialects.reduce((a, b) => (b.divergence > a.divergence ? b : a))
   if (top.divergence < SPLIT) return
   const seed = w.settlements.must(top.settlementId), standard = w.settlements.must(l.standardId!)
-  const divergent = new Set(l.dialects.filter((d) => d.divergence >= SPLIT * 0.6).map((d) => d.settlementId))
-  const group = places.filter((s) => s === seed || (divergent.has(s.id) && crowKm(w, s.cell, seed.cell) < crowKm(w, s.cell, standard.cell)))
+  const group = breakaway(w, l, places, seed)
   const rows = group.flatMap((s) => speaking(ctx, s, l.id))
   if (rows.length < MIN_SPEAKERS || l.speakers - rows.length < MIN_SPEAKERS) return
 
@@ -82,6 +94,8 @@ function split(ctx: SimContext, l: Language, places: Settlement[]): void {
   const moved = new Set(group.map((s) => s.id))
   for (const s of group) s.languageId = d.id
   for (const c of w.civs) if (c.endedTick < 0 && c.languageId === l.id && moved.has(c.capitalId)) c.languageId = d.id
+  // The daughter's places keep the differences they already had among themselves.
+  d.dialects = l.dialects.filter((x) => moved.has(x.settlementId))
   l.dialects = l.dialects.filter((x) => !moved.has(x.settlementId))
   d.speakers = rows.length
   keepStandard(w, d, group)
@@ -91,10 +105,12 @@ function split(ctx: SimContext, l: Language, places: Settlement[]): void {
   const trade = w.tradeRoutes.find((r) => r.closedTick < 0 && ((moved.has(r.from) && r.to === standard.id) || (moved.has(r.to) && r.from === standard.id)))
   const roots = [ctx.signals.hardship.get(seed.id) ?? 0, lastEvent(w, seed.id, ['settlement_founded', 'migration', 'civ_split', 'war_declared', 'occupation'])]
   const others = group.length - 1
+  const here = w.civs.get(seed.civId), there = w.civs.get(standard.civId)
+  const border = here && there && here !== there ? `, a border between ${here.name} and ${there.name} kept most people apart` : ''
   ctx.emit({
     type: 'language_split', importance: rows.length >= 300 ? 3 : 2, title: `${d.name} separates from ${l.name}`,
     description: `The speech of ${seed.name}${others ? ` and ${count(others, 'other settlement')}` : ''} can no longer be followed by ${l.name} speakers in ${standard.name}. ${count(rows.length, 'person', 'people')} now speak ${d.name}.${d.changes.length ? ` In it ${d.changes.slice(0, 2).map(plain).join(', and ')}.` : ''}`,
-    cause: `${seed.name} lies ${km} km from ${standard.name}, ${trade ? 'with little traffic between them' : 'with no trade route between them'}, and its speech had drifted for ${count(apart, 'year')}`,
+    cause: `${seed.name} lies ${km} km from ${standard.name}, ${trade ? 'with little traffic between them' : 'with no trade route between them'}${border}, and its speech had drifted for ${count(apart, 'year')}`,
     causes: roots, cell: seed.cell, settlements: group.map((s) => s.id), civs: group.map((s) => s.civId),
     consequences: [`${count(rows.length, 'person', 'people')} in ${count(group.length, 'settlement')} speak ${d.name}`, `${l.name} keeps ${count(l.speakers - rows.length, 'speaker')}`],
     data: { languageId: d.id, parentId: l.id, speakers: rows.length, distanceKm: km, wordDistance: Math.round(languageDistance(w, l.id, d.id) * 100) },

@@ -1,5 +1,5 @@
 /** Keeps the saved data inside its budget: which snapshots stay, and how old history is condensed. */
-import type { SnapshotInfo, WorldManifest } from '../sim/persist/layout.ts'
+import type { LostHistory, SnapshotInfo, WorldManifest } from '../sim/persist/layout.ts'
 import type { World } from '../sim/types.ts'
 import type { Transaction } from './files.ts'
 import { compactPeople, dropOldEvents, type CompactionCursor } from './history.ts'
@@ -34,23 +34,30 @@ const levelOf = (bytes: number, budget: number): Level => (bytes >= budget * 0.9
  */
 export function retainSnapshots(snapshots: readonly SnapshotInfo[], tick: number, spacing: number): { keep: SnapshotInfo[]; drop: SnapshotInfo[] } {
   const drop = new Set<SnapshotInfo>()
-  const autos = snapshots.filter((s) => s.kind === 'auto').sort((a, b) => a.tick - b.tick)
+  const autos = snapshots.filter((s) => s.kind === 'auto' && !s.past).sort((a, b) => a.tick - b.tick)
   for (let i = 1, last = autos[0]; i < autos.length - 1; i++) {
     const s = autos[i]!, next = autos[i + 1]!
     if (next.tick - last!.tick <= (tick - next.tick) * spacing) drop.add(s)
     else last = s
   }
-  const backups = snapshots.filter((s) => s.kind === 'backup').sort((a, b) => (a.savedAt < b.savedAt ? 1 : -1))
+  // An automatic snapshot of a timeline the world has left is a way back, like a backup.
+  const backups = snapshots.filter((s) => s.kind === 'backup' || (s.kind === 'auto' && s.past)).sort((a, b) => (a.savedAt < b.savedAt ? 1 : -1))
   for (const s of backups.slice(KEEP_BACKUPS)) drop.add(s)
   return { keep: snapshots.filter((s) => !drop.has(s)), drop: [...drop] }
 }
+
+const number = (n: number): string => n.toLocaleString('en')
+/** One sentence on records that are gone for good. */
+export const describeLoss = (x: LostHistory): string =>
+  `${x.kind === 'events' ? 'Events' : 'Records of the dead'} with the numbers ${number(x.from)} to ${number(x.to)} were lost or are incomplete since ${x.foundAt.slice(0, 10)}: ${x.reason}`
 
 const mb = (n: number): string => `${(n / 1048576).toFixed(1)} MB`
 
 export interface StorageTarget { tx: Transaction; dir: string; w: World; manifest: WorldManifest; cursor: CompactionCursor; budget: number }
 /**
  * Condenses what the current level allows and updates the manifest's storage record. Named snapshots, events of
- * importance 2 and above, and people who mattered are never touched. `maxBlocks` bounds the work of one run.
+ * importance 2 and above with the events that led to them, and people who mattered are never touched. `maxBlocks`
+ * bounds the work of one run.
  */
 export function manageStorage(t: StorageTarget, maxBlocks = 60, force?: Level): void {
   const { tx, dir, w, manifest: m, cursor, budget } = t
@@ -58,7 +65,8 @@ export function manageStorage(t: StorageTarget, maxBlocks = 60, force?: Level): 
   const level = force ?? levelOf(tx.totalBytes(), budget)
   const policy = POLICIES[level]
   const notes: string[] = []
-  const history = { tx, dir, events: m.events, people: m.people, cursor, nextEventId: w.history.nextEventId, nextPersonId: w.people.nextId }
+  const history = { tx, dir, events: m.events, people: m.people, cursor, w }
+  const over = (): boolean => tx.totalBytes() > budget
   const ago = (years: number): number => w.tick - years * 4
 
   const { keep, drop } = retainSnapshots(m.snapshots, w.tick, policy.spacing)
@@ -66,19 +74,29 @@ export function manageStorage(t: StorageTarget, maxBlocks = 60, force?: Level): 
   m.snapshots = keep
   dropOldEvents(history, 0, ago(ROUTINE_YEARS), maxBlocks)
   dropOldEvents(history, 1, ago(policy.localYears), maxBlocks)
-  if (Number.isFinite(policy.detailYears)) compactPeople(history, 'shorten', ago(policy.detailYears), maxBlocks)
-  const abandoned = level === 'critical' ? tx.list(`${dir}/archive/`) : []
-  for (const f of abandoned) tx.remove(f)
+  const shortened = !Number.isFinite(policy.detailYears) || compactPeople(history, 'shorten', ago(policy.detailYears), maxBlocks)
+  // First the archives no snapshot can lead back to; the others only when that is not enough.
+  let abandoned = 0
+  const dropArchives = (which: (folder: string) => boolean): void => {
+    for (const f of tx.list(`${dir}/archive/`)) if (which(f.slice(dir.length + 1, f.lastIndexOf('/')))) { tx.remove(f); abandoned++ }
+  }
+  const used = new Set(m.snapshots.map((x) => x.past?.folder))
+  if (level === 'critical') dropArchives((folder) => !used.has(folder))
+  if (level === 'critical' && over() && [...used].some(Boolean)) {
+    dropArchives(() => true)
+    m.snapshots = m.snapshots.map((x) => (x.past ? { ...x, past: { ...x.past, folder: '' } } : x))
+  }
   // Last resort. Without it a world that runs for years would outgrow what can be published at all.
-  if (tx.totalBytes() > budget) compactPeople(history, 'remove', ago(1000), maxBlocks, () => tx.totalBytes() <= budget)
+  if (shortened && over()) compactPeople(history, 'remove', ago(1000), maxBlocks, () => !over())
 
   const bytes = tx.totalBytes()
   if (drop.length) notes.push(`Thinned ${drop.length} older automatic snapshots`)
-  if (abandoned.length) notes.push('Deleted the archived history of abandoned timelines to free space')
+  if (abandoned) notes.push('Deleted the archived history of abandoned timelines to free space')
   if (cursor.droppedEvents > before.events) notes.push(`Condensed ${cursor.droppedEvents - before.events} routine or local events from distant years`)
-  if (cursor.shortenedPeople > before.people) notes.push(`Reduced ${cursor.shortenedPeople - before.people} records of ordinary people who died over ${policy.detailYears} years ago to name, life and family`)
+  if (cursor.shortenedPeople > before.people) notes.push(`Reduced ${cursor.shortenedPeople - before.people} records of ordinary people who died over ${policy.detailYears} years ago to name, life and family, without their traits, skills and memories`)
   if (cursor.removedPeople > before.removed) notes.push(`Removed ${cursor.removedPeople - before.removed} records of ordinary people who died over 1,000 years ago because the data was over budget`)
   if (cursor.removedPeople > 0) notes.push(`${cursor.removedPeople} records of ordinary people have been removed over this world's life`)
+  for (const x of m.lost ?? []) notes.push(describeLoss(x))
   const after = levelOf(bytes, budget)
   if (after !== 'ok') notes.push(`Using ${mb(bytes)} of ${mb(budget)}${after === 'critical' ? '; automatic snapshots are taken less often' : ''}`)
   m.storage = { bytes, budgetBytes: budget, level: after, notes }

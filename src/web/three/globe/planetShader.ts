@@ -245,24 +245,30 @@ export function createRiverMaterial(uniforms: PlanetUniforms): THREE.ShaderMater
 
 const TOWN_VERTEX = /* glsl */ `
 attribute vec4 aSpot, aTown;
-varying vec2 vAt; varying vec3 vDir; varying vec4 vTown; varying float vDim;
+varying vec2 vAt; varying vec3 vDir, vSpot; varying vec4 vTown; varying float vDim;
 ${GLSL_ON_GROUND}
 void main() {
   vec3 n = aSpot.xyz, x = normalize(abs(n.y) < 0.9 ? cross(vec3(0, 1, 0), n) : cross(vec3(1, 0, 0), n)), y = cross(n, x);
   vec3 at = n * (1.0 + textureLod(tForm, n, 0.0).r);
-  float least = 2.2 * pixelAt(-(viewMatrix * vec4(at, 1.0)).z), size = max(aSpot.w, least);
-  vAt = position.xy; vDir = n; vTown = aTown; vDim = min(1.0, pow(aSpot.w / least, 1.5));
+  float least = 2.2 * pixelAt(-(viewMatrix * vec4(at, 1.0)).z), real = aSpot.w * mix(0.38, 1.0, smoothstep(0.06, 0.30, length(cameraPosition) - 1.0)), size = max(real, least);
+  vAt = position.xy; vDir = n; vSpot = n + (x * position.x + y * position.y) * size; vTown = aTown; vDim = min(1.0, pow(real / least, 1.5));
   gl_Position = onGround(at + (x * position.x + y * position.y) * size);
 }`
 /** aTown = electric 0/1, brightness, seed, built-up share seen by day. Premultiplied: lights add, buildings cover. */
 const TOWN_FRAGMENT = /* glsl */ `
-uniform float uTime;
-varying vec2 vAt; varying vec3 vDir; varying vec4 vTown; varying float vDim;
+uniform float uTime; uniform vec3 uSeed; uniform samplerCube tForm;
+varying vec2 vAt; varying vec3 vDir, vSpot; varying vec4 vTown; varying float vDim;
 ${GLSL_NOISE}
 ${GLSL_LIGHT}
 void main() {
   float r = length(vAt);
   if (r >= 1.0) discard;
+  // Nobody builds on the sea: the same shoreline the ground is drawn with ends the town.
+  vec3 spot = normalize(vSpot), turned = TURN * TURN * spot;
+  float shore = texture(tForm, spot).g;
+  shore += (noise(turned * 215.0 + uSeed).x * 0.18 + noise(TURN * turned * 600.0 + uSeed).x * 0.095) * (1.0 - 0.8 * smoothstep(0.12, 0.4, abs(shore)));
+  float ashore = smoothstep(0.0, 0.05, shore);
+  if (ashore <= 0.0) discard;
   float mu = dot(normalize(vDir), uSun), dark = (1.0 - smoothstep(-0.09, 0.05, mu)), turn = vTown.z * 6.2832;
   vec3 at = vec3(vAt, vTown.z * 4.0);
   vec4 big = noise(at * vec3(1.7, 1.7, 7.0));
@@ -279,7 +285,8 @@ void main() {
   } else light = vec3(1.0, 0.36, 0.09) * exp(-4.0 * r) * rim * smoothstep(0.0, 0.5, spark + 0.4 * small + 0.12) * (0.92 + 0.08 * sin(uTime * 3.1 + vTown.z * 40.0));
   float built = vTown.w * smoothstep(0.12, 0.55, town) * (0.50 + 0.35 * smoothstep(-0.2, 0.3, small + spark) + 0.25 * streets) * (1.0 - dark);
   vec3 grey = vec3(0.205, 0.183, 0.158) * (1.0 + 0.6 * small + 0.5 * spark) * (sunlight(mu) * max(mu, 0.0) + skylight(mu) * 2.0);
-  gl_FragColor = vec4((light * vTown.y * dark + grey * built) * vDim, built * vDim);
+  built *= ashore;
+  gl_FragColor = vec4((light * ashore * vTown.y * dark + grey * built) * vDim, built * vDim);
   ${GLSL_OUTPUT}
 }`
 export function createTownMaterial(uniforms: PlanetUniforms): THREE.ShaderMaterial {

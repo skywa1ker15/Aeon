@@ -23,14 +23,14 @@ export function Snapshots() {
         <thead><tr><th>Snapshot</th><th className="gw-num">Year</th><th className="gw-num">People</th><th className="gw-num">Civilizations</th><th>Saved</th><th className="gw-num">Size</th><th><span className="gw-hidden">Replay</span></th></tr></thead>
         <tbody>{list.slice(0, shown).map((s) => (
           <tr key={s.file}>
-            <td data-label="Snapshot"><strong>{s.label || formatYear(s.tick)}</strong><small>{KEPT[s.kind]}</small></td>
+            <td data-label="Snapshot"><strong>{s.label || formatYear(s.tick)}</strong><small>{KEPT[s.kind]}{s.rulesVersion !== undefined && `. Rules version ${s.rulesVersion}`}</small></td>
             <td data-label="Year" className="gw-num">{Math.floor(s.tick / 4).toLocaleString('en')}</td>
             <td data-label="People" className="gw-num">{s.population.toLocaleString('en')}</td>
             <td data-label="Civilizations" className="gw-num">{s.civs.toLocaleString('en')}</td>
             <td data-label="Saved">{formatWhen(s.savedAt)}</td>
             <td data-label="Size" className="gw-num">{formatBytes(s.bytes)}</td>
             <td className="gw-act">{s.file === replaying ? <span className="k-note">Showing now</span> : (
-              <Button disabled={!!task.busy} aria-label={`Replay ${s.label || formatYear(s.tick)}`} onClick={() => void task.run(`Opening ${formatYear(s.tick).toLowerCase()}`, async () => { await openSnapshot(s); if (getState().replayOf?.file !== s.file) throw new Error('The snapshot did not open.'); return `Showing ${formatYear(s.tick).toLowerCase()}.` })}>Replay</Button>
+              <Button disabled={!!task.busy} aria-label={`Replay ${s.label || formatYear(s.tick)}`} onClick={() => void task.run(`Opening ${formatYear(s.tick).toLowerCase()}`, async () => { if (!(await openSnapshot(s))) return ''; if (getState().replayOf?.file !== s.file) throw new Error('The snapshot did not open.'); return `Showing ${formatYear(s.tick).toLowerCase()}.` })}>Replay</Button>
             )}</td>
           </tr>
         ))}</tbody>

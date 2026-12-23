@@ -129,8 +129,8 @@ export function createSurfaceFlora(): SurfaceLayer {
     const add = (name: string, inst: Instances, material: THREE.Material, depth: THREE.Material | null): Instances => {
       const m = new THREE.Mesh(inst.geometry, material)
       m.name = `flora ${name}`; m.frustumCulled = false; m.receiveShadow = true
-      // Paths and fields are painted over the terrain with a depth offset; low plants come after them.
-      if (name.endsWith('plants')) m.renderOrder = AFTER_GROUND
+      // Paths, yards and fields are painted over the terrain with a depth offset; whatever grows there comes after them.
+      m.renderOrder = AFTER_GROUND
       if (depth) { m.castShadow = true; m.customDepthMaterial = depth; disposables.push(depth) }
       group.add(m)
       disposables.push(inst.geometry, material)

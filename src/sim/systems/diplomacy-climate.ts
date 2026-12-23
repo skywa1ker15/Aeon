@@ -6,8 +6,9 @@ import type { Civ, Relation, Settlement, SimContext, War, World } from '../types
 import { cultureDistance } from './culture.ts'
 import { knows } from './exploration.ts'
 import { ideologicalAffinity } from './ideology.ts'
-import { languageDistance } from './language.ts'
+import { languageDistance, speechBarrier } from './language.ts'
 import { religiousAffinity } from './religion.ts'
+import { hasTech } from './technology.ts'
 import { contact, forget, relationOf, rememberBetween, sentence, shift, treatiesBetween, vividness } from './diplomacy-relations.ts'
 import type { RelationMemory } from './diplomacy-relations.ts'
 import { borderKm, pairFacts } from './diplomacy-survey.ts'
@@ -56,7 +57,9 @@ export function pulls(ctx: SimContext, sv: Survey, rel: Relation, f: PairFacts):
   // Being alike makes talk easy, but it never kept neighbours from wanting the same land.
   const apart = cultureDistance(w, a.cultureId, b.cultureId), kinship = 0.45 - apart
   add(kinship * (kinship > 0 ? 18 : 28), -kinship * 5, kinship > 0 ? 'their customs are alike' : 'their customs are foreign to each other')
-  const speech = 0.4 - languageDistance(w, a.languageId, b.languageId)
+  // Envoys talk in the capitals, where people who know the other language count.
+  const seatA = w.settlements.get(a.capitalId), seatB = w.settlements.get(b.capitalId)
+  const speech = 0.4 - (seatA && seatB ? speechBarrier(w, seatA, seatB) : languageDistance(w, a.languageId, b.languageId))
   add(speech * 10, 0, speech > 0 ? 'they understand each other\'s speech' : 'they share no language')
   if (a.religionId && b.religionId) {
     const zeal = Math.max(w.religions.get(a.religionId)?.zeal ?? 0, w.religions.get(b.religionId)?.zeal ?? 0)
@@ -81,6 +84,9 @@ export function pulls(ctx: SimContext, sv: Survey, rel: Relation, f: PairFacts):
   if (need > 0.05 && f.reach > 0.4) add(-10 * need, 45 * need * f.reach * Math.max(0.5, eased), 'hunger drives people onto the land between them')
   const prized = f.ore.filter((o) => o.kind !== 'stone' && o.kind !== 'clay')
   if (prized.length) add(-2, Math.min(16, 5 + prized.length * 3) * eased, `both want the ${prized[0]!.kind.replace('_', ' ')} on their border`)
+
+  // Before letters and envoys a wrong done by strangers has no court but revenge.
+  if (f.reach > 0.3 && !(hasTech(a, 'writing') && hasTech(b, 'writing'))) add(0, 11 * f.reach * Math.max(0.4, eased), 'nobody stands above them to settle a quarrel')
 
   const temper = (ma.cooperation + ma.empathy + mb.cooperation + mb.empathy) / 4 - (ma.aggression + mb.aggression) / 2
   add(temper * 34, -temper * 40, temper > 0 ? 'their leaders prefer talk' : 'their leaders are quick to anger')
@@ -181,7 +187,8 @@ export function borderIncident(ctx: SimContext, sv: Survey, rel: Relation): void
   p.relate(r, p.id[q]!, 'enemy', -40)
   const a = w.civs.must(rel.a).name, b = w.civs.must(rel.b).name
   const reason = `${p.fullName(q)} of ${s.name} and ${p.fullName(r)} of ${t.name} came to blows over ${what}`
-  const eventId = ctx.emit({
+  // Among friends a brawl is a brawl. Where peace is thin already it is the talk of both countries.
+  const eventId = rel.tension < 22 ? 0 : ctx.emit({
     type: 'territory', importance: 1, title: `${a} and ${b} quarrelled at their border`, description: `${reason}. Each side blamed the other.`,
     cause: hungry ? `Food was short in ${s.foodSecurity < t.foodSecurity ? s.name : t.name}, and both peoples used the same ground` : `Both peoples used the same ground along about ${borderKm(w, f)} km of border`,
     causes: plight ? [plight] : [], cell: f.borderCell, people: [p.id[q]!, p.id[r]!], settlements: [s.id, t.id], civs: [rel.a, rel.b],

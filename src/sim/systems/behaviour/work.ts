@@ -45,112 +45,121 @@ const gap = (target: number, count: number): number => clamp((target - count) / 
 
 function bestOccupation(q: Outlook, v: Survey, r: number, current: number, rng: Rng): number {
   const p = q.ctx.w.people
+  const { personality, traits, skills } = p, { target, count } = v
   const c = r * N_PERSONALITY, t = r * N_TRAITS, sk = r * N_SKILLS
   const foodPull = 1.4 * gap(v.foodTarget, v.foodCount), otherPull = 1.4 * gap(v.otherTarget, v.otherCount)
-  const nursing = q.infants[r] > 0 && p.sex[r] === 0
+  const nursing = p.sex[r] === 0 && q.infants[r] > 0
   const calling = GOAL_JOB[p.goal[r]]
   // A first occupation leans toward what the parents do.
   const mother = current ? -1 : p.row(p.mother[r]), father = current ? -1 : p.row(p.father[r])
+  const motherJob = mother >= 0 ? p.occupation[mother] : -1, fatherJob = father >= 0 ? p.occupation[father] : -1
   let best: number = OCC.forager, top = -Infinity
   for (let k = OCC.forager as number; k < N_OCCUPATIONS; k++) {
-    if (v.target[k] <= 0 && k !== current) continue
-    let u = 1.5 * gap(v.target[k], v.count[k]) + (IS_FOOD[k] ? foodPull : otherPull) + 1.2 * (p.skills[sk + JOB_SKILL[k]] / 255)
-      + (LIKE_A_W[k] * (p.personality[c + LIKE_A[k]] - 128) + LIKE_B_W[k] * (p.personality[c + LIKE_B[k]] - 128) + GIFT_W[k] * (p.traits[t + GIFT[k]] - 128)) / 128
+    const wanted = target[k]
+    if (wanted <= 0 && k !== current) continue
+    let u = 1.5 * gap(wanted, count[k]) + (IS_FOOD[k] ? foodPull : otherPull) + 1.2 * (skills[sk + JOB_SKILL[k]] / 255)
+      + (LIKE_A_W[k] * (personality[c + LIKE_A[k]] - 128) + LIKE_B_W[k] * (personality[c + LIKE_B[k]] - 128) + GIFT_W[k] * (traits[t + GIFT[k]] - 128)) / 128
     if (k === calling) u += 0.4
     if (nursing && AWAY[k]) u -= 1
-    if (k === current) u += 0.7 + (0.4 * p.personality[c + PERS.persistence]) / 255 + (p.goal[r] === GOAL.master_craft ? 0.5 : 0)
-    if (mother >= 0 && p.occupation[mother] === k) u += 0.35
-    if (father >= 0 && p.occupation[father] === k) u += 0.35
+    if (k === current) u += 0.7 + (0.4 * personality[c + PERS.persistence]) / 255 + (p.goal[r] === GOAL.master_craft ? 0.5 : 0)
+    if (k === motherJob) u += 0.35
+    if (k === fatherJob) u += 0.35
     u += 0.25 * rng.next()
     if (u > top) { top = u; best = k }
   }
   return best
 }
 
+/** Personal variation of one option: three bits of `u`, up to 0.28. */
+const whim = (u: number, bits: number): number => 0.04 * ((u >>> bits) & 7)
+
 /** Main activity of an adult this season. `u` supplies small personal variation, a few bits per option. */
 export function chooseAction(q: Outlook, v: Survey, r: number, age: number, u: number): number {
   const p = q.ctx.w.people
+  const { needs, personality, skills } = p
   const job = p.occupation[r]
-  const away = q.away.size ? q.away.get(p.id[r]) : undefined
-  if (away) return away === 'sea' ? ACT.sail : ACT.explore
+  if (q.away.size) {
+    const away = q.away.get(p.id[r])
+    if (away) return away === 'sea' ? ACT.sail : ACT.explore
+  }
   if (p.army[r]) {
     const state = q.ctx.w.armies.get(p.army[r])?.state
     return state === 'besieging' || state === 'guerrilla' ? ACT.fight : ACT.train
   }
   if (v.travelling) return ACT.migrate
-  const n = r * N_NEEDS, c = r * N_PERSONALITY
-  const goal = p.goal[r], stress = p.stress[r], health = p.health[r]
-  let best = job === OCC.scholar && p.skills[r * N_SKILLS + SKILL.scholarship] > 140 ? ACT.research : JOB_ACTION[job] || ACT.idle
-  let top = best === ACT.idle ? 0.2 : 1 + (0.25 * p.personality[c + PERS.persistence]) / 255
+  const n = r * N_NEEDS, c = r * N_PERSONALITY, sk = r * N_SKILLS
+  const goal = p.goal[r], stress = p.stress[r], health = p.health[r], danger = v.danger, shortage = v.shortage
+  let best = job === OCC.scholar && skills[sk + SKILL.scholarship] > 140 ? ACT.research : JOB_ACTION[job] || ACT.idle
+  let top = best === ACT.idle ? 0.2 : 1 + (0.25 * personality[c + PERS.persistence]) / 255
   // Fields rest in winter and hungry people drop everything for food.
-  if (job === OCC.farmer && v.growth < 0.25) top = 0.4
+  const fallow = job === OCC.farmer && v.growth < 0.25
+  if (fallow) top = 0.4
   else if (job === OCC.elder) top = 0.7
-  const consider = (action: number, utility: number, bits: number): void => {
-    const x = utility + 0.04 * ((u >>> bits) & 7)
-    if (x > top) { top = x; best = action }
-  }
-  if (job === OCC.farmer && v.growth < 0.25) consider(v.offSeason, 0.9, 0)
-  if (job === OCC.builder && v.s.housing > 0.97 && !v.s.works) consider(ACT.craft, 1.1, 0)
-  if (!IS_FOOD[job] && job !== OCC.ruler && v.shortage > 0.2) consider(JOB_ACTION[v.foodJob], 0.75 + 0.8 * v.shortage + 0.3 * (1 - p.needs[n + NEED.food] / 255), 1)
-  if (health < 0.55 || stress > 0.6 || age > 65) consider(ACT.rest, 1.9 * (1 - health) + 1.2 * Math.max(0, stress - 0.55) + 0.02 * Math.max(0, age - 65), 2)
-  if (v.danger > 0.6 && p.personality[c + PERS.caution] > 150 && p.personality[c + PERS.risk_tolerance] < 128) consider(ACT.flee, 0.6 + 0.7 * v.danger, 3)
-  if (v.waterNeed < 230) consider(ACT.fetch_water, 1.5 * (1 - v.waterNeed / 255) + 0.04 * ((u >>> 25) & 15), 4)
-  if (q.infants[r] > 0) consider(ACT.care, p.sex[r] === 0 ? 1.3 : 0.55 + (0.4 * p.personality[c + PERS.empathy]) / 255, 5)
+  // Options in turn; a later one must be strictly better.
+  let x = 0
+  if (fallow && (x = 0.9 + whim(u, 0)) > top) { top = x; best = v.offSeason }
+  if (job === OCC.builder && v.s.housing > 0.97 && !v.s.works && (x = 1.1 + whim(u, 0)) > top) { top = x; best = ACT.craft }
+  if (!IS_FOOD[job] && job !== OCC.ruler && shortage > 0.2 && (x = 0.75 + 0.8 * shortage + 0.3 * (1 - needs[n + NEED.food] / 255) + whim(u, 1)) > top) { top = x; best = JOB_ACTION[v.foodJob] }
+  if ((health < 0.55 || stress > 0.6 || age > 65) && (x = 1.9 * (1 - health) + 1.2 * Math.max(0, stress - 0.55) + 0.02 * Math.max(0, age - 65) + whim(u, 2)) > top) { top = x; best = ACT.rest }
+  if (danger > 0.6 && personality[c + PERS.caution] > 150 && personality[c + PERS.risk_tolerance] < 128 && (x = 0.6 + 0.7 * danger + whim(u, 3)) > top) { top = x; best = ACT.flee }
+  if (v.waterNeed < 230 && (x = 1.5 * (1 - v.waterNeed / 255) + 0.04 * ((u >>> 25) & 15) + whim(u, 4)) > top) { top = x; best = ACT.fetch_water }
+  if (q.infants[r] > 0 && (x = (p.sex[r] === 0 ? 1.3 : 0.55 + (0.4 * personality[c + PERS.empathy]) / 255) + whim(u, 5)) > top) { top = x; best = ACT.care }
   if (job === OCC.ruler || job === OCC.priest) return best
-  consider(ACT.socialise, 0.35 + 0.9 * (1 - p.needs[n + NEED.belonging] / 255) + (0.35 * p.personality[c + PERS.sociability]) / 255 + 0.15 * v.calm, 6)
-  if (p.spouse[r] === 0 && age >= 16 && age < 50) consider(ACT.court, (goal === GOAL.find_partner ? 0.95 : 0.55) + 0.03 * ((u >>> 20) & 7), 8)
-  if (v.danger > 0.25) consider(ACT.train, 0.35 + v.danger + (goal === GOAL.protect_kin || goal === GOAL.avenge ? 0.5 : 0), 10)
-  if (age >= 45 && p.skills[r * N_SKILLS + JOB_SKILL[job]] > 150) consider(ACT.teach, 0.6 + (0.5 * p.personality[c + PERS.empathy]) / 255, 12)
-  if (job === OCC.elder && q.kids[r] > 0) consider(ACT.care, 0.75, 13)
-  if (goal === GOAL.serve_faith || p.needs[n + NEED.purpose] < 90) consider(ACT.worship, 0.5 + 0.7 * v.axes[AXIS.spirituality] * (1.2 - p.needs[n + NEED.purpose] / 255), 14)
-  if (goal === GOAL.create_art && v.hasArt) consider(ACT.make_art, 0.95, 16)
-  if (goal === GOAL.explore && v.shortage < 0.3) consider(ACT.explore, 0.95, 16)
-  if (goal === GOAL.discover) consider(ACT.study, 0.9, 16)
+  if ((x = 0.35 + 0.9 * (1 - needs[n + NEED.belonging] / 255) + (0.35 * personality[c + PERS.sociability]) / 255 + 0.15 * v.calm + whim(u, 6)) > top) { top = x; best = ACT.socialise }
+  if (age >= 16 && age < 50 && p.spouse[r] === 0 && (x = (goal === GOAL.find_partner ? 0.95 : 0.55) + 0.03 * ((u >>> 20) & 7) + whim(u, 8)) > top) { top = x; best = ACT.court }
+  if (danger > 0.25 && (x = 0.35 + danger + (goal === GOAL.protect_kin || goal === GOAL.avenge ? 0.5 : 0) + whim(u, 10)) > top) { top = x; best = ACT.train }
+  if (age >= 45 && skills[sk + JOB_SKILL[job]] > 150 && (x = 0.6 + (0.5 * personality[c + PERS.empathy]) / 255 + whim(u, 12)) > top) { top = x; best = ACT.teach }
+  if (job === OCC.elder && q.kids[r] > 0 && (x = 0.75 + whim(u, 13)) > top) { top = x; best = ACT.care }
+  const purpose = needs[n + NEED.purpose]
+  if ((goal === GOAL.serve_faith || purpose < 90) && (x = 0.5 + 0.7 * v.axes[AXIS.spirituality] * (1.2 - purpose / 255) + whim(u, 14)) > top) { top = x; best = ACT.worship }
+  if (goal === GOAL.create_art) { if (v.hasArt && 0.95 + whim(u, 16) > top) best = ACT.make_art }
+  else if (goal === GOAL.explore) { if (shortage < 0.3 && 0.95 + whim(u, 16) > top) best = ACT.explore }
+  else if (goal === GOAL.discover) { if (0.9 + whim(u, 16) > top) best = ACT.study }
   return best
 }
 
 /** Yearly output of a body by age: full from 18 to 50, a third at 72. */
 const ageFactor = (age: number): number => (age < 18 ? 0.75 : age < 50 ? 1 : Math.max(0.15, 1 - 0.03 * (age - 50)))
 
-/** Worker-seasons an average adult at average skill delivers is 1. */
-function effort(q: Outlook, r: number, job: number, vigour: number): number {
-  const p = q.ctx.w.people
-  const t = r * N_TRAITS
-  const body = (p.traits[t + TRAIT.strength] + p.traits[t + TRAIT.endurance]) / 2 - 128
-  return vigour * (0.55 + 0.9 * (p.skills[r * N_SKILLS + JOB_SKILL[job]] / 255)) * (1 + (JOB_HEAVY[job] * body) / 350)
-}
+/** Worker-seasons an average adult at average skill delivers is 1. `body` is strength and endurance above average. */
+const effort = (skill: number, heavy: number, body: number, vigour: number): number => vigour * (0.55 + 0.9 * (skill / 255)) * (1 + (heavy * body) / 350)
 
 /** Puts the season's effort into settlement.labor and turns practice into skill. */
 export function work(q: Outlook, v: Survey, r: number, age: number, action: number, rng: Rng): void {
   const { w, tick } = q.ctx
   const p = w.people
-  const job = p.occupation[r]
-  const expecting = p.dueTick[r] >= 0 && p.dueTick[r] - tick <= 1
+  const { traits, skills } = p
+  const job = p.occupation[r], t = r * N_TRAITS, sk = r * N_SKILLS, skill = JOB_SKILL[job], due = p.dueTick[r]
+  const expecting = due >= 0 && due - tick <= 1
   const vigour = 1.2 * (0.25 + 0.75 * p.health[r]) * ageFactor(age) * (1 - 0.35 * p.stress[r]) * (0.55 + (0.45 * p.needs[r * N_NEEDS + NEED.food]) / 255) * (expecting ? 0.7 : 1)
+  const body = (traits[t + TRAIT.strength] + traits[t + TRAIT.endurance]) / 2 - 128
   const labor = v.s.labor
   const side = ACTION_JOB[action]
-  const own = action === JOB_ACTION[job] || side === job
-  if (own) labor[job] += effort(q, r, job, vigour)
-  else {
-    labor[job] += effort(q, r, job, vigour) * ACTION_KEEP[action]
-    if (side) labor[side] += effort(q, r, side, vigour) * 0.6
+  const main = effort(skills[sk + skill], JOB_HEAVY[job], body, vigour)
+  if (side === job || action === JOB_ACTION[job]) {
+    labor[job] += main
+    practise(q, r, skill, 1, rng)
+    return
   }
-  practise(q, r, JOB_SKILL[own || !side ? job : side], own ? 1 : side ? 0.7 : 0.35, rng)
+  labor[job] += main * ACTION_KEEP[action]
+  if (side) {
+    labor[side] += effort(skills[sk + JOB_SKILL[side]], JOB_HEAVY[side], body, vigour) * 0.6
+    practise(q, r, JOB_SKILL[side], 0.7, rng)
+  } else practise(q, r, skill, 0.35, rng)
 }
 
 /** Learning by doing toward a ceiling set by cognition and persistence; unused skills fade slowly. */
 export function practise(q: Outlook, r: number, skill: number, share: number, rng: Rng): void {
-  const p = q.ctx.w.people
-  const cognition = p.traits[r * N_TRAITS + TRAIT.cognition], persistence = p.personality[r * N_PERSONALITY + PERS.persistence]
+  const { traits, personality, skills } = q.ctx.w.people
+  const cognition = traits[r * N_TRAITS + TRAIT.cognition], persistence = personality[r * N_PERSONALITY + PERS.persistence]
   const ceiling = Math.min(255, 118 + 0.27 * (cognition + persistence))
-  const at = r * N_SKILLS + skill
-  const have = p.skills[at]
+  const base = r * N_SKILLS, have = skills[base + skill]
   if (have < ceiling) {
     const gain = 2.4 * share * (0.45 + cognition / 465) * (0.6 + persistence / 320) * (1 - have / ceiling)
-    p.skills[at] = Math.min(255, have + Math.floor(gain + rng.next()))
+    skills[base + skill] = Math.min(255, have + Math.floor(gain + rng.next()))
   }
   const idle = rng.u32() & 63
-  if (idle < N_SKILLS && idle !== skill && p.skills[r * N_SKILLS + idle] > 40) p.skills[r * N_SKILLS + idle]--
+  if (idle < N_SKILLS && idle !== skill && skills[base + idle] > 40) skills[base + idle]--
 }
 
 /** Children play, study and help with whatever feeds the settlement. */

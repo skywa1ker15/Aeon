@@ -4,8 +4,10 @@ import { hashArray } from './globe/overlayShared.ts'
 import { SETTLEMENT_KINDS } from '../../sim/constants.ts'
 import { eachNeighbor, nearestCell } from '../../sim/core/grid.ts'
 import type { World } from '../../sim/types.ts'
+import { hearWeather } from '../audio/bridge.ts'
 import { actions, getState, setState } from '../state/store.ts'
 import type { AppState, Selection } from '../state/store.ts'
+import { armiesAt, armySignature } from './surface/armyCamp.ts'
 import { DIVE_ALTITUDE, ease, GlobeRig, MAX_ALTITUDE, RISE_DISTANCE, sphereHit, SurfaceRig } from './camera.ts'
 import { Film, TONE_MAPPING } from './post.ts'
 import type { Place, Quality, ViewContext } from './types.ts'
@@ -103,6 +105,8 @@ export class WorldView {
   private wish: { cell: number; level: 'globe' | 'surface' } | null = null
   private followed: Selection | null = null
   private followCell = -1
+  /** The visitor has moved the camera away from whom they follow. It stays there until they go back. */
+  private loose = false
 
   /** Hours at lon 0. */
   private universal = 10
@@ -156,6 +160,7 @@ export class WorldView {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    hearWeather(null)
     this.epoch++
     cancelAnimationFrame(this.request)
     this.off.abort()
@@ -238,7 +243,7 @@ export class WorldView {
     // Moonlight needs little help, an overcast night much.
     const sky = stage.scene.userData['sky'] as { light: THREE.Color; lightDir: THREE.Vector3 } | undefined
     const moon = sky ? smooth(sky.light.g * Math.max(0, sky.lightDir.y), 0, 0.2) : 0
-    return base * (1 + (1.2 - 0.85 * moon) * night) * (1 + 0.3 * gloom)
+    return base * (1 + (0.6 - 0.4 * moon) * night) * (1 + 0.3 * gloom)
   }
   private report(gap: number, now: number): void {
     const s = this.stats, i = this.renderer.info
@@ -347,10 +352,15 @@ export class WorldView {
     this.universal = universalHour(state.hour, world.planet.grid.lon[this.cell]!)
     this.hourWritten = state.hour
     this.orbit.jump(dir, this.farAltitude() * 1.35)
-    this.level = c.level === 'surface' && known ? 'surface' : 'globe'
+    this.enter(c.level === 'surface' && known ? 'surface' : 'globe')
     this.queueLevel(this.level, this.cell)
     if (this.level === 'surface') this.transit = { from: 'globe', to: 'surface', cell: this.cell, phase: 'hold', t: 0, seconds: 1.6, settled: 0 }
     else if (state.reducedMotion) this.orbit.jump(dir, this.farAltitude())
+  }
+  /** The sound follows the weather that is drawn, as long as there is any. */
+  private enter(level: 'globe' | 'surface'): void {
+    this.level = level
+    hearWeather(level === 'surface' ? this.surface.ctx.weather : null)
   }
   private cellDir(cell: number, out: THREE.Vector3): THREE.Vector3 { return out.fromArray(this.world!.planet.grid.pos, cell * 3).normalize() }
   /** Shows the whole planet with room around it, also on a narrow screen. */
@@ -390,7 +400,7 @@ export class WorldView {
     const settlementId = this.settlementOn(world, cell)
     const field = createTerrainField(world, cell)
     let layout = null
-    if (settlementId > 0) try { layout = layoutSettlement(world, settlementId, field) } catch (e) { console.error('[view] settlementLayout', e) }
+    if (settlementId > 0 || armiesAt(world, cell).length > 0) try { layout = layoutSettlement(world, settlementId, field) } catch (e) { console.error('[view] settlementLayout', e) }
     const moved = this.place?.cell !== cell
     this.place = { world, cell, settlementId, field, layout }
     this.placeKey = key
@@ -406,7 +416,7 @@ export class WorldView {
   /** Changes when something you would see on the ground changed. Weather and snow travel through the context instead. */
   private placeSignature(world: World, cell: number): number {
     const p = world.planet, id = this.settlementOn(world, cell), s = world.settlements.get(id)
-    let h = hashArray([cell, id, Math.round(p.seaLevel * 2), s ? Math.round(Math.log2(1 + s.population) * 4) : 0, s ? SETTLEMENT_KINDS.indexOf(s.kind) : -1, s?.cultureId ?? 0, s?.besiegedBy ?? 0])
+    let h = hashArray([cell, id, Math.round(p.seaLevel * 2), s ? Math.round(Math.log2(1 + s.population) * 4) : 0, s ? SETTLEMENT_KINDS.indexOf(s.kind) : -1, s?.cultureId ?? 0, s?.besiegedBy ?? 0, armySignature(world, cell)])
     const add = (c: number): void => { h = hashArray([p.elevation[c]!, p.water[c]!, p.biome[c]!, Math.round(p.forest[c]! * 10), Math.round(p.farmed[c]! * 14), Math.round(Math.log2(1 + p.river[c]!) * 2)], h) }
     add(cell)
     eachNeighbor(p.grid, cell, add)
@@ -457,7 +467,7 @@ export class WorldView {
     x.settled = 0
     this.cell = x.cell
     if (this.level === 'surface' && x.to === 'globe') this.leftSurfaceAt = performance.now()
-    this.level = x.to
+    this.enter(x.to)
     this.queueLevel(x.to, x.cell)
     if (x.to === 'globe') this.orbit.jump(this.cellDir(x.cell, dir), CLOUD.orbitAltitude, this.local.yaw)
     this.writeCamera(performance.now(), true)
@@ -496,14 +506,16 @@ export class WorldView {
       if (f.cell >= 0 && f.cell < world.planet.grid.count) this.goTo(f.cell, f.level)
     }
     const at = this.followTarget(state)
+    if (f) this.loose = f.cell !== at
     if (state.follow !== this.followed) {
       const fresh = state.follow !== null && (state.follow.kind !== this.followed?.kind || state.follow.id !== this.followed.id)
       this.followed = state.follow
       this.followCell = at
+      if (fresh && !f) this.loose = false
       if (fresh && at >= 0 && !f) this.goTo(at, this.level === 'surface' || state.follow!.kind === 'person' ? 'surface' : 'globe')
     } else if (at >= 0 && at !== this.followCell) {
       this.followCell = at
-      this.goTo(at, this.transit?.to ?? this.level)
+      if (!this.loose) this.goTo(at, this.transit?.to ?? this.level)
     }
     if (this.level !== 'surface' || this.transit) return
     // The same ground can change under the reader: new houses, felled forest, a rising sea.
@@ -515,7 +527,7 @@ export class WorldView {
   }
   /** Moves the view to a cell at the wanted scale. */
   private goTo(cell: number, level: 'globe' | 'surface'): void {
-    // A drag still gliding must neither fight the flight nor cancel what is followed.
+    // A drag still gliding must neither fight the flight nor part the camera from whom it follows.
     this.input.stopGlide()
     if (this.transit || level !== this.level || (level === 'surface' && cell !== this.cell)) { this.begin(level, cell); return }
     if (level === 'surface') {
@@ -534,7 +546,13 @@ export class WorldView {
     const f = state.follow, w = state.world!
     if (!f) return -1
     let id = 0
-    if (f.kind === 'person') { const row = w.people.row(f.id); if (row >= 0 && w.people.isAlive(f.id)) id = w.people.settlement[row]! }
+    if (f.kind === 'person') {
+      const row = w.people.row(f.id)
+      if (row >= 0 && w.people.isAlive(f.id)) id = w.people.settlement[row]!
+      // A soldier is with the army, not at home.
+      const army = row >= 0 && id > 0 ? w.armies.get(w.people.army[row]!) : undefined
+      if (army) return army.cell
+    }
     else if (f.kind === 'settlement') id = f.id
     else if (f.kind === 'civ') id = w.civs.get(f.id)?.capitalId ?? 0
     const s = w.settlements.get(id)
@@ -558,14 +576,14 @@ export class WorldView {
 
   private moveCamera(dt: number, state: AppState): void {
     const { input, orbit, local } = this, free = this.transit === null || this.transit.phase === 'in'
-    if (state.follow && free && input.pan.lengthSq() > 9 && !local.street) actions.follow(null)
+    if (state.follow && free && input.pan.lengthSq() > 9 && !local.street) this.loose = true
     if (this.level === 'globe') {
       if (this.drifting(state)) orbit.drift((dt * this.pace(state) * Math.PI * 2) / DAY_SECONDS)
       orbit.update(dt, free ? input : null, this.size.height)
       if (!this.transit && orbit.goalAltitude < DIVE_ALTITUDE && !orbit.flying) this.begin('surface', this.diveCell())
       return
     }
-    if (free && !local.street && !local.flying && this.followedPerson(state)) local.track(point.x, point.z)
+    if (free && !this.loose && !local.street && !local.flying && this.followedPerson(state)) local.track(point.x, point.z)
     if (!state.reducedMotion && !this.transit && performance.now() - input.lastActive > IDLE_SURFACE * 1000 && !local.flying && !local.street) local.orbit(dt * 0.012)
     local.update(dt, free ? input : null, this.size.height)
     if (this.transit) return
@@ -576,15 +594,16 @@ export class WorldView {
       if (next >= 0) this.begin('surface', next)
     }
   }
-  /** Where a dive lands: the nearest inhabited place within about two cells of the view, else the cell itself. */
+  /** Where a dive lands: the nearest inhabited place or army within about two cells of the view, else the cell itself. */
   private diveCell(): number {
     const w = this.world!, g = w.planet.grid, f = this.orbit.focus, reach = Math.cos(2.3 * Math.sqrt((4 * Math.PI) / g.count))
     let best = -1, bd = reach
-    for (const s of w.settlements.all()) {
-      if (s.endedTick >= 0) continue
-      const d = g.pos[s.cell * 3]! * f.x + g.pos[s.cell * 3 + 1]! * f.y + g.pos[s.cell * 3 + 2]! * f.z
-      if (d > bd) { bd = d; best = s.cell }
+    const near = (cell: number): void => {
+      const d = g.pos[cell * 3]! * f.x + g.pos[cell * 3 + 1]! * f.y + g.pos[cell * 3 + 2]! * f.z
+      if (d > bd) { bd = d; best = cell }
     }
+    for (const s of w.settlements.all()) if (s.endedTick < 0) near(s.cell)
+    for (const a of w.armies.all()) near(a.cell)
     return best >= 0 ? best : nearestCell(g, f.x, f.y, f.z, this.cell)
   }
   private neighbourToward(eastward: number, northward: number): number {

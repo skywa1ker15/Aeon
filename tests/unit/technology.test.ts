@@ -6,7 +6,7 @@ import { createContext, recount } from '../../src/sim/engine.ts'
 import type { Settlement, World } from '../../src/sim/types.ts'
 import { discoveryRate, pressures, survey } from '../../src/sim/systems/techrules.ts'
 import type { Search } from '../../src/sim/systems/techrules.ts'
-import { schooling } from '../../src/sim/systems/techlearn.ts'
+import { idleSkills, schooling } from '../../src/sim/systems/techlearn.ts'
 import { grantTech, hasTech, literacyOf, refreshMods, removeTech, TECH_DEFS, techCount, technologySystem, techName } from '../../src/sim/systems/technology.ts'
 import { bareWorld } from '../helpers.ts'
 
@@ -179,6 +179,15 @@ describe('knowledge', () => {
     const again = grantTech(createContext(w), w.settlements.get(2)!, 'pottery', 'A clay-lined pit was fired by chance')
     expect(w.history.pending.find((e) => e.id === again)!.title).toContain('rediscovered')
     expect(w.tech.first[TECH_INDEX.pottery]!.inventorId).toBe(0)
+  })
+  it('of large societies falls out of use when few people are left, while simple skills stay', () => {
+    const known = new Uint32Array(TECH_WORDS), all: Tech[] = ['pottery', 'agriculture', 'granaries', 'printing', 'steam_engine', 'writing']
+    for (const t of all) bitSet(known, TECH_INDEX[t])
+    const years = (t: Tech, society: number): number => { const rng = createContext(bareWorld({ techs: BASICS })).rng('idle'); let n = 0; for (let i = 0; i < 400; i++) { const idle = idleSkills(known, society, rng); if (idle && bitHas(idle, TECH_INDEX[t])) n++ } return n / 400 }
+    expect(idleSkills(known, 5000, createContext(bareWorld({ techs: BASICS })).rng('idle'))).toBeNull()
+    for (const t of ['pottery', 'agriculture', 'granaries', 'writing'] as const) expect(years(t, 120), t).toBe(0)
+    expect(years('steam_engine', 120)).toBeGreaterThan(years('printing', 120))
+    expect(years('printing', 120)).toBeGreaterThan(0.5)
   })
   it('survives in writing and can be brought back by a reader', () => {
     const w = calm(bareWorld({ techs: [...BASICS, 'tally_marks', 'cave_art', 'agriculture', 'writing', 'calendar'] })), p = w.people, s = w.settlements.get(1)!

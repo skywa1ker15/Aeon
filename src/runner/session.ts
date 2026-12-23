@@ -3,18 +3,23 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { ENGINE_VERSION, SCHEMA_VERSION, TICKS_PER_YEAR } from '../sim/constants.ts'
 import { emitEvent } from '../sim/history/log.ts'
-import type { RunRecord, SnapshotInfo, WorldIndex, WorldManifest } from '../sim/persist/layout.ts'
+import type { AbandonedPast, LostHistory, RunRecord, SnapshotInfo, WorldIndex, WorldManifest } from '../sim/persist/layout.ts'
 import type { GodCommand, HistoricalEvent, Intervention, World } from '../sim/types.ts'
 import type { Engine } from './engine.ts'
 import { pack, packJson, plainJson, prettyJson, sha256, Transaction, unpack, writeDurable } from './files.ts'
 import {
-  appendInterventions, mergeIntoBlocks, NO_COMPACTION, readHighlights, thinHighlights, trimHistory, updateConsequences, writeHighlights, type CompactionCursor,
+  appendInterventions, blockOf, blockPath, blockSpan, contradictedFrom, cutHistory, dropBlock, joined, mergeIntoBlocks, NO_COMPACTION, readArchive, readHighlights, rebuildHighlights, thinHighlights, updateConsequences,
+  writeArchive, writeBlock, writeHighlights, type BlockKind, type CompactionCursor, type Past,
 } from './history.ts'
 import { DEFAULT_BUDGET, manageStorage, type Level } from './storage.ts'
 
 export const CYCLE_MS = 3 * 3600_000
 const RUNS_KEPT = 400
+/** Damaged world states kept per world. Damaged history is never thinned: no other copy of it exists here. */
 const QUARANTINE_KEPT = 5
+/** Snapshots searched for the events of a lost block. */
+const WITNESSES = 6
+const EARLIER = ' (earlier timeline)'
 
 /** The request itself is at fault: repeating it cannot help. The CLI exits with status 2. */
 export class RefusedError extends Error {}
@@ -30,9 +35,25 @@ export interface Session {
   /** Repairs and oddities met on the way. They end up in the run record. */
   problems: string[]
   recovered: boolean
+  /** Worlds opened so far, for the repair of their files. */
+  open: Map<string, OpenWorld>
+  /** True for checks: they report damage and leave every file as it is. */
+  readOnly?: boolean
+  /** True when the simulation could not get past some season and the world was left standing before it. */
+  stuck?: boolean
+  /** Number of the submission being applied; the same when it is sent again. */
+  request?: string
 }
 /** Bookkeeping that only the runner needs; kept in worlds/<id>/runner.json. */
-interface RunnerState { schema: 1; restores: { at: string; tick: number }[]; compaction: CompactionCursor }
+interface RunnerState {
+  schema: 1
+  /** Returns to a snapshot made before snapshots recorded their own `past`. */
+  restores: { at: string; tick: number }[]
+  compaction: CompactionCursor
+  /** Second copy of what only the manifest knows, for the day it has to be rebuilt. */
+  spare?: { pasts: Record<string, AbandonedPast>; lost: LostHistory[] }
+}
+const newState = (): RunnerState => ({ schema: 1, restores: [], compaction: { ...NO_COMPACTION } })
 
 export interface OpenWorld {
   id: string
@@ -40,6 +61,8 @@ export interface OpenWorld {
   w: World
   manifest: WorldManifest
   state: RunnerState
+  /** The saved run log, newest last. */
+  runs: RunRecord[]
   /** The verified file this world came from. It becomes `previous` when the world is saved. */
   source: { bytes: Buffer; tick: number } | null
   /** Saved events that may still gain consequences, with the number they had when last written. */
@@ -70,7 +93,8 @@ export const parse = <T>(bytes: Buffer | null): T | null => {
 }
 
 // ───────────────────────── index
-export function readIndex(tx: Transaction, problems: string[]): WorldIndex {
+/** With a session, a damaged index is also kept for inspection and the run counts as a recovery. */
+export function readIndex(tx: Transaction, problems: string[], s?: Session): WorldIndex {
   const bytes = tx.read('index.json')
   const index = parse<WorldIndex>(bytes)
   if (index?.schema === 1 && Array.isArray(index.worlds)) return index
@@ -78,7 +102,9 @@ export function readIndex(tx: Transaction, problems: string[]): WorldIndex {
   if (!bytes && tx.list('worlds/').length === 0) return { schema: 1, active: '', worlds: [] }
   if (manifests.length === 0) throw new Error(`index.json is ${bytes ? 'unreadable' : 'missing'} and no world manifest is left to rebuild it from`)
   manifests.sort((a, b) => (a.lastSuccessAt < b.lastSuccessAt ? 1 : -1))
-  problems.push(`index.json was ${bytes ? 'unreadable' : 'missing'} and has been rebuilt from ${manifests.length} world manifest(s)`)
+  if (s) s.recovered = true
+  const kept = s && bytes ? keptAs(quarantine(s, 'index', 'index.json', bytes)) : ''
+  problems.push(`index.json was ${bytes ? 'unreadable' : 'missing'}${kept} and has been rebuilt from ${manifests.length} world manifest(s). ${manifests.length > 1 ? 'Which world was active and which were archived is not known: the one saved last is active, and none is archived' : 'Its world is active'}`)
   return {
     schema: 1, active: manifests[0]!.worldId,
     worlds: manifests.map((m) => ({ id: m.worldId, name: m.name, seed: m.seed, tick: m.tick, population: m.population, updatedAt: m.lastSuccessAt, archived: false })),
@@ -98,16 +124,87 @@ export function newWorldId(s: Session, name: string, seed: string): string {
 }
 
 // ───────────────────────── opening
-const onTimeline = (state: RunnerState, s: SnapshotInfo): boolean => state.restores.every((r) => r.at < s.savedAt || s.tick <= r.tick)
+const onTimeline = (state: RunnerState, s: SnapshotInfo): boolean => !s.past && state.restores.every((r) => r.at < s.savedAt || s.tick <= r.tick)
 
 /** Keeps a damaged file for inspection. Written at once: even a run that fails afterwards must not lose the evidence. */
 function quarantine(s: Session, id: string, file: string, bytes: Buffer): string {
   const rel = `quarantine/${id}/${sha256(bytes).slice(0, 12)}-${path.basename(file)}`
+  if (s.readOnly) return ''
   if (!s.tx.exists(rel)) writeDurable(path.join(s.tx.root, rel), bytes)
   const all = s.tx.list(`quarantine/${id}/`)
   const age = (f: string): number => fs.statSync(path.join(s.tx.root, f), { throwIfNoEntry: false })?.mtimeMs ?? 0
-  for (const old of all.filter((f) => f !== rel).sort((a, b) => age(b) - age(a)).slice(QUARANTINE_KEPT - 1)) s.tx.remove(old)
+  for (const old of all.filter((f) => f !== rel && f.endsWith('.aeon.gz')).sort((a, b) => age(b) - age(a)).slice(QUARANTINE_KEPT - 1)) s.tx.remove(old)
   return rel
+}
+
+const keptAs = (rel: string): string => (rel ? ` (kept as ${rel})` : '')
+
+/** Reads one of the runner's own files. Null when there is none to read; that is reported when the file should be there, and a damaged one is kept. */
+function readOwn<T>(s: Session, m: WorldManifest, file: string, valid: (x: T) => boolean, effect: string): T | null {
+  const bytes = s.tx.read(`${worldDir(m.worldId)}/${file}`)
+  const data = parse<T>(bytes)
+  if (data !== null && typeof data === 'object' && valid(data)) return data
+  // Every successful run writes these files.
+  if (bytes || m.sequence > 0) {
+    s.recovered = true
+    s.problems.push(`${file} of ${m.worldId} is ${bytes ? `unreadable${keptAs(quarantine(s, m.worldId, file, bytes))}` : 'missing'}. ${effect}`)
+  }
+  return null
+}
+
+/** Events of a lost block that other files still hold, latest version first in rank: snapshots taken in or right after its time, the highlights, and the world itself. */
+function stillKnown(s: Session, o: OpenWorld, from: number, to: number): HistoricalEvent[] {
+  const known = new Map<number, HistoricalEvent>()
+  const note = (list: readonly HistoricalEvent[]): void => { for (const e of list) if (e.id >= from && e.id <= to) known.set(e.id, e) }
+  const later = o.manifest.snapshots.filter((x) => onTimeline(o.state, x)).map((x) => ({ ...x, end: endOf(s, o, x) ?? 0 })).filter((x) => x.end > from).sort((a, b) => a.end - b.end)
+  const last = later.findIndex((x) => x.end > to)
+  for (const x of later.slice(0, last < 0 ? later.length : last + 1).slice(-WITNESSES)) {
+    const found = tryState(s, `${o.dir}/${x.file}`, x.sha256)
+    if (typeof found !== 'string') note(found.w.history.recent)
+  }
+  note(readHighlights(s.tx, o.dir))
+  note(o.w.history.recent)
+  return [...known.values()].sort((a, b) => a.id - b.id)
+}
+
+/** Notes for good that the file of a block is gone, and puts in its place the events that other files still hold. */
+function loseBlock(s: Session, o: OpenWorld, kind: BlockKind, block: number, reason: string, kept = ''): HistoricalEvent[] {
+  const { manifest: m } = o
+  const [from, end] = blockSpan(kind, block)
+  const to = Math.min(end, (kind === 'events' ? m.events.nextId : o.w.people.nextId) - 1)
+  const known = kind === 'events' ? stillKnown(s, o, from, to) : []
+  if (known.length > 0) {
+    writeBlock(s.tx, o.dir, kind, block, known)
+    writeHighlights(s.tx, o.dir, thinHighlights(joined(known.filter((e) => e.importance >= 3), readHighlights(s.tx, o.dir))))
+  } else dropBlock(m[kind].blocks, block)
+  ;(m.lost ??= []).push({ kind, from, to, foundAt: s.now.toISOString(), reason: `the file ${kind}/${block}.json.gz ${reason}` })
+  s.recovered = true
+  const what = kind === 'events' ? `events ${count(from)} to ${count(to)}` : `the records of the dead among people ${count(from)} to ${count(to)}`
+  s.problems.push(`The file ${kind}/${block}.json.gz with ${what} ${reason}${kept}. ${known.length > 0 ? `${count(known.length)} of them were put back from other files. Whatever else it held is lost` : 'What it held is lost'}`)
+  return known
+}
+
+/** Takes care of a history file that cannot be read: its bytes are kept, the loss is recorded, and what other files know takes its place. */
+export function setAside(s: Session, rel: string, bytes: Buffer, reason: string): unknown[] {
+  const [, id = '', file = ''] = /^worlds\/([^/]+)\/(.+)$/.exec(rel) ?? []
+  const o = s.open.get(id)
+  if (!o) throw new Error(`${rel} cannot be read (${reason})`)
+  const kept = keptAs(quarantine(s, id, file.replaceAll('/', '-'), bytes))
+  s.tx.remove(rel)
+  s.recovered = true
+  const [, kind, block] = /^(events|people)\/(\d+)\.json\.gz$/.exec(file) ?? []
+  if (block !== undefined) return loseBlock(s, o, kind as BlockKind, Number(block), `is damaged: ${reason}`, kept)
+  if (file === 'highlights.json.gz') {
+    remakeHighlights(s, o, `is damaged: ${reason}${kept}`)
+    return readHighlights(s.tx, o.dir)
+  }
+  s.problems.push(`${file} is damaged: ${reason}${kept}. What it held of an abandoned timeline is lost`)
+  return []
+}
+function remakeHighlights(s: Session, o: OpenWorld, reason: string): void {
+  s.recovered = true
+  const n = rebuildHighlights(s.tx, o.dir, o.manifest.events.blocks)
+  s.problems.push(`The list of major events ${reason}. It was put together again from the event files and has ${count(n)} entries`)
 }
 
 /** Reads a saved world, checking the checksum when one is known. Returns the reason instead when it is not usable. */
@@ -123,24 +220,41 @@ function rebuildManifest(s: Session, id: string, seen: string): WorldManifest {
   const dir = worldDir(id)
   for (const file of ['current.aeon.gz', 'previous.aeon.gz']) {
     const found = tryState(s, `${dir}/${file}`, null)
-    if (typeof found === 'string') continue
+    if (typeof found === 'string') {
+      const bytes = s.tx.read(`${dir}/${file}`)
+      s.problems.push(`${file} of ${id} ${found}${bytes ? keptAs(quarantine(s, id, file, bytes)) : ''}`)
+      continue
+    }
     const m = newManifest(found.w, s.now)
+    /** Without the old manifest, a snapshot from a timeline the world has left shows only by remembering other events than the files hold. */
+    const clashOf = (w: World): AbandonedPast | undefined => {
+      let from: number | null = null
+      try { from = contradictedFrom(s.tx, dir, m.events.blocks, w) } catch { /* a damaged file is dealt with once the world is open */ }
+      return from === null ? undefined : { folder: '', fromEventId: from }
+    }
     m.current = { file, bytes: found.bytes.length, sha256: sha256(found.bytes) }
     m.tick = found.w.tick
     m.population = found.w.people.count
+    const spare = parse<RunnerState>(s.tx.read(`${dir}/runner.json`))?.spare
+    if (spare?.lost?.length) m.lost = spare.lost
     for (const kind of ['events', 'people'] as const) {
-      m[kind].blocks = s.tx.list(`${dir}/${kind}/`).map((f) => Number(path.basename(f, '.json.gz'))).filter(Number.isInteger).sort((a, b) => a - b)
+      const blocks = m[kind].blocks = s.tx.list(`${dir}/${kind}/`).map((f) => Number(path.basename(f, '.json.gz'))).filter(Number.isInteger).sort((a, b) => a - b)
+      const gaps = Array.from({ length: blocks.at(-1) ?? 0 }, (_, b) => b).filter((b) => !blocks.includes(b))
+      if (gaps.length > 0) s.problems.push(`There is no file for block ${gaps.slice(0, 20).join(', ')}${gaps.length > 20 ? ' and others' : ''} of the ${kind}. Without the old manifest it is not known whether they were condensed away or are lost`)
     }
     for (const f of s.tx.list(`${dir}/snapshots/`)) {
       const snap = tryState(s, f, null)
       if (typeof snap === 'string') continue
       const [, kind = 'auto'] = /^(auto|named|backup)-/.exec(path.basename(f)) ?? []
+      const name = f.slice(dir.length + 1)
+      const past = spare?.pasts?.[name] ?? clashOf(snap.w)
       m.snapshots.push({
-        file: f.slice(dir.length + 1), tick: snap.w.tick, bytes: snap.bytes.length, sha256: sha256(snap.bytes), kind: kind as SnapshotInfo['kind'], label: `Year ${count(yearOf(snap.w.tick))} (recovered)`,
+        file: name, tick: snap.w.tick, bytes: snap.bytes.length, sha256: sha256(snap.bytes), kind: kind as SnapshotInfo['kind'], label: `Year ${count(yearOf(snap.w.tick))} (recovered)`,
         population: snap.w.people.count, civs: livingCivs(snap.w), savedAt: fs.statSync(path.join(s.tx.root, f)).mtime.toISOString(),
+        nextEventId: snap.w.history.nextEventId, ...(past && { past }),
       })
     }
-    const good = (parse<RunRecord[]>(s.tx.read(`${dir}/runs.json`)) ?? []).filter((r) => r.status !== 'failed')
+    const good = (readRuns(s.tx, dir) ?? []).filter((r) => r.status !== 'failed')
     m.sequence = good.length
     m.clockAt = m.lastSuccessAt = good.at(-1)?.finishedAt ?? s.now.toISOString()
     s.problems.push(`The manifest of ${id} was ${seen} and has been rebuilt from its files`)
@@ -157,7 +271,7 @@ export function readManifest(s: Session, id: string): WorldManifest {
     return m
   }
   s.recovered = true
-  return rebuildManifest(s, id, bytes ? 'unreadable' : 'missing')
+  return rebuildManifest(s, id, bytes ? `unreadable${keptAs(quarantine(s, id, 'manifest.json', bytes))}` : 'missing')
 }
 
 /** Loads a world from the newest file that is intact: current, then previous, then snapshots. Damage is recorded, never hidden. */
@@ -165,8 +279,11 @@ export function openWorld(s: Session, id: string): OpenWorld {
   indexEntry(s, id)
   const dir = worldDir(id)
   const manifest = readManifest(s, id)
-  const state = parse<RunnerState>(s.tx.read(`${dir}/runner.json`)) ?? { schema: 1, restores: [], compaction: { ...NO_COMPACTION } }
-  const candidates = [{ ...manifest.current, what: 'The current state' }]
+  const state = readOwn<RunnerState>(s, manifest, 'runner.json', (x) => Array.isArray(x.restores) && typeof x.compaction === 'object', 'The count of condensed records starts again from zero') ?? newState()
+  const runs = readOwn<RunRecord[]>(s, manifest, 'runs.json', Array.isArray, 'The log of earlier runs is lost and a new one begins') ?? []
+  // A manifest that had to be rebuilt from the previous state leaves later events in the files.
+  const older = manifest.current.file !== 'current.aeon.gz'
+  const candidates = [{ ...manifest.current, what: older ? 'The previous state' : 'The current state' }]
   if (manifest.previous) candidates.push({ ...manifest.previous, what: 'The previous state' })
   for (const x of manifest.snapshots.filter((x) => x.tick <= manifest.tick && onTimeline(state, x)).sort((a, b) => b.tick - a.tick || (a.savedAt < b.savedAt ? 1 : -1))) candidates.push({ ...x, what: `Snapshot "${x.label}"` })
 
@@ -178,13 +295,18 @@ export function openWorld(s: Session, id: string): OpenWorld {
       faults.push(`${c.what} (${c.file}) ${found}${bytes ? `; the damaged file is kept as ${quarantine(s, id, c.file, bytes)}` : ''}`)
       continue
     }
-    const o: OpenWorld = { id, dir, w: found.w, manifest, state, source: { bytes: found.bytes, tick: found.w.tick }, watched: [], packed: null }
-    if (faults.length > 0) {
+    const o: OpenWorld = { id, dir, w: found.w, manifest, state, runs, source: { bytes: found.bytes, tick: found.w.tick }, watched: [], packed: null }
+    s.open.set(id, o)
+    for (const kind of ['events', 'people'] as const) {
+      for (const block of manifest[kind].blocks.filter((b) => !s.tx.exists(blockPath(dir, kind, b)))) loseBlock(s, o, kind, block, 'is missing')
+    }
+    if (o.w.history.landmarks.length > 0 && !s.tx.exists(`${dir}/highlights.json.gz`)) remakeHighlights(s, o, 'was missing')
+    if (faults.length > 0 || older) {
       s.recovered = true
       s.problems.push(...faults, `Continued from ${c.what.charAt(0).toLowerCase()}${c.what.slice(1)} at year ${count(yearOf(o.w.tick))}`)
       manifest.snapshots = manifest.snapshots.filter((x) => s.tx.exists(`${dir}/${x.file}`))
       o.w.meta.name = manifest.name
-      const gone = rewind(s, o, 'recovery').filter((e) => e.type === 'intervention')
+      const gone = switchHistory(s, o, o.w, 'recovery').events.filter((e) => e.type === 'intervention')
       if (gone.length > 0) s.problems.push(`Lost with the damaged state, to be repeated by the owner if still wanted: ${gone.map((e) => e.title).join('; ')}`)
       const lost = manifest.tick - o.w.tick
       if (lost > 0) {
@@ -221,7 +343,9 @@ export function adoptWorld(s: Session, w: World, activate: boolean): OpenWorld {
   if (s.index.worlds.some((x) => x.id === id)) throw new RefusedError(`World "${id}" already exists`)
   s.index.worlds.push({ id, name, seed, tick: w.tick, population: w.people.count, updatedAt: s.now.toISOString(), archived: false })
   if (activate || !s.index.active) s.index.active = id
-  return { id, dir: worldDir(id), w, manifest: newManifest(w, s.now), state: { schema: 1, restores: [], compaction: { ...NO_COMPACTION } }, source: null, watched: [], packed: null }
+  const o: OpenWorld = { id, dir: worldDir(id), w, manifest: newManifest(w, s.now), state: newState(), runs: [], source: null, watched: [], packed: null }
+  s.open.set(id, o)
+  return o
 }
 
 // ───────────────────────── history
@@ -251,22 +375,90 @@ export function flushHistory(s: Session, o: OpenWorld): void {
   watch(o)
 }
 
-/** Takes history back to the world's present state. What came later is archived, so blocks never tell two stories at once, and its events are returned. */
-function rewind(s: Session, o: OpenWorld, why: 'recovery' | 'restore'): HistoricalEvent[] {
-  const { tx } = s
-  const m = o.manifest
-  const cut = trimHistory(tx, o.dir, o.w, { events: m.events.blocks, people: m.people.blocks })
-  m.events.blocks = cut.eventBlocks
-  m.people.blocks = cut.peopleBlocks
-  m.events.oldestFullBlock = Math.min(m.events.oldestFullBlock, (cut.eventBlocks.at(-1) ?? -1) + 1)
-  m.events.nextId = o.w.history.nextEventId
-  writeHighlights(tx, o.dir, readHighlights(tx, o.dir).filter((e) => e.id < o.w.history.nextEventId))
-  // Consequences written after this moment have not happened yet.
-  updateConsequences(tx, o.dir, m.events.blocks, o.w.history.recent)
-  const at = `${o.dir}/archive/${stamp(s.now)}-${why}-year-${yearOf(o.w.tick)}`
-  if (cut.events.length > 0) tx.write(`${at}/events.json.gz`, packJson(cut.events))
-  if (cut.people.length > 0) tx.write(`${at}/people.json.gz`, packJson(cut.people))
-  return cut.events
+/** The first event number the world of a snapshot had not given out, or null when that cannot be read. */
+function endOf(s: Session, o: OpenWorld, x: SnapshotInfo): number | null {
+  if (x.nextEventId !== undefined) return x.nextEventId
+  const found = tryState(s, `${o.dir}/${x.file}`, x.sha256)
+  return typeof found === 'string' ? null : (x.nextEventId = found.w.history.nextEventId)
+}
+
+/**
+ * Makes the saved blocks tell the history of `to`, an earlier state of this world or one from a timeline it has left.
+ * `snapshot` is the entry `to` was read from. Everything that belongs only to the present timeline moves to an archive,
+ * and each snapshot that now lies apart is told where its history is. Coming back brings the archived records home, so
+ * nothing is lost either way and the blocks never tell two stories at once. `o.w` must still be the world the blocks are
+ * about, except after damage. Returns what was archived and how much came back.
+ */
+function switchHistory(s: Session, o: OpenWorld, to: World, why: 'recovery' | 'restore', snapshot?: SnapshotInfo): Past & { apart: Set<string>; back: Past | null } {
+  const { tx } = s, { dir, manifest: m } = o, { nextEventId: next, recent } = to.history
+  const past = snapshot?.past
+  const clash = past ? null : contradictedFrom(tx, dir, m.events.blocks, to)
+  const fork = Math.min(past?.fromEventId ?? clash ?? next, next)
+  const back = past ? readArchive(tx, dir, past.folder) : null
+
+  let oldest = 0
+  if (fork === next) { oldest = to.people.nextId; for (let r = 0; r < to.people.count; r++) oldest = Math.min(oldest, to.people.id[r]!) }
+  const gone = cutHistory(tx, dir, m, fork, oldest)
+  // The last shared events can gain consequences on either side of the fork, so each side keeps its own versions of them.
+  const before = updateConsequences(tx, dir, m.events.blocks, [...(back?.events ?? []), ...recent].filter((e) => e.id < fork))
+  const left: Past = { events: joined(before, gone.events), people: gone.people }
+  const home: Past = { events: (back?.events ?? []).filter((e) => e.id >= fork && e.id < next), people: (back?.people ?? []).filter((p) => p.deathEvent < next) }
+  mergeIntoBlocks(tx, dir, 'events', m.events.blocks, home.events)
+  mergeIntoBlocks(tx, dir, 'people', m.people.blocks, home.people)
+  updateConsequences(tx, dir, m.events.blocks, recent.filter((e) => e.id >= fork))
+
+  // Condensing goes on from the first block that has changed.
+  const c = o.state.compaction, block = blockOf('events', fork)
+  const person = blockOf('people', [...gone.people, ...home.people].reduce((id, p) => Math.min(id, p.id), Infinity))
+  m.events.nextId = next
+  m.events.oldestFullBlock = Math.min(m.events.oldestFullBlock, block)
+  Object.assign(c, { localEvents: Math.min(c.localEvents, block), detail: Math.min(c.detail, person), registry: Math.min(c.registry, person) })
+
+  // What had been lost before the fork stays lost; losses of the timeline being left go with it.
+  const lost = m.lost ?? []
+  const known = [...(past?.lost ?? []), ...lost.filter((x) => (x.kind === 'people' || x.from < fork) && !past?.lost?.some((y) => y.kind === x.kind && y.from === x.from))]
+  m.lost = known.filter((x) => x.from < (x.kind === 'events' ? next : to.people.nextId)).map((x) => (x.kind === 'events' ? { ...x, to: Math.min(x.to, next - 1) } : x))
+  if (fork < next && home.events.length === 0) {
+    const reason = clash !== null ? 'the files held the events of another timeline and nothing says where these are' : past?.folder ? `their archive ${past.folder} is missing or damaged` : 'their archive was deleted to save space'
+    m.lost.push({ kind: 'events', from: fork, to: next - 1, foundAt: s.now.toISOString(), reason })
+    s.problems.push(`Events ${count(fork)} to ${count(next - 1)} of this timeline and the records of those who died in that time are lost: ${reason}`)
+  }
+  if (m.lost.length === 0) delete m.lost
+
+  let folder = ''
+  if (gone.events.length + gone.people.length > 0) {
+    const base = `archive/${stamp(s.now)}-${why}-year-${yearOf(to.tick)}`
+    folder = base
+    for (let n = 2; tx.list(`${dir}/${folder}/`).length > 0; n++) folder = `${base}-${n}`
+    writeArchive(tx, dir, folder, left)
+  }
+  const mine: AbandonedPast = { folder, fromEventId: fork, ...(lost.length > 0 && { lost }) }
+  const apart = new Set<string>(), extended = new Set<string>()
+  m.snapshots = m.snapshots.map((x) => {
+    if (x === snapshot || (x.past?.folder && x.past.folder === past?.folder && (endOf(s, o, x) ?? Infinity) <= next)) {
+      const { past: _, ...rest } = x
+      return { ...rest, label: rest.label.replace(EARLIER, '') }
+    }
+    if (!x.past) {
+      const end = endOf(s, o, x)
+      if (end === null || end <= fork) return x
+      apart.add(x.file)
+      return { ...x, past: mine }
+    }
+    if (x.past.fromEventId <= fork) return x
+    // It forked off the timeline that is being left, after the present fork: its archive takes over the stretch in between.
+    const { folder: other, fromEventId } = x.past
+    if (other && !extended.has(other)) {
+      extended.add(other)
+      const own = readArchive(tx, dir, other)
+      if (own) writeArchive(tx, dir, other, { events: joined(left.events.filter((e) => e.id < fromEventId), own.events), people: joined(left.people.filter((p) => p.deathEvent < fromEventId), own.people) })
+    }
+    return { ...x, past: { ...x.past, fromEventId: fork } }
+  })
+  // An archive that has come home completely has served its purpose.
+  if (back && past && back.events.every((e) => e.id < next) && !m.snapshots.some((x) => x.past?.folder === past.folder)) for (const f of tx.list(`${dir}/${past.folder}/`)) tx.remove(f)
+  rebuildHighlights(tx, dir, m.events.blocks)
+  return { ...gone, apart, back: back && home }
 }
 
 // ───────────────────────── snapshots
@@ -281,7 +473,7 @@ export function takeSnapshot(s: Session, o: OpenWorld, kind: SnapshotInfo['kind'
   let file = `${base}.aeon.gz`
   for (let n = 2; s.tx.exists(`${o.dir}/${file}`); n++) file = `${base}-${n}.aeon.gz`
   s.tx.write(`${o.dir}/${file}`, bytes)
-  const info: SnapshotInfo = { file, tick: o.w.tick, bytes: bytes.length, sha256: sha256(bytes), kind, label, population: o.w.people.count, civs: livingCivs(o.w), savedAt: s.now.toISOString() }
+  const info: SnapshotInfo = { file, tick: o.w.tick, bytes: bytes.length, sha256: sha256(bytes), kind, label, population: o.w.people.count, civs: livingCivs(o.w), savedAt: s.now.toISOString(), nextEventId: o.w.history.nextEventId, ...(o.w.rules.version > 1 && { rulesVersion: o.w.rules.version }) }
   o.manifest.snapshots.push(info)
   return info
 }
@@ -297,47 +489,67 @@ export function findSnapshot(o: OpenWorld, wanted: string, exact = false): Snaps
   throw new RefusedError(`No snapshot matches "${wanted}". Available: ${list.map((x) => `${path.basename(x.file, '.aeon.gz')} (${x.label})`).join(', ') || 'none'}`)
 }
 
-/** Returns the world to a snapshot. The state being left is kept as a backup, and later history goes to the archive. */
-export function restoreSnapshot(s: Session, o: OpenWorld, info: SnapshotInfo): string {
+/** What an owner action did: in words, and the event it left in the world's history, if any. */
+export interface ActionResult { ok: boolean; text: string; eventId?: number }
+
+/**
+ * Returns the world to a snapshot, also to one of a timeline it has left before. The state being left is kept as a backup
+ * together with its history, so that every return can be undone.
+ */
+export function restoreSnapshot(s: Session, o: OpenWorld, info: SnapshotInfo): ActionResult {
   const found = tryState(s, `${o.dir}/${info.file}`, info.sha256)
   if (typeof found === 'string') throw new Error(`Snapshot "${info.label}" (${info.file}) ${found}`)
   const left = o.w.tick
   const backup = takeSnapshot(s, o, 'backup', `Before returning to year ${count(yearOf(info.tick))}`)
   const { name } = o.w.meta
+  const { apart, back } = switchHistory(s, o, found.w, 'restore', info)
   o.w = found.w
   o.w.meta.name = name
   o.packed = null
   o.source = { bytes: found.bytes, tick: found.w.tick }
-  rewind(s, o, 'restore')
-  o.state.restores.push({ at: s.now.toISOString(), tick: info.tick })
   o.manifest.snapshots = o.manifest.snapshots.filter((x) => {
-    if (x.tick <= info.tick || x.kind !== 'auto') return true
+    if (x.kind !== 'auto' || !apart.has(x.file)) return true
     s.tx.remove(`${o.dir}/${x.file}`)
     return false
-  }).map((x) => (x.kind === 'named' && x.tick > info.tick && !x.label.endsWith('(earlier timeline)') ? { ...x, label: `${x.label} (earlier timeline)` } : x))
+  }).map((x) => (x.kind === 'named' && apart.has(x.file) ? { ...x, label: x.label.replace(EARLIER, '') + EARLIER } : x))
   watch(o)
-  const text = `Returned from year ${count(yearOf(left))} to year ${count(yearOf(info.tick))} (${info.label})`
-  emitEvent(o.w, {
+  const year = count(yearOf(info.tick))
+  const text = `Returned from year ${count(yearOf(left))} to year ${year} (${info.label})${back ? `; ${count(back.events.length)} events and ${count(back.people.length)} records of the dead came back from the archive` : ''}`
+  const eventId = emitEvent(o.w, {
     type: 'intervention', importance: 3, title: `The world returned to year ${count(yearOf(info.tick))}`,
-    description: `The owner of this world took it back from year ${count(yearOf(left))} to year ${count(yearOf(info.tick))}. The years in between are kept in an archive but no longer happened here.`,
+    description: info.past
+      ? `The owner of this world gave up its present course in year ${count(yearOf(left))} and took up one it had left before, as it stood in year ${year}. The years given up are kept in an archive but no longer happened here.`
+      : `The owner of this world took it back from year ${count(yearOf(left))} to year ${year}. The years in between are kept in an archive but no longer happened here.`,
     cause: "The will of the world's owner, from outside the simulation", data: { fromYear: yearOf(left), toYear: yearOf(info.tick), backup: backup.label },
   })
-  return text
+  return { ok: true, text, eventId }
 }
 
 // ───────────────────────── owner log
 /** Adds an action to the permanent log and, for actions of the runner itself, to the world's own list. */
-export function logAction(s: Session, o: OpenWorld, command: GodCommand, result: { ok: boolean; text: string }, note: string, engineLogged = false): void {
+export function logAction(s: Session, o: OpenWorld, command: GodCommand, result: ActionResult, note: string, engineLogged = false): void {
   if (!engineLogged) {
-    const entry: Intervention = { id: (o.w.interventions.at(-1)?.id ?? 0) + 1, tick: o.w.tick, command, by: s.by, result: result.text, ok: result.ok, eventId: 0 }
+    const entry: Intervention = { id: (o.w.interventions.at(-1)?.id ?? 0) + 1, tick: o.w.tick, command, by: s.by, result: result.text, ok: result.ok, eventId: result.eventId ?? 0 }
     o.w.interventions.push(entry)
     o.packed = null
   }
-  appendInterventions(s.tx, o.dir, [{ at: s.now.toISOString(), tick: o.w.tick, by: s.by, kind: command.kind, params: command.params, ok: result.ok, result: result.text, note }])
+  logLine(s, o.id, o.w.tick, command, result, note)
+}
+/** Adds an action to the permanent log of any world, open or not. */
+export function logLine(s: Session, worldId: string, tick: number, command: GodCommand, result: ActionResult, note: string): void {
+  appendInterventions(s.tx, worldDir(worldId), [{
+    at: s.now.toISOString(), tick, by: s.by, kind: command.kind, params: command.params, ...(command.names && { names: command.names }), ok: result.ok, result: result.text, note,
+    ...(result.eventId ? { event: result.eventId } : {}), ...(s.request ? { request: s.request } : {}),
+  }])
 }
 
 // ───────────────────────── saving
-export const readRuns = (tx: Transaction, dir: string): RunRecord[] => parse<RunRecord[]>(tx.read(`${dir}/runs.json`)) ?? []
+/** For looking only: whoever goes on to write the log opens the world, which keeps a damaged one. Null when it is unreadable. */
+export const readRuns = (tx: Transaction, dir: string): RunRecord[] | null => {
+  const bytes = tx.read(`${dir}/runs.json`)
+  const runs = parse<RunRecord[]>(bytes)
+  return Array.isArray(runs) ? runs : bytes ? null : []
+}
 export const runsWith = (runs: RunRecord[], run: RunRecord): Buffer => plainJson([...runs, run].slice(-RUNS_KEPT))
 
 /** Stages the whole world: state, history, snapshots, storage upkeep, manifest and index. Nothing is visible until the commit. */
@@ -356,11 +568,16 @@ export function stageWorld(s: Session, o: OpenWorld, run?: RunRecord, upkeep?: {
     current: { file: 'current.aeon.gz', bytes: bytes.length, sha256: sha256(bytes) }, lastSuccessAt: at, yearsPerCycle: o.w.config.yearsPerCycle, nextRunExpectedAt: new Date(s.now.getTime() + CYCLE_MS).toISOString(),
   } satisfies Partial<WorldManifest>)
   manageStorage({ tx, dir: o.dir, w: o.w, manifest: m, cursor: o.state.compaction, budget: s.budget ?? m.storage.budgetBytes }, upkeep?.maxBlocks, upkeep?.force)
+  const pasts = Object.fromEntries(m.snapshots.flatMap((x) => (x.past ? [[x.file, x.past]] : [])))
+  o.state.spare = { pasts, lost: m.lost ?? [] }
   tx.write(`${o.dir}/runner.json`, prettyJson(o.state))
   if (run) {
+    // Upkeep reads old files too and may have met damage.
+    if (s.recovered) run.status = 'recovered'
     run.bytesWritten = tx.stagedBytes()
-    tx.write(`${o.dir}/runs.json`, runsWith(readRuns(tx, o.dir), run))
+    o.runs = [...o.runs, run]
   }
+  tx.write(`${o.dir}/runs.json`, plainJson(o.runs.slice(-RUNS_KEPT)))
   Object.assign(indexEntry(s, o.id), { name: o.w.meta.name, tick: o.w.tick, population: o.w.people.count, updatedAt: at })
   tx.write('index.json', prettyJson(s.index))
   tx.write(`${o.dir}/manifest.json`, plainJson(m))

@@ -16,6 +16,8 @@ const HEARTH = BUILDINGS.indexOf('hearth')
 /** What survives of a ruin and can be used again. */
 const LASTING = (['well', 'temple', 'palace', 'wall', 'monument', 'road', 'aqueduct'] as const).map((b) => BUILDINGS.indexOf(b))
 const AMBITION = PERSONALITY.indexOf('ambition'), RISK = PERSONALITY.indexOf('risk_tolerance'), LEADERSHIP = SKILLS.indexOf('leadership')
+/** A new home farther off than this is news beyond the parent village. */
+const PIONEER_KM = 250
 /** Below this age children go where their parents go. */
 export const DEPENDENT_AGE = 15
 
@@ -179,10 +181,10 @@ export function foundSettlement(ctx: SimContext, from: Settlement, rows: number[
   const sea = crossesSea(w.planet, from.cell, spot)
   const where = `${kmText(km)} away${sea ? ' across the water' : ''}${ruin ? `, on the ruins of ${ruin.name}, empty since ${yearText(ruin.endedTick)}` : ''}${civ ? `, within ${civ.name}` : ''}`
   const eventId = ctx.emit({
-    type: 'settlement_founded', importance: !opts.mobile && (sea || group.length >= 30) ? 2 : 1, title: opts.mobile ? `${s.name} split from ${from.name}` : `${s.name} was founded`,
+    type: 'settlement_founded', importance: !opts.mobile && (sea || km > PIONEER_KM) ? 2 : 1, title: opts.mobile ? `${s.name} split from ${from.name}` : `${s.name} was founded`,
     description: `${people(group.length)} from ${from.name}${lead ? `, led by ${lead},` : ''} ${opts.mobile ? 'formed a band of their own' : 'founded a settlement'} ${where}.`,
     cause: opts.cause, causes: opts.causes ?? [], cell: spot, people: [s.founderId], settlements: [s.id, from.id], civs: [s.civId, from.civId],
-    consequences: [`${from.name} lost ${people(group.length)} of its ${from.population}`], data: { people: group.length, distanceKm: Math.round(km) },
+    consequences: [`${from.name} lost ${people(group.length)} of its ${from.population}`], data: { people: group.length, distanceKm: Math.round(km), fromCellId: from.cell },
   })
   shareStock(ctx, from, s, share)
   relocate(ctx, group, from, s, 'journey', 10, eventId)

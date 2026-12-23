@@ -25,6 +25,8 @@ export class FaunaBatch {
     this.mesh.customDepthMaterial = this.look.depth
     this.mesh.castShadow = this.mesh.receiveShadow = true
     this.mesh.frustumCulled = false
+    // Paddocks, yards and paths are painted over the terrain at order 1; animals stand on top of them.
+    this.mesh.renderOrder = 3
     this.mesh.sortObjects = false
     for (const b of bodies) this.ids.set(b, [this.mesh.addGeometry(b.lods[0]), this.mesh.addGeometry(b.lods[1])])
     const first = this.ids.get(bodies[0]!)![0]

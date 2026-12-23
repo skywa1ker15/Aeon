@@ -6,7 +6,7 @@ import type { Rng } from '../../core/rng.ts'
 import { BIOMES } from '../../constants.ts'
 import type { Hazard, Planet, Settlement, SimContext } from '../../types.ts'
 import { hasTech } from '../technology.ts'
-import type { Origin } from './climate.ts'
+import { reachable, type Origin, type Reach } from './climate.ts'
 import { exposure, landWithin, scour, spoil, strike, townsIn } from './impact.ts'
 import { degrees, percent } from './words.ts'
 import { prevailingWind, rainDeficit, stepToward, wetness, type Weather } from './weather.ts'
@@ -21,7 +21,7 @@ function cropland(p: Planet, cell: number): number {
 }
 export function startPest(ctx: SimContext, kind: 'locusts' | 'blight', cell: number, severity: number, o: Origin): Hazard {
   const p = ctx.w.planet, swarm = kind === 'locusts'
-  const cells = landWithin(p, cell, swarm ? 60 + 120 * severity : 40 + 90 * severity, 8)
+  const cells = landWithin(p, cell, swarm ? 60 + 120 * severity : 40 + 90 * severity, 8, reachable(p, o.open))
   const h = strike(ctx, {
     kind, cell, cells, force: severity, severity, seasons: swarm ? 2 : 2 + Math.round(2 * severity), ...o,
     title: (where) => `${swarm ? 'Locusts' : 'Crop blight'} ${where}`,
@@ -51,7 +51,7 @@ export function moveSwarm(ctx: SimContext, h: Hazard): void {
   h.cells = landWithin(p, c, 60 + 120 * h.severity, 8)
 }
 
-export function watchPests(ctx: SimContext, wx: Weather, region: number, town: Settlement, rate: number, rng: Rng): void {
+export function watchPests(ctx: SimContext, wx: Weather, region: number, town: Settlement, rate: number, rng: Rng, reach: Reach): void {
   const p = ctx.w.planet, crops = cropland(p, town.cell)
   if (crops < 0.05) return
   const temp = p.temp[town.cell]! / 100, moisture = p.moisture[town.cell]!, spread = smoothstep(0.05, 0.5, crops)
@@ -60,7 +60,7 @@ export function watchPests(ctx: SimContext, wx: Weather, region: number, town: S
   const swarm = spread * open * smoothstep(17, 25, temp) * (0.2 + 0.8 * smoothstep(0.08, 0.3, lack)) * smoothstep(0.8, 1.15, wetness(wx, region))
   if (swarm > 0 && rng.next() < swarm * 0.03 * rate) {
     startPest(ctx, 'locusts', town.cell, clamp(0.25 + 0.6 * swarm * rng.range(0.7, 1.3), 0, 1), {
-      cause: `Rain came back to warm open country (${degrees(temp)}) after a year ${percent(Math.max(0, lack))} short of normal, with crops on ${percent(crops)} of the land`, causes: [], imposed: false,
+      cause: `Rain came back to warm open country (${degrees(temp)}) after a year ${percent(Math.max(0, lack))} short of normal, with crops on ${percent(crops)} of the land`, causes: [], imposed: false, open: reach,
     })
     return
   }
@@ -69,7 +69,7 @@ export function watchPests(ctx: SimContext, wx: Weather, region: number, town: S
   const rot = spread * mono * smoothstep(0.45, 0.8, moisture) * gaussian(temp, 17, 6)
   if (rot > 0 && rng.next() < rot * 0.03 * rate) {
     startPest(ctx, 'blight', town.cell, clamp01(0.2 + 0.6 * rot * rng.range(0.7, 1.3)), {
-      cause: `Damp, mild weather (${degrees(temp)}, soil moisture ${percent(moisture)}) over fields that grew ${mono === 1 ? 'the same crop year after year' : 'too few kinds of crop'} on ${percent(crops)} of the land`, causes: [], imposed: false,
+      cause: `Damp, mild weather (${degrees(temp)}, soil moisture ${percent(moisture)}) over fields that grew ${mono === 1 ? 'the same crop year after year' : 'too few kinds of crop'} on ${percent(crops)} of the land`, causes: [], imposed: false, open: reach,
     })
   }
 }

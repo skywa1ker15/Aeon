@@ -5,6 +5,7 @@ import { GOODS } from '../constants.ts'
 import { bitHas } from '../core/bitset.ts'
 import { clamp01 } from '../core/dmath.ts'
 import type { Civ, Relation, SimContext, War, World } from '../types.ts'
+import { knowsDeposit } from './exploration.ts'
 import { ideologicalAffinity } from './ideology.ts'
 import { warAppetite } from './politics.ts'
 import { religiousAffinity } from './religion.ts'
@@ -19,11 +20,11 @@ const ORE_USE: readonly [Tech, DepositKind & Good][] = [
   ['copper_working', 'copper'], ['bronze', 'tin'], ['iron_smelting', 'iron'], ['currency', 'gold'], ['food_drying', 'salt'],
   ['coal_mining', 'coal'], ['oil_refining', 'oil'], ['nuclear_power', 'uranium'], ['electronics', 'rare_earth'],
 ]
-/** Ore the civ can work, neither owns nor stocks, and knows the other side to have. */
-export function coveted(sv: Survey, me: Civ, other: Civ): (DepositKind & Good)[] {
-  const mine = sv.ores.get(me.id)!, theirs = sv.ores.get(other.id)!
+/** Ore the civ can work, neither owns nor stocks, and has on its own map as lying on the other side's land. */
+export function coveted(w: World, sv: Survey, me: Civ, other: Civ): (DepositKind & Good)[] {
+  const mine = sv.ores.get(me.id)!, { deposits, owner } = w.planet
   return ORE_USE.filter(([tech, ore]) => {
-    if (!theirs.has(ore) || mine.has(ore) || !bitHas(me.known, TECH_INDEX[tech])) return false
+    if (mine.has(ore) || !bitHas(me.known, TECH_INDEX[tech]) || !deposits.find((d) => d.kind === ore && d.remaining > 0 && owner[d.cell] === other.id && knowsDeposit(w, me.mapId, d.id))) return false
     const held = sv.towns.get(me.id)!.reduce((sum, s) => sum + s.stock[GOODS.indexOf(ore)]!, 0)
     return held < me.population * 0.25
   }).map(([, ore]) => ore)
@@ -53,7 +54,7 @@ export function motives(ctx: SimContext, sv: Survey, me: Civ, other: Civ, rel: R
   if (food < 0.85 && hungry && sv.food.get(other.id)! > food + 0.1) {
     add('resources', 0.25 + (1 - food), `hunger in ${hungry.name}, where food covers ${Math.round(hungry.foodSecurity * 100)} percent of need while ${other.name} has more`, hungerEvents)
   }
-  const ores = coveted(sv, me, other)
+  const ores = coveted(w, sv, me, other)
   if (ores.length) add('resources', 0.3 + 0.1 * ores.length, `${me.name} has no ${ores.map((o) => o.replace('_', ' ')).join(' or ')} of its own and ${other.name} does`)
   if (me.religionId && other.religionId) {
     const faith = religiousAffinity(w, me.religionId, other.religionId)
@@ -127,7 +128,7 @@ export function considerWar(ctx: SimContext, sv: Survey, me: Civ): War | null {
     if (score > (best?.score ?? 0)) best = { score, other, rel, why, ratio }
   }
   if (!best) return null
-  const yearly = 1.1 * best.score * clamp01((will - 0.12) / 0.45) * rested * rested * w.config.rates.conflict
+  const yearly =  best.score * clamp01((will - 0.12) / 0.45) * rested * rested * w.config.rates.conflict
   if (!ctx.rng(`diplomacy:war:${me.id}`).chance(yearly)) return null
   const top = best.why.slice(0, 3)
   const grudges = eventsBehind(best.rel)

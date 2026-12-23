@@ -22,6 +22,8 @@ export type DepositKind = (typeof DEPOSIT_KINDS)[number]
 /** Diploid genome: LOCI maternal bytes followed by LOCI paternal bytes. */
 export const LOCI = 64
 export const GENOME_BYTES = LOCI * 2
+/** Founding peoples told apart in a person's ancestry. */
+export const N_ANCESTRY = 8
 /** Expressed phenotype, 0..255 with 128 = the human average. Founders of hot, cold, sunny or high country start away from it in the traits that climate shapes. */
 export const TRAITS = [
   'height', 'build', 'strength', 'endurance', 'skin_tone', 'hair_color', 'hair_form', 'eye_color', 'face_shape', 'nose_shape',
