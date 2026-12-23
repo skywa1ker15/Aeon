@@ -11,8 +11,10 @@ const FOOD = NEEDS.indexOf('food')
 const HIERARCHY = CULTURE_AXES.indexOf('hierarchy')
 const WORN = [...WEAR.keys()].filter((g) => WEAR[g] > 0)
 const ROTTING = [...DECAY.keys()].filter((g) => DECAY[g] > 0 && g !== G.food)
-/** Share of the need below which the body gets nothing it can live on for long, and from which people feel well fed. Lifecycle counts hunger as dangerous from about five eighths of the need down. */
+/** Share of the need below which the body gets nothing it can live on for long, and from which people feel well fed. Lifecycle counts hunger as dangerous from about two thirds of the need down. */
 const STARVING = 0.47, SATED = 0.95
+/** Share of the way from well fed to what they now live on that bodies go in a season: their reserves see people through one bad season, not through two. */
+const WASTING = 0.7
 /** How strongly rank decides who eats in a hungry season where property and rank decide everything else. */
 const RANK = 8
 /** Food a person needs, by age. */
@@ -57,7 +59,7 @@ function share(t: Turn, rows: readonly number[], ration: number, meanStatus: num
     const eaten = bias > 0 ? clamp01(ration + left + (bornTick[r] <= grown ? bias * (status[r] - meanStatus) : 0)) : ration
     const at = r * N_NEEDS + FOOD, now = needs[at]
     const level = 255 * clamp01((eaten - STARVING) / (SATED - STARVING))
-    if (level !== now) needs[at] = Math.round(now + (level - now) * (level > now ? 0.6 : 0.5))
+    if (level !== now) needs[at] = Math.round(now + (level - now) * (level > now ? 0.6 : WASTING))
   }
   return Math.min(1, ration)
 }

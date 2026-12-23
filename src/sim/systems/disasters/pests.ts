@@ -65,7 +65,7 @@ export function watchPests(ctx: SimContext, wx: Weather, region: number, town: S
   const swarm = spread * open * smoothstep(17, 25, temp) * (0.2 + 0.8 * smoothstep(0.08, 0.3, lack)) * smoothstep(0.8, 1.15, wetness(wx, region))
   if (swarm > 0 && rng.next() < swarm * 0.03 * rate) {
     startPest(ctx, 'locusts', town.cell, force(swarm), {
-      cause: `Rain came back to warm open country (${degrees(temp)}) after a year ${percent(Math.max(0, lack))} short of normal, with crops on ${percent(crops)} of the land`, causes: [], imposed: false, open: reach,
+      cause: `Rain came back to warm open country (${degrees(temp)}) after ${lack > 0.02 ? `a year ${percent(lack)} short of normal` : 'an ordinary year'}, with crops on ${percent(crops)} of the land`, causes: [], imposed: false, open: reach,
     })
     return
   }

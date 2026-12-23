@@ -58,7 +58,7 @@ function marketDay(t: Turn): void {
   if (books.famineId || s.mobile || t.people < 100) return
   const { cause, causes } = blameHunger(t)
   const id = ctx.emit({
-    type: 'market', importance: t.people >= 800 ? 2 : 1, title: `Food became dear in ${s.name}`, description: `Food cost ${price.toFixed(1)} times its usual worth at the market of ${s.name}. The stores held ${pct(s.stock[G.food] / Math.max(1, t.foodNeed))} of a season's food for its ${t.people} people.`,
+    type: 'market', importance: t.people >= 800 ? 2 : 1, title: `Food became dear in ${s.name}`, description: `Food cost ${price.toFixed(1)} times its usual worth at the market of ${s.name}. ${s.stock[G.food] < 0.05 * t.foodNeed ? 'The stores were empty, with' : `The stores held ${pct(s.stock[G.food] / Math.max(1, t.foodNeed))} of a season's food for`} ${t.people} people${s.stock[G.food] < 0.05 * t.foodNeed ? ' to feed' : ''}.`,
     cause, causes, cell: s.cell, settlements: [s.id], civs: [s.civId], data: { foodPrice: Math.round(100 * price) / 100, population: t.people }, key: `dear:${s.civId ? `civ${s.civId}` : s.id}`, keyYears: 15,
   })
   if (id && !ctx.signals.hardship.has(s.id)) ctx.signals.hardship.set(s.id, id)

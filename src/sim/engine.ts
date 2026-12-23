@@ -136,9 +136,24 @@ function headcount({ dead, settlement, count }: PeopleStore, ids: number): Int32
 
 export interface StepTimings { [system: string]: number }
 
+/** What long-lived records measure in fractions, though many of them start as 0 or 1. */
+const OF_SETTLEMENTS = ['treasury', 'inequality', 'housing', 'sanitation', 'unrest', 'prosperity', 'foodSecurity', 'waterSecurity'] as const
+const OF_CIVS = ['treasury', 'militaryStrength', 'warWeariness', 'output', 'growth', 'crisis'] as const
+const OF_RELATIONS = ['opinion', 'tension', 'trust', 'trade'] as const
+const OF_ARMIES = ['supplies', 'training', 'equipment', 'morale'] as const
+const OF_WARS = ['score', 'guerrilla'] as const
+function expectFractions(w: World): void {
+  w.settlements.expectFractions(OF_SETTLEMENTS)
+  w.civs.expectFractions(OF_CIVS)
+  w.relations.expectFractions(OF_RELATIONS)
+  w.armies.expectFractions(OF_ARMIES)
+  w.wars.expectFractions(OF_WARS)
+}
+
 /** Advances the world by one season. `now` is an injected clock for profiling only. */
 export function stepTick(w: World, timings?: StepTimings, now?: () => number): void {
   if (handlers.size === 0) collectHandlers()
+  expectFractions(w)
   w.tick++
   const ctx = createContext(w)
   // Scheduled events first, in strict chronological order.

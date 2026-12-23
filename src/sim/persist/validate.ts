@@ -1,4 +1,4 @@
-import { N_GOODS, N_TECHS, TECHS, TICKS_PER_YEAR } from '../constants.ts'
+import { CULTURE_AXES, N_GOODS, N_TECHS, TECHS, TICKS_PER_YEAR } from '../constants.ts'
 import { bitEach } from '../core/bitset.ts'
 import type { EntityTable } from '../core/table.ts'
 import { auditStocks } from '../systems/economy/stock.ts'
@@ -249,11 +249,13 @@ function checkHistory(w: World, report: Report): void {
     }
   }
   // The dead, ruins and fallen civs keep their ids, so whatever an event names must be known.
+  const issued = (id: number, nextId: number): boolean => id > 0 && id < nextId
   const named = (list: readonly HistoricalEvent[]): void => {
     for (const e of list) {
       const unknown = [
-        ...e.people.filter((id) => !(id > 0 && id < w.people.nextId)).map((id) => `person ${id}`), ...e.settlements.filter((id) => !w.settlements.has(id)).map((id) => `settlement ${id}`),
-        ...e.civs.filter((id) => !w.civs.has(id)).map((id) => `civ ${id}`),
+        // An id that was issued and later retired by the retention rules is fine; one that never existed is not.
+        ...e.people.filter((id) => !issued(id, w.people.nextId)).map((id) => `person ${id}`), ...e.settlements.filter((id) => !issued(id, w.settlements.nextId)).map((id) => `settlement ${id}`),
+        ...e.civs.filter((id) => !issued(id, w.civs.nextId)).map((id) => `civ ${id}`),
       ]
       if (unknown.length) report('event references', `Event ${e.id}, "${e.title}", names ${unknown.join(', ')}, which does not exist.`)
     }
@@ -268,6 +270,20 @@ function checkHistory(w: World, report: Report): void {
   for (const d of h.pendingDead) {
     if (w.people.isAlive(d.id)) report('the dead', `${d.given} ${d.family} (person ${d.id}) is recorded as dead at tick ${d.died} but is alive.`)
     if (d.died < d.born || d.died > w.tick) report('the dead', `${d.given} ${d.family} (person ${d.id}) was born at tick ${d.born} and died at tick ${d.died}.`)
+  }
+  // Everyone's own numbers. A value that is not a number here once spread through wages into taxes and labour,
+  // where it quietly starved whole worlds, so it is worth one pass over the living.
+  const p = w.people
+  for (const [name, column] of [['wealth', p.wealth], ['health', p.health], ['stress', p.stress], ['status', p.status], ['fame', p.fame]] as const) {
+    for (let r = 0; r < p.count; r++) {
+      if (Number.isFinite(column[r]!)) continue
+      report('people measures', `${p.fullName(r)} (person ${p.id[r]!}) has ${name} ${column[r]!}.`)
+      break
+    }
+  }
+  for (const c of w.cultures) {
+    const bad = c.axes.findIndex((x) => !inUnit(x))
+    if (bad >= 0) report('culture measures', `The ${c.name} culture has the value ${c.axes[bad]!} for "${CULTURE_AXES[bad]}"; the range is 0 to 1.`)
   }
   const next = w.queue.peek()
   if (next && next.tick < w.tick) report('schedule', `The scheduled event "${next.kind}" was due at tick ${next.tick}, before the present tick ${w.tick}.`)

@@ -14,9 +14,34 @@ export class EntityTable<T extends { id: number }> {
   /** Id of each item. While nothing was removed, item k has id k + 1 and is found without the index. */
   private ids: number[] = []
 
+  /** Fields that hold fractions, see `expectFractions`. Never saved. */
+  private fractions: readonly string[] = []
+
+  /**
+   * Speed only, no effect on any value. The engine stores a field that has held nothing but whole numbers in a form of
+   * its own, and the first fraction makes it discard the compiled code of every function that handles such entities:
+   * the first dry village would slow the whole world down for ten years. Touching these fields with a fraction once,
+   * before that code exists, settles their form for good.
+   */
+  expectFractions(fields: readonly (keyof T & string)[]): void {
+    if (this.fractions === fields) return
+    this.fractions = fields
+    for (const item of this.items) this.settle(item)
+  }
+  private settle(item: T): void {
+    const record = item as unknown as Record<string, unknown>
+    for (const field of this.fractions) {
+      const x = record[field]
+      if (typeof x !== 'number') continue
+      record[field] = 0.5
+      record[field] = x
+    }
+  }
+
   /** Creates an entity with the next id. */
   create(build: (id: number) => T): T {
     const item = build(this.nextId++)
+    this.settle(item)
     this.items.push(item)
     this.ids.push(item.id)
     this.index.set(item.id, item)

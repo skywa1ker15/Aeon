@@ -5,6 +5,7 @@ import { MAX_NEIGHBORS } from '../../core/grid.ts'
 import type { Civ, Hazard, Settlement, SimContext, War } from '../../types.ts'
 import { gameAt } from '../ecology.ts'
 import { ORE_OF } from '../economy/goods.ts'
+import { expectedFish, expectedGame } from '../economy/land.ts'
 import { knowsDeposit, mapOf } from '../exploration.ts'
 import { ACT, AXIS, CRAFT_GOODS, FACTORY_GOODS, FOOD_JOBS, GOOD, IS_FOOD, JOB_ACTION, MINE_GOODS, MOD, NEED, OCC } from './tables.ts'
 
@@ -182,8 +183,9 @@ export function survey(q: Outlook, s: Settlement, rows: number[]): Survey {
   const game = gameAt(w, s.cell, false), fish = shore ? gameAt(w, s.cell, true) : 0
   const forageCap = 40 * veg * s.mods[MOD.forage] + 1
   yields[OCC.forager] = 2 * veg * (0.35 + 0.65 * yearly) * s.mods[MOD.forage] / (1 + count[OCC.forager] / forageCap)
-  yields[OCC.hunter] = bitHas(s.known, T.stone_tools) ? 2.2 * s.mods[MOD.hunt] * game / (game + 6 * count[OCC.hunter] + 1) : 0
-  yields[OCC.fisher] = shore ? (bitHas(s.known, T.fishing_gear) ? 2 : 0.9) * s.mods[MOD.fish] * fish / (fish + 6 * count[OCC.fisher] + 1) : 0
+  // The same rule the economy really pays out, so nobody takes up hunting for a catch that is not there.
+  yields[OCC.hunter] = bitHas(s.known, T.stone_tools) ? expectedGame(game, count[OCC.hunter]!, s.mods[MOD.hunt]!) : 0
+  yields[OCC.fisher] = shore ? expectedFish(fish, count[OCC.fisher]!, s.mods[MOD.fish]!, bitHas(s.known, T.fishing_gear)) : 0
   yields[OCC.farmer] = bitHas(s.known, T.agriculture) ? 2.8 * s.mods[MOD.farm] * soil * clamp01(wet * 1.8) * yearly / (1 + count[OCC.farmer] / (600 * s.mods[MOD.farm])) : 0
   const herd = s.stock[GOOD.livestock]
   yields[OCC.herder] = bitHas(s.known, T.animal_husbandry) ? 1.9 * s.mods[MOD.herd] * (0.3 + 0.7 * veg) * (0.25 + herd / (herd + 5 * count[OCC.herder] + 1)) : 0

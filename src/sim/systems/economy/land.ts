@@ -122,11 +122,11 @@ export function gatherPlants(t: Turn, spare: number): void {
 }
 
 /** Ration below which people stop being choosy. */
-const DESPERATE = 0.6
+const DESPERATE = 0.65
 /** Bark, bitter roots, seaweed, snails and rodents: how much more there is to eat for people who cannot be choosy. */
-const FAMINE_FOOD = 1.4
+const FAMINE_FOOD = 1.5
 /** Worker-seasons that every person, weak, old or very young, puts into the search when there is nothing else. */
-const SEARCH = 0.19
+const SEARCH = 0.2
 /**
  * When the stores will not see people through the season, everybody goes out to look for something to eat. This does not depend
  * on the strength of the workers, so hunger cannot starve the very labour that would end it.
